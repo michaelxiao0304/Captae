@@ -1,0 +1,31 @@
+<view class="page">
+  <text class="title">{{l.title}}</text>
+  <view class="panel">
+    <textarea maxlength="4096" value="{{text}}" bindinput="input" placeholder="{{l.placeholder}}" />
+    <button class="primary" disabled="{{busy || !text}}" bindtap="submit">{{l.resolve}}</button>
+  </view>
+  <view wx:if="{{error || syncError}}" class="error" role="alert">{{error || syncError}}</view>
+  <button wx:if="{{denied}}" open-type="openSetting">{{l.settings}}</button>
+  <view wx:if="{{current}}" class="panel">
+    <text class="heading">{{current.title || current.label}}</text>
+    <text class="muted">{{failure || current.label}}</text>
+    <block wx:if="{{current.state === 'select'}}">
+      <picker wx:if="{{entries.length}}" mode="selector" value="{{entry}}" range="{{entries}}" range-key="label" bindchange="chooseEntry">
+        <view class="row"><text>{{l.entry}}</text><text>{{entries[entry].label}} ›</text></view>
+      </picker>
+      <picker wx:if="{{qualities.length > 1}}" mode="selector" value="{{quality}}" range="{{qualities}}" range-key="label" bindchange="chooseQuality">
+        <view class="row"><text>{{l.quality}}</text><text>{{qualities[quality].label}} ›</text></view>
+      </picker>
+      <button class="primary" disabled="{{busy}}" bindtap="prepare">{{l.get}}</button>
+    </block>
+    <button wx:if="{{current.state === 'ready'}}" disabled="{{saving || saved}}" class="primary" bindtap="save">{{saving || (saved ? l.saved : l.save)}}</button>
+  </view>
+  <block wx:if="{{jobs.length > 1}}">
+    <text class="heading recent">{{l.jobs}}</text>
+    <button class="job" wx:for="{{jobs}}" wx:key="id" data-id="{{item.id}}" disabled="{{saving}}" bindtap="selectJob">
+      <text>{{item.title || item.label}}</text><text class="muted">{{item.label}}</text>
+    </button>
+  </block>
+  <button wx:if="{{syncError}}" class="link" bindtap="refresh">{{l.retry}}</button>
+  <button class="link" bindtap="privacy">{{l.privacy}}</button>
+</view>
