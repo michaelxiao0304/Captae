@@ -191,6 +191,48 @@ class Scripts(HTMLParser):
             self.scripts.append(data)
 
 
+class ThreadsEmbed(HTMLParser):
+    """An embed can show a profile photo and a video poster alongside the post's album."""
+    def __init__(self, code):
+        super().__init__()
+        self.code = code
+        self.divs = []
+        self.matches_post = False
+        self.galleries = 0
+        self.gallery_depth = None
+        self.photos = []
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        parent = self.divs[-1] if self.divs else ()
+        if tag == "div":
+            classes = (fields.get("class") or "").split()
+            if "MediaContainer" in classes and "MediaScrollContainer" in parent:
+                self.galleries += 1
+                self.gallery_depth = len(self.divs) + 1
+            elif self.gallery_depth == len(self.divs) and "TransparentScroll" not in classes:
+                self.photos.append(None)
+            self.divs.append(classes)
+        elif tag == "a" and "LinkContainer" in parent:
+            link = urlsplit(fields.get("href") or "")
+            if ((link.hostname or "").removeprefix("www.") in ("threads.com", "threads.net")
+                    and link.path.rstrip("/").endswith("/post/" + self.code)):
+                self.matches_post = True
+        elif tag == "img" and "MediaScrollImageContainer" in parent and self.gallery_depth == len(self.divs) - 1:
+            self.photos[-1] = fields.get("src")
+
+    def handle_endtag(self, tag):
+        if tag == "div" and self.divs:
+            if self.gallery_depth == len(self.divs):
+                self.gallery_depth = None
+            self.divs.pop()
+
+    def media(self):
+        if self.matches_post and self.galleries == 1 and all(self.photos):
+            return [asset("image", safe_remote(url, CDNS["threads.com"])) for url in self.photos]
+        return []
+
+
 class InstagramEmbed(Scripts):
     def __init__(self, code):
         super().__init__()
@@ -250,6 +292,10 @@ def public_album(url):
             continue
         if media:
             return media
+    if platform == "threads.com":
+        embed = ThreadsEmbed(code)
+        embed.feed(document(url.rstrip("/") + "/embed", domains, url))
+        return embed.media()
     if platform == "instagram.com":
         embed = InstagramEmbed(code)
         embed.feed(document(url.rstrip("/") + "/embed/captioned/", domains, url))

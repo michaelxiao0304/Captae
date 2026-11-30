@@ -1,3 +1,4 @@
+import io
 import json
 import unittest
 from unittest.mock import patch
@@ -14,8 +15,20 @@ class Album(unittest.TestCase):
     def test_bili_article_redirects_to_a_validated_opus(self):
         url = "https://www.bilibili.com/read/cv5560829"
         with patch("worker.build_opener") as opener:
-            opener.return_value.open.side_effect = HTTPError(url, 302, "", {"Location": "/opus/376877663625978390"}, None)
+            opener.return_value.open.side_effect = HTTPError(url, 302, "", {"Location": "/opus/376877663625978390"}, io.BytesIO())
             self.assertEqual(resolve_short(url), "https://www.bilibili.com/opus/376877663625978390")
+
+    def test_share_codes_resolve_to_validated_posts(self):
+        for share, location, expected in [
+            ("https://www.threads.com/share/Example_12", "/@photo/post/AbCdEf?xmt=tracking",
+             "https://www.threads.com/@photo/post/AbCdEf"),
+            ("https://xhslink.cn/o/Example12", "https://www.xiaohongshu.com/discovery/item/" + "1"*24 + "?xsec_token=a%2Bb&share_id=tracking",
+             "https://www.xiaohongshu.com/discovery/item/" + "1"*24 + "?xsec_token=a%2Bb"),
+        ]:
+            with self.subTest(share=share), patch("worker.build_opener") as opener:
+                opener.return_value.open.side_effect = HTTPError(share, 302, "", {"Location": location}, io.BytesIO())
+                self.assertEqual(resolve_short(source_url("分享 " + share)), expected)
+                self.assertEqual(opener.return_value.open.call_args.args[0].full_url, share)
 
     def test_gallery_mixed_and_replies(self):
         records = [[2, {}], [3, "https://pbs.twimg.com/media/first?format=jpg", {"extension": "jpg", "tweet_id": 42}],
@@ -36,6 +49,23 @@ class Album(unittest.TestCase):
                                                         {"video_versions": [{"url": "https://scontent.cdninstagram.com/2.mp4"}]}]}
         out = meta_post({"items": [{"code": "other"}, media]}, "match123")
         self.assertEqual([m["kind"] for m in out], ["image", "video"])
+
+    def test_threads_public_embed_gallery(self):
+        post = "https://www.threads.com/@photo/post/Example"
+        pictures = [{"kind": "image", "url": f"https://scontent.cdninstagram.com/{n}.jpg"} for n in (1, 2)]
+        slots = "".join(f'<div class="MediaScrollImageContainer"><img src="{p["url"]}"></div>' for p in pictures)
+        for link, html, expected in [
+            (post, slots + '<div class="TransparentScrollFull TransparentScroll"></div>', pictures),
+            (post + "Other", slots, []),
+            (post, slots + '<div class="VideoContainer"><img src="https://scontent.cdninstagram.com/poster.jpg"></div>', []),
+        ]:
+            embed = (f'<div class="LinkContainer"><a href="{link}"></a></div>'
+                     '<div class="AvatarContainer"><img src="https://scontent.cdninstagram.com/avatar.jpg"></div>'
+                     '<div class="MediaContainer"><div class="MediaScrollImageContainer">'
+                     '<img src="https://scontent.cdninstagram.com/unrelated.jpg"></div></div>'
+                     f'<div class="MediaScrollContainer"><div class="MediaContainer">{html}</div></div>')
+            with self.subTest(link=link, expected=expected), patch("media.document", side_effect=["", embed]):
+                self.assertEqual(public_album(post), expected)
 
     def test_instagram_graph_carousel_preserves_children(self):
         tree = {"shortcode": "match123", "display_url": "https://cover", "edge_sidecar_to_children": {"edges": [

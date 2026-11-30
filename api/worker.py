@@ -25,8 +25,9 @@ POSTS = {
     "xiaohongshu.com": r"/(?:explore|discovery/item|search_result|user/profile/[0-9a-fA-F]{24})/[0-9a-fA-F]{24}",
 }
 ALIASES = {"threads.net": "threads.com", "twitter.com": "x.com", "rednote.com": "xiaohongshu.com", "m.bilibili.com": "bilibili.com"}
-SHORT = {"b23.tv": r"/[A-Za-z0-9]+", "xhslink.com": r"/(?:[A-Za-z0-9]+/)?[A-Za-z0-9]+",
-         "instagram.com": r"/share/(?:reel/|p/)?[A-Za-z0-9_-]+"}
+XHS_SHORT_PATH = r"/(?:[A-Za-z0-9]+/)?[A-Za-z0-9]+"
+SHORT = {"b23.tv": r"/[A-Za-z0-9]+", "xhslink.com": XHS_SHORT_PATH, "xhslink.cn": XHS_SHORT_PATH,
+         "threads.com": r"/share/[A-Za-z0-9_-]+", "instagram.com": r"/share/(?:reel/|p/)?[A-Za-z0-9_-]+"}
 
 
 def source_url(text):
@@ -49,7 +50,8 @@ def source_url(text):
     if host == "bilibili.com" and re.fullmatch(r"/dynamic/[0-9]+", path):
         path = path.replace("/dynamic/", "/opus/")
     if host in SHORT and re.fullmatch(SHORT[host], path):
-        return urlunsplit(("https", host, path, "", ""))
+        share_host = "www.threads.com" if host == "threads.com" else host
+        return urlunsplit(("https", share_host, path, "", ""))
     if host not in POSTS or not re.fullmatch(POSTS[host], path):
         raise Failure("unsupported")
     # Only preserve fields used to identify the media or its share permission.
@@ -68,7 +70,7 @@ def resolve_short(url):
     for _ in range(5):
         u = urlsplit(url)
         article = u.hostname == "www.bilibili.com" and u.path.startswith("/read/cv")
-        if not article and not re.fullmatch(SHORT.get(u.hostname, r"(?!)"), u.path):
+        if not article and not re.fullmatch(SHORT.get(site(url), r"(?!)"), u.path):
             return url
         try:
             request = Request(url + "/" if article else url, headers={"User-Agent": "Mozilla/5.0", "Referer": url})
