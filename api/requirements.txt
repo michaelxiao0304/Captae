@@ -1,0 +1,2 @@
+# Public post metadata for X, Instagram and Bilibili articles. Runs as a separate CLI.
+gallery-dl==1.32.21

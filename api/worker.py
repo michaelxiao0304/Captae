@@ -1,0 +1,335 @@
+"""Resolve supported post URLs and run the existing Captae CLI in a private job directory."""
+import json
+import logging
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from media import CDNS, Failure, gallery_media, public_album, response, site
+
+MAX_FILE = 190 * 1024 * 1024
+MAX_WORK = 3 * MAX_FILE
+POSTS = {
+    "bilibili.com": r"/(?:(?:[a-z]{2}(?:-[A-Za-z]+)?/)?video/(?:BV[0-9A-Za-z]{10}|av[0-9]+)|opus/[0-9]+|read/cv[0-9]+)",
+    "x.com": r"/(?:[A-Za-z0-9_]{1,15}|i/web)/status/[0-9]+(?:/(?:video|photo)/[1-4])?",
+    "instagram.com": r"/(?:[A-Za-z0-9_.]+/)?(?:reel|reels|p|tv)/[A-Za-z0-9_-]+",
+    "threads.com": r"/(?:@[A-Za-z0-9_.]+/post|t)/[A-Za-z0-9_-]+",
+    "xiaohongshu.com": r"/(?:explore|discovery/item|search_result|user/profile/[0-9a-fA-F]{24})/[0-9a-fA-F]{24}",
+}
+ALIASES = {"threads.net": "threads.com", "twitter.com": "x.com", "rednote.com": "xiaohongshu.com", "m.bilibili.com": "bilibili.com"}
+SHORT = {"b23.tv": r"/[A-Za-z0-9]+", "xhslink.com": r"/(?:[A-Za-z0-9]+/)?[A-Za-z0-9]+",
+         "instagram.com": r"/share/(?:reel/|p/)?[A-Za-z0-9_-]+"}
+
+
+def source_url(text):
+    if not isinstance(text, str) or len(text) > 4096:
+        raise Failure("invalid_link")
+    found = re.search(r'https?://[^\s<>"【】「」，。！？、]+', text)
+    if not found:
+        raise Failure("invalid_link")
+    try:
+        u = urlsplit(found.group().rstrip(".,;!?)）]"))
+        if u.username is not None or u.password is not None or u.port is not None or "\\" in u.netloc:
+            raise Failure("invalid_link")
+    except ValueError:
+        raise Failure("invalid_link") from None
+    host = (u.hostname or "").removeprefix("www.")
+    host = ALIASES.get(host, host)
+    path = u.path.rstrip("/")
+    if host == "t.bilibili.com" and re.fullmatch(r"/[0-9]+", path):
+        host, path = "bilibili.com", "/opus" + path
+    if host == "bilibili.com" and re.fullmatch(r"/dynamic/[0-9]+", path):
+        path = path.replace("/dynamic/", "/opus/")
+    if host in SHORT and re.fullmatch(SHORT[host], path):
+        return urlunsplit(("https", host, path, "", ""))
+    if host not in POSTS or not re.fullmatch(POSTS[host], path):
+        raise Failure("unsupported")
+    # Only preserve fields used to identify the media or its share permission.
+    fields = {"bilibili.com": {"p"}, "xiaohongshu.com": {"xsec_token", "xsec_source"}}.get(host, set())
+    query = [(k, v) for k, v in parse_qsl(u.query) if k in fields and len(v) <= 512]
+    return urlunsplit(("https", host if host == "x.com" else "www." + host, path, urlencode(query), ""))
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def resolve_short(url):
+    opener = build_opener(NoRedirect())
+    for _ in range(5):
+        u = urlsplit(url)
+        article = u.hostname == "www.bilibili.com" and u.path.startswith("/read/cv")
+        if not article and not re.fullmatch(SHORT.get(u.hostname, r"(?!)"), u.path):
+            return url
+        try:
+            request = Request(url + "/" if article else url, headers={"User-Agent": "Mozilla/5.0", "Referer": url})
+            with opener.open(request, timeout=12):
+                if article:
+                    return url
+                raise Failure("unavailable")
+        except HTTPError as err:
+            with err:
+                if err.code not in (301, 302, 303, 307, 308) or not err.headers.get("Location"):
+                    raise Failure("unavailable") from None
+                # Validate each hop before issuing another request.
+                url = source_url(urljoin(url, err.headers["Location"]))
+        except OSError:
+            raise Failure("network") from None
+    raise Failure("unavailable")
+
+
+def kill_tree(process):
+    # Captae may put its own children in separate process groups.
+    tree = subprocess.check_output(["ps", "-A", "-o", "pid=,ppid="], text=True)
+    pairs = [tuple(map(int, line.split())) for line in tree.splitlines() if line.strip()]
+    pending = [process.pid]
+    for parent in pending:
+        pending.extend(pid for pid, ppid in pairs if ppid == parent)
+    for pid in reversed(pending):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.wait()
+
+
+def run_command(args, directory, env, timeout, error):
+    deadline = time.monotonic() + timeout
+    with tempfile.TemporaryFile(dir=directory) as output:
+        process = subprocess.Popen(args, stdout=output, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                   env=env, cwd=directory, start_new_session=True)
+        try:
+            while process.poll() is None:
+                if time.monotonic() >= deadline:
+                    raise Failure("timeout")
+                if output.tell() > 8 * 1024 * 1024:
+                    raise Failure("too_large")
+                size = 0
+                for path in directory.rglob("*"):
+                    try:
+                        if path.is_file():
+                            size += path.stat().st_size
+                    except FileNotFoundError:
+                        pass  # CLI may rename partial files during this walk.
+                if size > MAX_WORK:
+                    raise Failure("too_large")
+                time.sleep(0.25)
+        finally:
+            if process.poll() is None:
+                kill_tree(process)
+        output.seek(0)
+        payload = output.read(8 * 1024 * 1024 + 1)
+        if len(payload) > 8 * 1024 * 1024:
+            raise Failure("too_large")
+        if process.returncode:
+            try:
+                result = json.loads(payload)
+                code = result.get("code") or next((i["error"]["code"] for i in result.get("items", []) if i.get("error")), error)
+            except (ValueError, KeyError, TypeError):
+                code = error
+            raise Failure(code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code) else error)
+        return payload
+
+
+class Engine:
+    def __init__(self):
+        self.cli = os.environ.get("CAPTAE_BIN", "captae")
+
+    def cli_json(self, action, url, directory, flags=()):
+        home = directory / "home"
+        data = home / "data"
+        data.mkdir(parents=True, exist_ok=True)
+        (data / "settings.json").write_text(json.dumps({"autoUpdate": False, "appAutoUpdate": False}))
+        env = {"PATH": os.environ["PATH"], "HOME": str(home), "CAPTAE_HOME": str(home),
+               "CAPTAE_TEST_NO_CLIPBOARD": "1", "CAPTAE_LANG": "zh-CN"}
+        raw = run_command([self.cli, action, url, "--json", *flags], directory, env,
+                          180 if action == "probe" else 900, "download_failed")
+        result = json.loads(raw)
+        if not result.get("ok"):
+            raise Failure("download_failed")
+        return result
+
+    def probe(self, url, directory):
+        platform = site(url)
+        album = []
+        detail_error = None
+        if platform in ("x.com", "instagram.com") or "/opus/" in url or "/read/cv" in url:
+            try:
+                tool = os.environ.get("GALLERY_DL_BIN", "gallery-dl")
+                raw = run_command([tool, "--config-ignore", "--no-input", "--retries", "1", "--range", "1-49",
+                                   "-o", "extractor.twitter.retweets=false", "-o", "extractor.instagram.videos=merged", "-j", url],
+                                  directory, {"PATH": os.environ["PATH"], "HOME": str(directory)}, 90, "unavailable")
+                album = gallery_media(json.loads(raw), url)
+            except Failure as err:
+                detail_error = err
+            except FileNotFoundError:
+                pass
+        if not album:
+            try:
+                album = public_album(url)
+            except Failure as err:
+                if err.code == "unsupported_media":
+                    raise
+                if detail_error is None or detail_error.code in ("unavailable", "timeout"):
+                    detail_error = err
+            except (ValueError, KeyError):
+                pass
+        if len(album) > 48:
+            raise Failure("too_large")
+        if album and (len(album) > 1 or album[0]["kind"] == "image"):
+            return {"title": platform + " · " + urlsplit(url).path.split("/")[-1], "media": album}
+        try:
+            return self.cli_json("probe", url, directory)
+        except Failure as err:
+            if not album:
+                if detail_error and err.code in ("unsupported", "no_media", "download_failed", "unavailable"):
+                    raise detail_error
+                raise
+            return {"title": platform, "media": album}
+
+    def download(self, url, directory, entry, quality):
+        output = directory / "out"
+        output.mkdir(exist_ok=True)
+        flags = ["--out", str(output), "--format", "MP4"]
+        if entry:
+            flags.extend(["--items", str(entry)])
+        if quality:
+            flags.extend(["--resolution", quality])
+        result = self.cli_json("download", url, directory, flags)
+        files = result.get("items", [result])
+        if len(files) != 1 or not files[0].get("path"):
+            raise Failure("no_media")
+        media = Path(files[0]["path"]).resolve()
+        if not media.is_relative_to(output) or not media.is_file() or files[0].get("type") != "video":
+            raise Failure("no_media")
+        if media.stat().st_size > MAX_FILE:
+            raise Failure("too_large")
+        self.compatible_video(media, directory, directory / "video.mp4")
+
+    @staticmethod
+    def compatible_video(media, directory, target):
+        # Use MP4/H.264/AAC for both phone platforms. Copy compatible streams.
+        env = {"PATH": os.environ["PATH"], "HOME": str(directory / "home")}
+        flags = ["-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,matroska,webm,mpegts,avi,flv,mpeg"]
+        probe = run_command(["ffprobe", "-v", "error", *flags, "-show_streams", "-of", "json", str(media)],
+                            directory, env, 30, "no_media")
+        streams = json.loads(probe)["streams"]
+        video = next((s for s in streams if s["codec_type"] == "video"), None)
+        if not video:
+            raise Failure("no_media")
+        audio = next((s for s in streams if s["codec_type"] == "audio"), {})
+        vcodec = "copy" if video.get("codec_name") == "h264" and video.get("pix_fmt") == "yuv420p" else "libx264"
+        args = ["ffmpeg", "-nostdin", "-y", "-v", "error", *flags, "-i", str(media), "-map", "0:v:0", "-map", "0:a:0?",
+                "-c:v", vcodec, "-c:a", "copy" if audio.get("codec_name") == "aac" else "aac"]
+        if vcodec != "copy":
+            args.extend(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p"])
+        run_command([*args, "-movflags", "+faststart", str(target)], directory, env, 600, "conversion_failed")
+        if not 0 < target.stat().st_size <= MAX_FILE:
+            raise Failure("too_large")
+
+    def album(self, url, directory, media, entry):
+        selected = [(n, m) for n, m in enumerate(media, 1) if not entry or n == entry]
+        files = []
+        total = 0
+        deadline = time.monotonic() + 900
+        for n, item in selected:
+            source = directory / "original"
+            with response(item["url"], CDNS[site(url)], url) as stream, source.open("wb") as dest:
+                while chunk := stream.read(256 * 1024):
+                    if time.monotonic() >= deadline:
+                        raise Failure("timeout")
+                    total += len(chunk)
+                    if total > MAX_FILE:
+                        raise Failure("too_large")
+                    dest.write(chunk)
+            if item["kind"] == "video":
+                name, mime = f"{n}.mp4", "video/mp4"
+                self.compatible_video(source, directory, directory / name)
+            else:
+                name, mime = self.save_image(source, n, directory)
+            source.unlink(missing_ok=True)
+            files.append({"name": name, "kind": item["kind"], "mime": mime})
+        if not files or sum((directory / f["name"]).stat().st_size for f in files) > MAX_FILE:
+            raise Failure("too_large")
+        return files
+
+    @staticmethod
+    def save_image(source, n, directory):
+        env = {"PATH": os.environ["PATH"], "HOME": str(directory)}
+        allowed = "image2,jpeg_pipe,png_pipe,webp_pipe,gif,heif,mov,avif"
+        flags = ["-protocol_whitelist", "file,pipe", "-format_whitelist", allowed]
+        raw = run_command(["ffprobe", "-v", "error", *flags, "-show_entries",
+                           "stream=codec_name,width,height", "-of", "json", str(source)], directory, env, 20, "no_media")
+        tracks = json.loads(raw).get("streams") or []
+        if not tracks or tracks[0].get("width", 0) * tracks[0].get("height", 0) > 65000000:
+            raise Failure("unsupported_media")
+        codec = tracks[0].get("codec_name")
+        with source.open("rb") as f:
+            magic = f.read(8)
+        if codec == "png" and magic.startswith(bytes.fromhex("89504e47")):
+            name, mime = f"{n}.png", "image/png"
+            source.rename(directory / name)
+        elif codec == "mjpeg" and magic.startswith(bytes.fromhex("ffd8ff")):
+            name, mime = f"{n}.jpg", "image/jpeg"
+            source.rename(directory / name)
+        else:
+            name, mime = f"{n}.jpg", "image/jpeg"
+            run_command(["ffmpeg", "-nostdin", "-y", "-v", "error", *flags, "-i", str(source), "-frames:v", "1",
+                         "-q:v", "2", str(directory / name)], directory, env, 45, "conversion_failed")
+        return name, mime
+
+
+class Worker:
+    def __init__(self, store, engine):
+        self.store, self.engine = store, engine
+
+    def step(self):
+        self.store.cleanup()
+        job = self.store.claim()
+        if not job:
+            return False
+        directory = self.store.root / job["id"]
+        directory.mkdir(mode=0o700, exist_ok=True)
+        try:
+            if job["state"] == "probe_queued":
+                url = resolve_short(job["url"])
+                info = self.engine.probe(url, directory)
+                entries = [{"n": e["n"], "title": e["title"]} for e in info.get("entries", [])]
+                qualities = [{"label": q["label"], "bytes": q.get("bytes")} for q in info.get("qualities", [])
+                             if re.fullmatch(r"[0-9]{2,5}p", q["label"])]
+                media = info.get("media", [])
+                if media:
+                    entries = [{"n": n, "kind": m["kind"]} for n, m in enumerate(media, 1)]
+                if info.get("isLive") or (info.get("choose") and not entries):
+                    raise Failure("live" if info.get("isLive") else "no_media")
+                self.store.update(job["id"], state="select", url=url, title=info.get("title") or urlsplit(url).hostname,
+                                  choices=json.dumps({"entries": entries, "qualities": qualities, "album": bool(media)}),
+                                  media=json.dumps(media))
+            else:
+                media = json.loads(job["media"])
+                if media:
+                    files = self.engine.album(job["url"], directory, media, job["entry"])
+                else:
+                    self.engine.download(job["url"], directory, job["entry"], job["quality"])
+                    files = [{"name": "video.mp4", "kind": "video", "mime": "video/mp4"}]
+                self.store.update(job["id"], state="ready", files=json.dumps(files))
+        except Failure as err:
+            shutil.rmtree(directory, ignore_errors=True)
+            self.store.update(job["id"], state="failed", error=err.code)
+        except Exception:
+            logging.exception("Worker error for job %s", job["id"])
+            shutil.rmtree(directory, ignore_errors=True)
+            self.store.update(job["id"], state="failed", error="worker_error")
+        finally:
+            for name in ("home", "out"):
+                shutil.rmtree(directory / name, ignore_errors=True)
+        return True

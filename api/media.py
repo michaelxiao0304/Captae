@@ -1,0 +1,267 @@
+"""Post-specific album readers. Only the worker sees media URLs and platform metadata."""
+import contextlib
+import json
+import re
+from html.parser import HTMLParser
+from urllib.error import HTTPError
+from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+class Failure(Exception):
+    def __init__(self, code, status=400):
+        super().__init__(code)
+        self.code, self.status = code, status
+
+
+CDNS = {
+    "x.com": ("twimg.com",),
+    "instagram.com": ("cdninstagram.com", "fbcdn.net"),
+    "threads.com": ("cdninstagram.com", "fbcdn.net"),
+    "bilibili.com": ("hdslb.com", "biliimg.com", "bilivideo.com", "bilivideo.cn"),
+    "xiaohongshu.com": ("xhscdn.com", "rednotecdn.com", "xhscdn.net"),
+}
+
+
+def site(url):
+    return urlsplit(url).hostname.removeprefix("www.")
+
+
+def safe_remote(url, domains):
+    try:
+        u = urlsplit(url)
+        host = u.hostname or ""
+        if (u.scheme in ("http", "https") and u.username is None and u.password is None and u.port is None
+                and any(host == d or host.endswith("." + d) for d in domains)):
+            return urlunsplit(("https", host, u.path, u.query, ""))
+    except ValueError:
+        pass
+    raise Failure("unsupported_media")
+
+
+class Redirects(HTTPRedirectHandler):
+    def __init__(self, domains):
+        self.domains = domains
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        safe = safe_remote(urljoin(req.full_url, newurl), self.domains)
+        return super().redirect_request(req, fp, code, msg, headers, safe)
+
+
+@contextlib.contextmanager
+def response(url, domains, referer):
+    request = Request(safe_remote(url, domains), headers={"User-Agent": "Mozilla/5.0", "Referer": referer,
+                                                         "Accept-Encoding": "identity"})
+    try:
+        with build_opener(Redirects(domains)).open(request, timeout=20) as stream:
+            yield stream
+    except HTTPError as error:
+        with error:
+            code = {401: "need_login", 403: "blocked", 404: "unavailable", 429: "rate_limited"}.get(error.code, "network")
+            raise Failure(code) from None
+    except OSError:
+        raise Failure("network") from None
+
+
+def document(url, domains, referer):
+    with response(url, domains, referer) as stream:
+        path = urlsplit(stream.geturl()).path.rstrip("/")
+        if path == "/404":
+            raise Failure("unavailable")
+        if path.endswith("/login"):
+            raise Failure("need_login")
+        body = stream.read(8 * 1024 * 1024 + 1)
+    if len(body) > 8 * 1024 * 1024:
+        raise Failure("too_large")
+    return body.decode("utf-8", "replace")
+
+
+def asset(kind, url):
+    return {"kind": kind, "url": url}
+
+
+def gallery_media(records, post):
+    """gallery-dl -j messages: URL=3, Directory=2, Queue=6 (do not follow unrelated posts)."""
+    out = []
+    seen = set()
+    ref = urlsplit(post).path.split("/")
+    for record in records:
+        if record and record[0] == -1:
+            error = str(record[-1]).lower()
+            if "401" in error or "login" in error or "authentication" in error:
+                raise Failure("need_login")
+            if "429" in error:
+                raise Failure("rate_limited")
+            if "403" in error:
+                raise Failure("blocked")
+            raise Failure("unavailable")
+        if len(record) != 3 or record[0] != 3:
+            continue
+        _, url, meta = record
+        if site(post) == "x.com" and str(meta.get("tweet_id", ref[ref.index("status") + 1])) != ref[ref.index("status") + 1]:
+            continue
+        if site(post) == "instagram.com" and meta.get("post_shortcode", ref[-1]) != ref[-1]:
+            continue
+        if url.startswith("ytdl:"):
+            url = url[5:]
+        if url in seen:
+            continue
+        seen.add(url)
+        kind = "video" if meta.get("extension") in ("mp4", "webm", "m3u8", "mov") else "image"
+        out.append(asset(kind, safe_remote(url, CDNS[site(post)])))
+    return out
+
+
+def bili_media(item):
+    major = item.get("modules", {}).get("module_dynamic", {}).get("major") or {}
+    pictures = major.get("draw", {}).get("items") or major.get("opus", {}).get("pics") or []
+    return [asset("image", pic.get("src") or pic["url"]) for pic in pictures]
+
+
+def rednote_media(note):
+    if note.get("type") == "video":
+        streams = note.get("video", {}).get("media", {}).get("stream", {})
+        for variant in streams.get("h264") or []:
+            if variant.get("masterUrl"):
+                return [asset("video", variant["masterUrl"])]
+        return []
+    out = []
+    for photo in note.get("imageList", []):
+        infos = photo.get("infoList") or []
+        url = photo.get("urlDefault") or photo.get("url") or next((v["url"] for v in infos if v.get("url")), "")
+        if not url:
+            raise Failure("unsupported_media")
+        out.append(asset("image", url))
+        clips = (photo.get("stream") or {}).get("h264") or []
+        if clips and clips[0].get("masterUrl"):
+            out.append(asset("video", clips[0]["masterUrl"]))
+    return out
+
+
+def meta_item(item):
+    videos = item.get("video_versions") or []
+    url = item.get("video_url") or (videos and videos[0].get("url"))
+    if url:
+        return asset("video", url)
+    if item.get("is_video") or item.get("media_type") == 2:
+        return None
+    photos = (item.get("image_versions2") or {}).get("candidates") or []
+    url = item.get("display_url") or (photos and photos[0].get("url"))
+    return asset("image", url) if url else None
+
+
+def meta_post(tree, code):
+    pending = [tree]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, dict):
+            embedded = value.get("contextJSON")
+            if isinstance(embedded, str):
+                try:
+                    pending.append(json.loads(embedded))
+                except ValueError:
+                    pass
+            if code in (value.get("code"), value.get("shortcode")):
+                edges = (value.get("edge_sidecar_to_children") or {}).get("edges", [])
+                parts = value.get("carousel_media") or [e["node"] for e in edges] or [value]
+                out = [meta_item(item) for item in parts]
+                if all(out):
+                    return out
+            pending.extend(value.values())
+    return []
+
+
+class Scripts(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.active = False
+        self.scripts = []
+
+    def handle_starttag(self, tag, attrs):
+        self.active = tag == "script"
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.active = False
+
+    def handle_data(self, data):
+        if self.active:
+            self.scripts.append(data)
+
+
+class InstagramEmbed(Scripts):
+    def __init__(self, code):
+        super().__init__()
+        self.code, self.media_type, self.photo = code, "", ""
+        self.post_link = False
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        fields = dict(attrs)
+        if fields.get("data-media-type"):
+            self.media_type = fields["data-media-type"]
+        classes = (fields.get("class") or "").split()
+        if tag == "a":
+            path = urlsplit(fields.get("href") or "").path
+            self.post_link = "EmbeddedMedia" in classes and path.rstrip("/").split("/")[-1] == self.code
+        if tag == "img" and self.post_link and "EmbeddedMediaImage" in classes:
+            self.photo = fields.get("src", "")
+
+    def handle_endtag(self, tag):
+        super().handle_endtag(tag)
+        if tag == "a":
+            self.post_link = False
+
+
+def public_album(url):
+    platform = site(url)
+    code = urlsplit(url).path.rstrip("/").split("/")[-1]
+    if platform == "bilibili.com" and "/opus/" in url:
+        raw = document("https://api.bilibili.com/x/polymer/web-dynamic/v1/detail?id=" + code,
+                       ("api.bilibili.com",), url)
+        data = json.loads(raw)
+        if data.get("code") != 0:
+            raise Failure("unavailable")
+        item = data["data"]["item"]
+        if str(item.get("id_str")) != code:
+            raise Failure("unavailable")
+        return bili_media(item)
+    if platform not in ("xiaohongshu.com", "threads.com", "instagram.com"):
+        return []
+    domains = ("xiaohongshu.com", "rednote.com") if platform == "xiaohongshu.com" else (platform,)
+    page = Scripts()
+    page.feed(document(url, domains, url))
+    for script in page.scripts:
+        if platform == "xiaohongshu.com":
+            found = re.search(r"window\.__INITIAL_STATE__\s*=\s*", script)
+            if not found:
+                continue
+            # The page embeds JSON with bare JS undefined values. Leave strings intact.
+            clean = re.sub(r'"(?:\\.|[^"\\])*"|\bundefined\b',
+                           lambda m: "null" if m[0] == "undefined" else m[0], script[found.end():])
+            tree, _ = json.JSONDecoder().raw_decode(clean)
+            note = tree.get("note", {}).get("noteDetailMap", {}).get(code, {}).get("note", {})
+            return rednote_media(note)
+        try:
+            media = meta_post(json.loads(script), code)
+        except ValueError:
+            continue
+        if media:
+            return media
+    if platform == "instagram.com":
+        embed = InstagramEmbed(code)
+        embed.feed(document(url.rstrip("/") + "/embed/captioned/", domains, url))
+        if embed.media_type == "GraphImage" and embed.photo:
+            return [asset("image", safe_remote(embed.photo, CDNS[platform]))]
+        for script in embed.scripts:
+            try:
+                items = meta_post(json.loads(script), code)
+            except ValueError:
+                continue
+            if items:
+                return items
+        if embed.media_type == "GraphSidecar":
+            raise Failure("unsupported_media")
+    return []

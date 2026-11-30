@@ -1,0 +1,268 @@
+"""WSGI API for Captae miniapp. Run 'python3 server.py local' for loopback debugging."""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import threading
+import time
+from http import HTTPStatus
+from pathlib import Path
+from socketserver import ThreadingMixIn
+from urllib.parse import urlencode
+from urllib.request import urlopen
+from wsgiref.simple_server import WSGIServer, make_server
+from wsgiref.util import FileWrapper
+
+from worker import Engine, Failure, Worker, source_url
+
+TTL = 3600
+JOBS = """CREATE TABLE IF NOT EXISTS jobs (
+ id TEXT PRIMARY KEY, owner TEXT NOT NULL, request TEXT NOT NULL, url TEXT NOT NULL, state TEXT NOT NULL,
+ title TEXT NOT NULL DEFAULT '', choices TEXT NOT NULL DEFAULT '{}', media TEXT NOT NULL DEFAULT '[]',
+ entry INTEGER NOT NULL DEFAULT 0, quality TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
+ files TEXT NOT NULL DEFAULT '[]', created INTEGER NOT NULL, expires INTEGER NOT NULL, UNIQUE(owner, request))"""
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+class Store:
+    def __init__(self, root):
+        self.root = root.resolve()
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with self.connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute(JOBS)
+            db.execute("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL)")
+
+    @contextlib.contextmanager
+    def connect(self):
+        db = sqlite3.connect(self.root / "jobs.sqlite3", timeout=10)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def login(self, owner):
+        token = secrets.token_urlsafe(32)
+        with self.connect() as db:
+            db.execute("INSERT INTO sessions VALUES(?,?,?)", (digest(token), owner, int(time.time()) + 86400))
+        return token
+
+    def owner(self, authorization):
+        with self.connect() as db:
+            row = db.execute("SELECT owner FROM sessions WHERE token=? AND expires>?",
+                             (digest(authorization.removeprefix("Bearer ")), time.time())).fetchone()
+        if not authorization.startswith("Bearer ") or not row:
+            raise Failure("unauthorized", 401)
+        return row[0]
+
+    def create(self, owner, data):
+        url = source_url(data.get("text"))
+        request = data.get("requestId")
+        if not isinstance(request, str) or not re.fullmatch(r"[\w-]{8,80}", request, re.ASCII):
+            raise Failure("bad_request")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT * FROM jobs WHERE owner=? AND request=?", (owner, request)).fetchone()
+            if existing:
+                if existing["expires"] <= time.time():
+                    raise Failure("expired", 410)
+                return public_job(existing)
+            if db.execute("SELECT count(*) FROM jobs WHERE owner=? AND expires>?", (owner, time.time())).fetchone()[0] >= 20:
+                raise Failure("rate_limited", 429)
+            if db.execute("SELECT count(*) FROM jobs WHERE expires>?", (time.time(),)).fetchone()[0] >= 200:
+                raise Failure("busy", 503)
+            job = secrets.token_hex(16)
+            now = int(time.time())
+            db.execute("INSERT INTO jobs(id,owner,request,url,state,created,expires) VALUES(?,?,?,?,'probe_queued',?,?)",
+                       (job, owner, request, url, now, now + TTL))
+            return public_job(self.get(db, job, owner))
+
+    @staticmethod
+    def get(db, job, owner):
+        row = db.execute("SELECT * FROM jobs WHERE id=? AND owner=? AND expires>?", (job, owner, time.time())).fetchone()
+        if not row:
+            raise Failure("not_found", 404)
+        return row
+
+    def list_jobs(self, owner):
+        with self.connect() as db:
+            return [public_job(j) for j in db.execute("SELECT * FROM jobs WHERE owner=? AND expires>? ORDER BY rowid DESC",
+                                                      (owner, time.time()))]
+
+    def select(self, owner, job, data):
+        entry, quality = data.get("entry", 0), data.get("quality", "")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self.get(db, job, owner)
+            choices = json.loads(row["choices"])
+            allowed = [e["n"] for e in choices.get("entries", [])]
+            if not allowed or json.loads(row["media"]):
+                allowed.append(0)
+            if type(entry) is not int or entry not in allowed or quality not in ["", *[q["label"] for q in choices.get("qualities", [])]]:
+                raise Failure("bad_selection")
+            if row["state"] == "select":
+                db.execute("UPDATE jobs SET state='download_queued',entry=?,quality=?,expires=? WHERE id=?",
+                           (entry, quality, int(time.time()) + TTL, job))
+            elif row["state"] not in ("download_queued", "downloading", "ready") or (entry, quality) != (row["entry"], row["quality"]):
+                raise Failure("conflict", 409)
+            return public_job(self.get(db, job, owner))
+
+    def claim(self):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM jobs WHERE state IN ('probe_queued','download_queued') AND expires>? ORDER BY rowid LIMIT 1",
+                             (time.time(),)).fetchone()
+            if row:
+                state = "probing" if row["state"] == "probe_queued" else "downloading"
+                db.execute("UPDATE jobs SET state=?,expires=? WHERE id=?", (state, int(time.time()) + TTL, row["id"]))
+            return row
+
+    def update(self, job, **fields):
+        fields["expires"] = int(time.time()) + TTL
+        assignments = ",".join(f"{key}=?" for key in fields)
+        with self.connect() as db:
+            db.execute(f"UPDATE jobs SET {assignments} WHERE id=?", [*fields.values(), job])
+
+    def cleanup(self):
+        with self.connect() as db:
+            db.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
+            for row in db.execute("SELECT id FROM jobs WHERE expires<=?", (time.time(),)).fetchall():
+                shutil.rmtree(self.root / row["id"], ignore_errors=True)
+                db.execute("DELETE FROM jobs WHERE id=?", (row["id"],))
+
+
+def public_job(row):
+    return {"id": row["id"], "state": row["state"], "title": row["title"], "error": row["error"],
+            "files": json.loads(row["files"]), **json.loads(row["choices"])}
+
+
+def wechat_login(app_id, secret):
+    def exchange(code):
+        query = urlencode({"appid": app_id, "secret": secret, "js_code": code, "grant_type": "authorization_code"})
+        try:
+            with urlopen("https://api.weixin.qq.com/sns/jscode2session?" + query, timeout=8) as response:
+                result = json.load(response)
+        except (OSError, ValueError):
+            raise Failure("wechat_unavailable", 503) from None
+        if not result.get("openid"):
+            raise Failure("login_failed", 401)
+        return result["openid"]
+    return exchange
+
+
+class Application:
+    def __init__(self, store, exchange):
+        self.store, self.exchange = store, exchange
+
+    @staticmethod
+    def body(env):
+        try:
+            size = int(env.get("CONTENT_LENGTH") or 0)
+            if not 0 < size <= 16384:
+                raise Failure("bad_request")
+            body = json.loads(env["wsgi.input"].read(size))
+        except (TypeError, ValueError):
+            raise Failure("bad_request") from None
+        if not isinstance(body, dict):
+            raise Failure("bad_request")
+        return body
+
+    def route(self, env):
+        path, method = env["PATH_INFO"], env["REQUEST_METHOD"]
+        if path == "/v1/session" and method == "POST":
+            code = self.body(env).get("code")
+            if not isinstance(code, str) or not 0 < len(code) <= 256:
+                raise Failure("bad_request")
+            return 200, {"token": self.store.login(self.exchange(code))}
+        owner = self.store.owner(env.get("HTTP_AUTHORIZATION", ""))
+        if path == "/v1/jobs" and method == "POST":
+            return 202, self.store.create(owner, self.body(env))
+        if path == "/v1/jobs" and method == "GET":
+            return 200, {"jobs": self.store.list_jobs(owner)}
+        match = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})(?:/(download|files/([0-9]{1,3})))?", path)
+        if not match:
+            raise Failure("not_found", 404)
+        job, action, index = match.groups()
+        if action == "download" and method == "POST":
+            return 202, self.store.select(owner, job, self.body(env))
+        with self.store.connect() as db:
+            row = self.store.get(db, job, owner)
+        if method == "GET" and not action:
+            return 200, public_job(row)
+        if method == "GET" and index is not None and row["state"] == "ready":
+            files = json.loads(row["files"])
+            if int(index) < len(files):
+                file = files[int(index)]
+                return 200, (self.store.root / job / file["name"], file["mime"])
+        raise Failure("not_found", 404)
+
+    def __call__(self, env, start):
+        try:
+            status, data = self.route(env)
+            if isinstance(data, tuple):
+                path, mime = data
+                stream = path.open("rb")
+                start("200 OK", [("Content-Type", mime), ("Content-Length", str(os.fstat(stream.fileno()).st_size)),
+                                 ("Cache-Control", "private, no-store")])
+                return env.get("wsgi.file_wrapper", FileWrapper)(stream, 65536)
+        except FileNotFoundError:
+            status, data = 404, {"error": "not_found"}
+        except Failure as err:
+            status, data = err.status, {"error": err.code}
+        body = json.dumps(data, ensure_ascii=False).encode()
+        start(f"{status} {HTTPStatus(status).phrase}", [("Content-Type", "application/json; charset=utf-8"),
+              ("Cache-Control", "no-store"), ("Content-Length", str(len(body)))])
+        return [body]
+
+
+def store_from_env():
+    return Store(Path(os.environ.get("CAPTAE_API_DATA", Path(__file__).resolve().parent / "var")))
+
+
+def production():
+    return Application(store_from_env(), wechat_login(os.environ["WECHAT_APP_ID"], os.environ["WECHAT_APP_SECRET"]))
+
+
+def work(store):
+    with (store.root / "worker.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with store.connect() as db:
+            db.execute("UPDATE jobs SET state='failed',error='interrupted' WHERE state IN ('probing','downloading')")
+        worker = Worker(store, Engine())
+        while True:
+            if not worker.step():
+                time.sleep(1)
+
+
+class ThreadedServer(ThreadingMixIn, WSGIServer):
+    daemon_threads = True
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mode", choices=["local", "serve", "worker"])
+    parser.add_argument("--port", type=int, default=8787)
+    args = parser.parse_args()
+    if args.mode == "worker":
+        work(store_from_env())
+    else:
+        if args.mode == "local":
+            store = store_from_env()
+            # Local simulator only. Never expose this listener through a reverse proxy.
+            app = Application(store, lambda code: "local-developer")
+            threading.Thread(target=work, args=(store,), daemon=True).start()
+        else:
+            app = production()
+        with make_server("127.0.0.1", args.port, app, server_class=ThreadedServer) as http:
+            http.serve_forever()

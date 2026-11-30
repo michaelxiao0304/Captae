@@ -1,0 +1,82 @@
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from wsgiref.util import setup_testing_defaults
+
+from server import Application, Store
+from worker import Worker, source_url, Failure
+
+
+class Flow(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = Store(Path(self.temp.name))
+        self.app = Application(self.store, lambda code: {"a": "alice", "b": "bob"}[code])
+        self.alice = self.call("POST", "/session", {"code": "a"})[1]["token"]
+        self.bob = self.call("POST", "/session", {"code": "b"})[1]["token"]
+
+    def call(self, method, path, data=None, token=""):
+        body = json.dumps(data or {}).encode()
+        env = {}
+        setup_testing_defaults(env)
+        env.update(PATH_INFO="/v1" + path, REQUEST_METHOD=method, CONTENT_LENGTH=str(len(body)),
+                   HTTP_AUTHORIZATION="Bearer " + token)
+        env["wsgi.input"] = io.BytesIO(body)
+        headers = []
+        result = self.app(env, lambda status, h: headers.extend([int(status[:3]), dict(h)]))
+        try:
+            payload = b"".join(result)
+        finally:
+            if hasattr(result, "close"):
+                result.close()
+        return headers[0], json.loads(payload) if headers[1]["Content-Type"].startswith("application/json") else payload
+
+    def create(self):
+        return self.call("POST", "/jobs", {"text": "分享视频 https://www.bilibili.com/video/BV17x411w7KC/ 看看",
+                                           "requestId": "sample-request-1234"}, self.alice)
+
+    def test_full_flow_and_owner_isolation(self):
+        class Engine:
+            def probe(self, url, directory):
+                return {"title": "分 P", "choose": True, "entries": [{"n": 2, "title": "第二段"}], "qualities": []}
+
+            def download(engine, url, directory, entry, quality):
+                self.assertEqual((entry, quality), (2, ""))
+                (directory / "video.mp4").write_bytes(b"movie")
+
+        worker = Worker(self.store, Engine())
+        status, job = self.create()
+        self.assertEqual(status, 202)
+        path = "/jobs/" + job["id"]
+        self.assertEqual(self.create()[1]["id"], job["id"])
+        self.assertEqual(self.call("GET", path, token=self.bob)[0], 404)
+        self.assertEqual(self.call("GET", "/jobs", token=self.bob)[1]["jobs"], [])
+        worker.step()
+        self.assertEqual(self.call("GET", path, token=self.alice)[1]["entries"][0]["n"], 2)
+        self.assertEqual(self.call("POST", path + "/download", {"entry": 3}, self.alice)[0], 400)
+        for unused in range(2):
+            self.assertEqual(self.call("POST", path + "/download", {"entry": 2}, self.alice)[0], 202)
+        worker.step()
+        self.assertEqual(self.call("GET", path, token=self.alice)[1]["state"], "ready")
+        self.assertEqual(self.call("GET", path + "/files/0", token=self.bob)[0], 404)
+        self.assertEqual(self.call("GET", path + "/files/0", token=self.alice), (200, b"movie"))
+        with self.store.connect() as db:
+            db.execute("UPDATE jobs SET expires=0")
+        self.assertEqual(self.call("GET", path + "/files/0", token=self.alice)[0], 404)
+        worker.step()
+        self.assertFalse((self.store.root / job["id"]).exists())
+
+    def test_errors_at_entry(self):
+        self.assertEqual(self.call("GET", "/jobs")[0], 401)
+        for url in ["https://example.net/", "https://x.com@localhost/post/2",
+                    "https://www.instagram.com/accounts/login/", "https://www.bilibili.com:8443/video/BV17x411w7KC"]:
+            with self.subTest(url=url), self.assertRaises(Failure):
+                source_url(url)
+        self.assertIn("xsec_token=ab%2B", source_url("分享 https://www.xiaohongshu.com/explore/" + "a"*24 + "?xsec_token=ab%2B。"))
+
+
+if __name__ == "__main__":
+    unittest.main()

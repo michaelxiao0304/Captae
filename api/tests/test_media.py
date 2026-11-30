@@ -1,0 +1,81 @@
+import json
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from media import Failure, bili_media, gallery_media, rednote_media, meta_post, public_album
+from worker import source_url, resolve_short
+
+
+class Album(unittest.TestCase):
+    def test_share_links(self):
+        self.assertEqual(source_url("动态 https://t.bilibili.com/123456"), "https://www.bilibili.com/opus/123456")
+        self.assertEqual(source_url("https://www.threads.net/@nasa/post/abcdef"), "https://www.threads.com/@nasa/post/abcdef")
+
+    def test_bili_article_redirects_to_a_validated_opus(self):
+        url = "https://www.bilibili.com/read/cv5560829"
+        with patch("worker.build_opener") as opener:
+            opener.return_value.open.side_effect = HTTPError(url, 302, "", {"Location": "/opus/376877663625978390"}, None)
+            self.assertEqual(resolve_short(url), "https://www.bilibili.com/opus/376877663625978390")
+
+    def test_gallery_mixed_and_replies(self):
+        records = [[2, {}], [3, "https://pbs.twimg.com/media/first?format=jpg", {"extension": "jpg", "tweet_id": 42}],
+                   [3, "https://video.twimg.com/second.mp4", {"extension": "mp4", "tweet_id": 42}],
+                   [3, "https://pbs.twimg.com/media/reply", {"extension": "jpg", "tweet_id": 43}]]
+        media = gallery_media(records, "https://x.com/example/status/42")
+        self.assertEqual([m["kind"] for m in media], ["image", "video"])
+
+    def test_bili_dynamic_and_xhs(self):
+        data = {"modules": {"module_dynamic": {"major": {"draw": {"items": [{"src": "https://i0.hdslb.com/test.jpg"}]}}}}}
+        self.assertEqual(bili_media(data)[0]["kind"], "image")
+        note = {"type": "normal", "imageList": [{"urlDefault": "https://sns-webpic.xhscdn.com/1"},
+                                                {"urlDefault": "https://sns-webpic.xhscdn.com/2"}]}
+        self.assertEqual(len(rednote_media(note)), 2)
+
+    def test_threads_selects_only_matching_post(self):
+        media = {"code": "match123", "carousel_media": [{"image_versions2": {"candidates": [{"url": "https://scontent.cdninstagram.com/1.jpg"}]}},
+                                                        {"video_versions": [{"url": "https://scontent.cdninstagram.com/2.mp4"}]}]}
+        out = meta_post({"items": [{"code": "other"}, media]}, "match123")
+        self.assertEqual([m["kind"] for m in out], ["image", "video"])
+
+    def test_instagram_graph_carousel_preserves_children(self):
+        tree = {"shortcode": "match123", "display_url": "https://cover", "edge_sidecar_to_children": {"edges": [
+            {"node": {"display_url": "https://photo"}}, {"node": {"is_video": True, "video_url": "https://clip"}}]}}
+        self.assertEqual(meta_post(tree, "match123"), [{"kind": "image", "url": "https://photo"},
+                                                        {"kind": "video", "url": "https://clip"}])
+
+    def test_missing_carousel_item_is_not_silently_omitted(self):
+        tree = {"code": "match123", "carousel_media": [{"image_versions2": {"candidates": [{"url": "https://photo"}]}}, {}]}
+        self.assertEqual(meta_post(tree, "match123"), [])
+
+    def test_public_instagram_embed_only_delivers_declared_single_image(self):
+        post = "https://www.instagram.com/p/match123"
+        for kind in ("GraphImage", "GraphSidecar", "GraphVideo"):
+            html = (f'<div data-media-type="{kind}"><a class="EmbeddedMedia" href="{post}/">'
+                    '<img class="EmbeddedMediaImage" src="https://media.cdninstagram.com/1.jpg"></a></div>')
+            with self.subTest(kind=kind), patch("media.document", side_effect=["", html]):
+                if kind == "GraphSidecar":
+                    with self.assertRaisesRegex(Failure, "unsupported_media"):
+                        public_album(post)
+                    continue
+                result = public_album(post)
+                self.assertEqual(result, [{"kind": "image", "url": "https://media.cdninstagram.com/1.jpg"}]
+                                 if kind == "GraphImage" else [])
+
+    def test_gallery_reports_login_and_rejects_partial_album(self):
+        records = [[3, "https://media.cdninstagram.com/1.jpg", {}],
+                   [-1, {"error": "HttpError", "message": "401 Unauthorized"}]]
+        with self.assertRaisesRegex(Failure, "need_login"):
+            gallery_media(records, "https://www.instagram.com/p/match123")
+
+    def test_xiaohongshu_share_page_extracts_matching_note_media(self):
+        code = "1" * 24
+        for note, kinds in [
+            ({"type": "video", "video": {"media": {"stream": {"h264": [{"masterUrl": "https://sns-video.xhscdn.com/1.mp4"}]}}}}, ["video"]),
+            ({"type": "normal", "imageList": [{"urlDefault": "https://sns-webpic.xhscdn.com/1.jpg",
+                                                "stream": {"h264": [{"masterUrl": "https://sns-video.xhscdn.com/1.mp4"}]}}]}, ["image", "video"]),
+        ]:
+            data = {"note": {"noteDetailMap": {"other": {"note": {}}, code: {"note": note}}}}
+            page = "<script>window.__INITIAL_STATE__=" + json.dumps(data) + ";</script>"
+            with self.subTest(kinds=kinds), patch("media.document", return_value=page):
+                items = public_album("https://www.xiaohongshu.com/explore/" + code)
+                self.assertEqual([item["kind"] for item in items], kinds)
