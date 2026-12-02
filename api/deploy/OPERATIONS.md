@@ -2,21 +2,29 @@
 
 ## 当前临时调试入口
 
-维护者确认备案接入仍在办理，当前 `miniapp/config.js` 使用 `https://101.132.60.65`。请求经过阿里云新建的 `captae-ip` 站点再到 AWS。IP 入口继续使用原默认站点的自签名证书 `/etc/nginx/ssl/ip.crt` 与 `ip.key`；未替换原证书，也未改动默认站点。IP 客户端可能不发送 SNI，TLS 握手由原默认站点提供相同的证书，随后按 Host 匹配新增 IP 站点的路由。
+维护者确认备案接入仍在办理，当前 `miniapp/config.js` 使用 `https://101.132.60.65`。请求经过阿里云新建的 `captae-ip` 站点到本机 API，再按平台分配给本机或 AWS。IP 入口继续使用原默认站点的自签名证书 `/etc/nginx/ssl/ip.crt` 与 `ip.key`；未替换原证书，也未改动默认站点。IP 客户端可能不发送 SNI，TLS 握手由原默认站点提供相同的证书，随后按 Host 匹配新增 IP 站点的路由。
 
-微信开发者工具必须开启“不校验合法域名、TLS 及 HTTPS 证书”，本机私有配置已设置 `urlCheck: false`。该选项不纳入提交。临时入口仅用于开发联调，不作为可发布的小程序合法域名；登录使用真实微信 code，AppSecret 已配置于 AWS，不提供公网模拟登录。后续备案接入通过后，改 `apiBase` 为 `https://techsync.cn`，重新编译并配置微信的 request/downloadFile 域名即可，无需修改后端业务代码。
+微信开发者工具必须开启“不校验合法域名、TLS 及 HTTPS 证书”，本机私有配置已设置 `urlCheck: false`。该选项不纳入提交。临时入口仅用于开发联调，不作为可发布的小程序合法域名；登录使用真实微信 code，AppSecret 已配置于两台服务器，不提供公网模拟登录。后续备案接入通过后，改 `apiBase` 为 `https://techsync.cn`，重新编译并配置微信的 request/downloadFile 域名即可，无需修改后端业务代码。
 
 IP 入口和域名入口共用新增的 `captae-aliyun-routes.conf`。两者到 AWS 的 HTTPS 回源始终校验证书。公网 IP 验收在发送临时令牌之前，用经过 SSH 取得的原证书指纹确认目标身份；开发者工具跳过证书校验的临时配置不具备这项指纹校验能力。
 
 ## 请求链路
 
-正式链路：`微信小程序 → HTTPS techsync.cn（阿里云 101.132.60.65）→ HTTPS 3.0.41.193（AWS）→ 127.0.0.1:8787 API → 原有 worker / Captae CLI`
+```text
+微信小程序 → HTTPS techsync.cn / 临时 IP（阿里云 101.132.60.65）
+                    → 127.0.0.1:8787 API：身份、任务、按链接域名分流
+                        ├─ B 站、小红书 → 阿里云 worker → 原 Captae CLI / 下载工具
+                        └─ X、Instagram、Threads → relay → HTTPS AWS 3.0.41.193
+                                                              → 原 API / worker / CLI
+```
 
-阿里云仅转发 `/v1/`，包括登录、任务及文件接口；保留请求方法、正文、查询参数和 Authorization。文件流直接返回，不启用代理缓存或磁盘缓冲。入口请求体限制为 16 KiB，读取超时为 180 秒。客户端仍按任务状态轮询，无需等待一次 HTTP 请求完成整段下载。
+Nginx 仅将 `/v1/` 交给阿里云本机 API，保留请求方法、正文和 Authorization。`source_url` 先验证并规范化分享链接，`relay.backend_for_url` 再按主机名决定执行位置；B 站与小红书短链也在阿里云展开，不先转给 AWS。任务 ID、查询、选择与文件接口对客户端保持不变。阿里云统一保存任务索引及微信会话，海外任务的 AWS ID 只存在服务器数据库中。
+
+国内图片、视频在阿里云下载及存储；海外文件仍在 AWS，阿里云按用户归属验证后流式返回，不额外保存一份。Nginx 不启用代理缓存或磁盘缓冲。入口请求体限制为 16 KiB，读取超时为 180 秒；登录限流每 IP 每分钟 10 次、突发 8 次，不限制正常任务轮询。客户端仍按任务状态轮询，无需等待一次 HTTP 请求完成整段下载。
 
 AWS 已有 `2ammoss.com` 证书，SAN 同时包含 `www.2ammoss.com`。新增独立 HTTPS 站点使用后者，阿里云连接固定 IP `3.0.41.193`，发送 `www.2ammoss.com` 的 SNI/Host 并校验证书链和主机名。这个回源域名不需要配置到小程序，也不依赖阿里云对它进行 DNS 解析。原有 `2ammoss.com` 及 IP 站点保留。
 
-阿里云覆盖 X-Real-IP；AWS 仅信任 `101.132.60.65` 提供的该头，使登录限流按真实请求来源计算。API 和 worker 仍使用既有鉴权、任务隔离、文件有效期与进程权限。
+登录限流现在由阿里云执行。AWS 原 Nginx 的来源信任规则保留；relay 不向 AWS 调用微信登录，而是使用共享密钥签发的 60 秒 HMAC 委托令牌。只有显式配置 `CAPTAE_TRUST_RELAY=1` 的 API 才接受该令牌。AWS 仍按用户标识隔离任务与文件；客户端会话令牌不会作为服务间凭据转发。
 
 ## 配置文件与变更范围
 
@@ -25,20 +33,53 @@ AWS 已有 `2ammoss.com` 证书，SAN 同时包含 `www.2ammoss.com`。新增独
 | 阿里云 | `aliyun-techsync.nginx.conf` | `/etc/nginx/sites-available/captae-techsync` 及同名 sites-enabled 链接 |
 | 阿里云 | `aliyun-ip.nginx.conf` | `/etc/nginx/sites-available/captae-ip` 及同名 sites-enabled 链接 |
 | 阿里云 | `aliyun-routes.nginx.conf` | `/etc/nginx/snippets/captae-aliyun-routes.conf` |
+| 阿里云 | `aliyun-limits.nginx.conf` | `/etc/nginx/conf.d/captae-limits.conf` |
+| 阿里云 | `aliyun-api.service` | `/etc/systemd/system/captae-api.service` |
+| 阿里云 | `aliyun-worker.service` | `/etc/systemd/system/captae-worker.service` |
+| 阿里云 | `aliyun-relay.service` | `/etc/systemd/system/captae-relay.service` |
+| 阿里云 | `aliyun-swap.swap` | `/etc/systemd/system/opt-captae-swapfile.swap` |
 | 阿里云 | `renew-techsync.sh` | `/etc/letsencrypt/renewal-hooks/deploy/captae-techsync`，权限 755 |
 | AWS | `aws-techsync.nginx.conf` | `/etc/nginx/sites-available/captae-techsync` 及同名 sites-enabled 链接 |
 
 这些配置针对当前两台已部署机器，不是可覆盖整份 Nginx 配置的模板。阿里云原有 `nginx.conf`、`sites-available/webapp`、`snippets/secretchat-http.conf`、`snippets/secretchat-https.conf`、已有证书和应用均保持不变。新增站点继续引用原有 secretchat HTTPS 路由，非 `/v1/` 请求仍转交原本的 8899 服务。仅 `techsync.cn` 的 HTTP 入口改为跳转 HTTPS，ACME 验证目录除外；其他域名和 IP 的路由不变。
 
-AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 `captae-jobs.conf`。没有更改原 API/worker 服务、旧站点或 SSH/防火墙规则。本期代码修改仅为小程序 `config.js` 的域名和部署文件；`project.config.json` 中使用者本地的 AppID 及开发者工具配置保留，不纳入此次提交。
+AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 `captae-jobs.conf`。分流部署通过新增 `captae-api.service.d/routing.conf` 和 `captae-worker.service.d/routing.conf` 切换代码路径及委托配置，原 unit 文件、旧站点、SSH/防火墙规则保持不变。小程序本次不需要改代码；`project.config.json` 中使用者本地的 AppID 及开发者工具配置保留，不纳入此次提交。
 
-部署时先安装公共路由片段，再安装引用它的站点。更新本次新增的站点文件后，先执行 `nginx -t`，通过后执行 `systemctl reload nginx`。需要撤销本次站点时，仅移除对应机器 `/etc/nginx/sites-enabled/captae-techsync` 链接，阿里云另移除 `sites-enabled/captae-ip` 链接，再检查并 reload；原有站点会继续工作。
+部署时先启动 API，再安装限流文件、公共路由片段及引用它的站点。更新本次新增的站点文件后，先执行 `nginx -t`，通过后执行 `systemctl reload nginx`。需要撤销整个 Captae 入口时，仅移除对应机器 `/etc/nginx/sites-enabled/captae-techsync` 链接，阿里云另移除 `sites-enabled/captae-ip` 链接，再检查并 reload；原有站点会继续工作。
+
+## 双机服务与维护
+
+两台服务器共用代码 `/opt/captae/releases/routing-20261202/api`，`/opt/captae/current` 指向该版本。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
+
+| 配置 | 阿里云 | AWS |
+| --- | --- | --- |
+| `/etc/captae/wechat.env` | `WECHAT_APP_ID`、`WECHAT_APP_SECRET`，供 API 使用 | 保留既有凭据，兼容原入口 |
+| `/etc/captae/relay.env` | `CAPTAE_AWS_ORIGIN=https://www.2ammoss.com`、`CAPTAE_AWS_ADDRESS=3.0.41.193`、`CAPTAE_RELAY_SECRET` | 相同 `CAPTAE_RELAY_SECRET`、`CAPTAE_TRUST_RELAY=1`；不设 AWS_ORIGIN |
+| 运行进程 | `captae-api`、`captae-worker`、`captae-relay` | `captae-api`、`captae-worker` |
+
+两份 env 文件均为 `0600 root:root`，只由 systemd 注入需要它们的服务。阿里云下载 worker 不接收微信或委托密钥。轮换微信密钥时更新两台 `wechat.env` 并重启各自 API；轮换共享委托密钥时同时更新两台 `relay.env`，重启 AWS API、阿里云 API 和 relay。不要把 env 文件、完整进程环境或令牌输出到日志。
+
+阿里云使用与 AWS 相同的 Captae CLI 0.4.0、yt-dlp 2026.11.23、gallery-dl 1.32.21、gunicorn 27.0.1，系统 FFmpeg 6.1.1、aria2 1.37.0。CLI 原二进制直接复用，未修改 Rust。阿里云 apt 安装缺少的媒体工具及其依赖，未升级既有软件包；Python 包安装到独立 venv。
+
+阿里云内存约 1.7 GiB，已有 Java/MySQL 应用。新增 API 内存上限 192 MiB，本地 worker 上限 512 MiB、CPU 上限一核，relay 上限 96 MiB；启用独立 `/opt/captae/swapfile` 2 GiB 及对应 swap unit，没有改 `/etc/fstab`。worker 开始处理前检查至少 570 MiB 工作空间加 512 MiB 余量，不足则返回 `busy`。这些限制降低对原应用的影响，但并发容量仍需负载验收。
+
+数据库启动时事务性补齐 `backend`、`remote_id` 两列，旧任务默认 `local`；AWS 因而仍由原 worker 执行。阿里云切换前已复制 AWS 的 4 个有效会话，切换时没有存续任务。以后迁移旧 AWS 任务时须设 `backend=aws`、`remote_id=旧 ID`，保留原 ID/用户归属；**不要再次导入 `request` 以 `relay-` 开头的新委托任务**，它们已经有阿里云索引。复制 SQLite 时使用 backup API 或事务导出，不直接复制正在使用的数据库文件。
+
+更新服务前先确认没有 `probing` / `downloading` 的任务，再切版本、重启对应服务。阿里云本地与 relay 分别使用 `worker.lock`、`relay.lock`，恢复逻辑只处理各自的队列。当前同类 worker 仍只允许运行一个。
+
+```sh
+systemctl is-active captae-api captae-worker captae-relay
+systemctl show captae-api captae-worker captae-relay -p Id -p MemoryCurrent -p NRestarts
+nginx -t
+```
+
+若只回滚分流：把阿里云 `/opt/captae/rollback/aliyun-routes-before-routing.conf` 恢复到 Captae 专用路由片段，`nginx -t` 后 reload，恢复全部请求转 AWS。保留阿里云数据库和任务文件，不删除原应用配置。阿里云新发会话会在 AWS 收到 401 后由客户端重新换取；阿里云本地任务在旧链路不可见，应先停止接单、等任务完成并告知影响。AWS 委托能力可保留，随后在无任务时停用阿里云 Captae 服务。完整代码回滚可移除 AWS 新增的两个 `routing.conf` drop-in 并重启其 API/worker；旧数据库新增列兼容旧代码。
 
 ## 证书与续期
 
 - 阿里云：`/etc/letsencrypt/live/captae-techsync/`，域名 `techsync.cn`，当前证书有效至 2027-03-02。使用既有系统 `certbot.timer`；新增的 deploy hook 只在本证书续期成功后校验并 reload Nginx。
 - AWS：复用 `/etc/letsencrypt/live/2ammoss.com/`，当前证书有效至 2027-03-02。使用既有 `captae-cert-renew.timer`，保持原有域名的 DNS 和 HTTP ACME 路由可达。此次未更改该证书或它的续期配置。
-- 私钥仅在各自服务器中，未复制到另一台机器或仓库。AppSecret 同样只能存放在 AWS 的 `/etc/captae/wechat.env`。
+- TLS 私钥仅在各自服务器中，未复制到另一台机器或仓库。AppSecret 仅存放在两台服务器的 `/etc/captae/wechat.env`，不进入客户端或仓库。
 
 备案接入恢复后，检查阿里云公网 80 端口的 `/.well-known/acme-challenge/` 路径可达，再执行 `certbot renew --cert-name captae-techsync --dry-run` 验证续期。证书签发成功不代表公网备案接入已经就绪。
 
@@ -53,6 +94,12 @@ AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 
 7. 根据维护者暂用 IP 的要求，新增独立 `captae-ip` 站点并复用公共路由。原配置和原 IP 证书 SHA-256 均保持不变，原域名首页与 IP 首页仍返回原本的 302。公网 IP 的 `/v1/jobs` 正确返回 API 的 401。本次准备、最终未采用的独立 IP 证书工具目录已清理。
 8. 本机通过公网 `https://101.132.60.65` 重跑完整任务流程，成功下载同一 Threads JPEG 与 Instagram MP4，字节数及 SHA-256 均与第 6 项相同。测试固定核对原 IP 证书指纹，且通过未登录 401、超限请求 413、禁止缓存等检查；临时测试数据与会话已清理。小程序客户端 3 项测试及 JS 语法检查再次通过。真实微信登录和真机相册保存不在此次验收范围。
 9. 将维护者提供的 AppID/AppSecret 写入 AWS `/etc/captae/wechat.env`，保留文件中的其他配置，权限为 `0600 root:root`，并重启 `captae-api`。从 AWS 调用微信官方稳定版接口凭据接口（普通模式、`force_refresh: false`）验证成功；未输出或保存返回令牌。阿里云公网入口仍正常返回未登录 401。密钥没有写入客户端、仓库或文档，真实 `wx.login` code 的登录流程仍需在开发者工具或真机中验证。
+10. 按维护者要求增加域名分流。先编写失败测试，再实现共享任务索引、独立本地/海外队列、短时委托鉴权及海外文件流；API 只增加内部字段，客户端协议与 Rust 下载逻辑保持不变。补充低磁盘余量保护，避免挤占原应用磁盘。
+11. 核对阿里云原应用、配置与资源后，新增独立账号、目录、venv、媒体工具、三个 systemd 服务及 swap unit。AWS 先升级兼容 API，再迁移有效会话、启动阿里云服务，最后仅切换 Captae 路由片段。原应用配置和证书的五项 SHA-256 均与下列基线一致，原首页响应保持正常，新增服务无异常重启。
+12. macOS、Aliyun Linux、AWS Linux 回归各运行 23 项 Python 测试，其中 22 项通过、1 项真实 CLI 本地测试因未启用对应开关而跳过；新增实际 HTTP 双服务测试已运行。小程序 Node 客户端 3 项测试通过。HTTP 集成测试使用固定测试媒体；真实平台另见下一项。
+13. 公网 IP 入口同时提交 B 站、小红书、Threads、Instagram 任务，核对数据库证实只有后两项进入 AWS。Threads JPEG 为 1,833,100 字节，SHA-256 `12652d5c2ff9576a23fbeedce1806b011900e37ee77ab6be142c253f90d6b4d8`；Instagram MP4 为 1,949,831 字节，SHA-256 `9d6216a2a14bd739eae6d5246f6e10b5b33cd0b9304c3242f50fb63aaf0a4e0c`。文件长度及 FFprobe 核验通过，未登录返回 401，另一用户读取返回 404。测试会话、任务与媒体已清理。
+14. 国内来源仍有未解决限制：B 站 `BV17x411w7KC` 在阿里云 CLI 返回 `unsupported`，单独 yt-dlp 诊断显示源站 HTTP 412；小红书 `xhslink.cn/o/6viyRBxisPX` 在阿里云返回 `need_login`。分流已生效，不等于这两项真实下载验收通过。未加入来源平台账号或修改原下载引擎。
+15. 整理分流操作、迁移、回滚与验收记录，同步更新上线清单。未扩展原应用权限、修改 SSH 管理规则或调整小程序接口。ub-mode 指定的 crapper/dryer/mutator 工具在本会话不可用，验证采用行为测试、实际 HTTP 与部署后的真实媒体请求。
 
 原配置校验值（用于核对本次变更边界）：
 
@@ -67,5 +114,5 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 ## 维护者后续配置
 
 1. 核实 `techsync.cn` 的网站备案已接入阿里云，而不只是域名注册/实名认证或其他接入商的备案。阿里云给出了 [已备案仍被阻断的排查说明](https://help.aliyun.com/zh/icp-filing/basic-icp-service/support/web-site-suddenly-appeared-for-the-record-to-block-or-hang-and-so-on-and-so-forth)。阻断解除后重新验收公网 HTTPS 和证书自动续期。
-2. AWS 的 `WECHAT_APP_ID`、`WECHAT_APP_SECRET` 已配置并通过官方接口校验。重新编译小程序，验证真实微信登录；后续如重置 AppSecret，更新 `/etc/captae/wechat.env` 并重启 `captae-api`。未向公网启用模拟登录。
+2. 同一组 `WECHAT_APP_ID`、`WECHAT_APP_SECRET` 已配置到两台服务器，此前已在 AWS 通过官方接口校验。重新编译小程序，验证经阿里云的真实微信登录；后续如重置 AppSecret，按上文同时更新两台配置。未向公网启用模拟登录。
 3. 微信公众平台中，将 `https://techsync.cn` 同时加入 request 与 downloadFile 合法域名。开发者工具重新编译，随后使用体验版测试真机登录、图片与视频保存。

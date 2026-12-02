@@ -12,6 +12,12 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 - 命令行 `captae`：浏览器插件的 Native Messaging 宿主、AI 助手用的 MCP 服务器，以及 probe / download / update / engine / status 等命令。
 - `skills/captae/SKILL.md`：写给 AI 助手的工具说明。
 
+## 微信小程序分支（2026-12-02 — 12-03）
+
+`codex/wechat-miniapp` 新增独立 `miniapp/` 与 `api/`，复用既有 CLI/下载引擎。现网阿里云统一处理身份及任务，B 站、小红书在阿里云执行，X、Instagram、Threads 委托 AWS；客户端接口不变。分流已部署，Threads 图片与 Instagram 视频已走公网入口下载；B 站阿里云样例仍有 HTTP 412，小红书样例仍需来源平台登录。域名备案接入、真实微信自动身份校验及真机保存尚待验收。
+
+操作见 `api/RUNBOOK.md`、`api/deploy/OPERATIONS.md`，上线待办见 `api/LAUNCH-CHECKLIST.md`。阿里云原有站点与证书保持不变，后续部署只能操作 Captae 专用配置。
+
 ## 第三轮（2026-11-23 — 11-24）做了什么
 
 - **下载可靠性**：失败都归到 15 个错误码，界面、插件、AI 助手都按错误码给原因和下一步按钮，不再只有一句「读取视频信息失败」；安装包附带 deno（从访达打开时 yt-dlp 找不到 JS 运行时，YouTube 读不了，这是第二轮最主要的失败原因）；

@@ -19,13 +19,21 @@ python api/server.py local
 
 在微信开发者工具导入仓库下的 `miniapp/`，使用开发版模拟器。在本地设置中允许调试未登记的域名，临时将 `miniapp/config.js` 的 `apiBase` 清空。模拟器会访问 `http://127.0.0.1:8787`。本地模式把所有请求视为同一个调试用户，只供本机模拟器使用。可以通过 `--port` 和 `simulatorBase` 同步更换端口。本机调试结束后恢复服务器地址；当前为 `https://101.132.60.65`，备案接入通过后改为 `https://techsync.cn`。
 
-## 当前的阿里云入口与 AWS 下载服务
+## 当前的阿里云分流与 AWS 下载服务
 
 备案接入尚未通过，当前小程序默认使用临时 IP 入口 `https://101.132.60.65`，供微信开发者工具联调。它沿用阿里云原有自签名证书，需在开发者工具中开启“不校验合法域名、TLS 及 HTTPS 证书”；本机 `project.private.config.json` 已有 `urlCheck: false`。这不是可发布的正式服务器域名。
 
-正式地址为 `https://techsync.cn`，DNS A 记录已经指向阿里云 `101.132.60.65`，域名证书也已部署。备案接入通过后，只需将 `miniapp/config.js` 的 `apiBase` 切回该域名并重新编译。两种入口均只将 `/v1/` 反向代理到 AWS `3.0.41.193:443`，AWS 再转给本机 API；图片和视频也经同一入口返回。阿里云到 AWS 始终校验证书；正式域名入口也使用可信证书。
+正式地址为 `https://techsync.cn`，DNS A 记录已经指向阿里云 `101.132.60.65`，域名证书也已部署。备案接入通过后，只需将 `miniapp/config.js` 的 `apiBase` 切回该域名并重新编译。两种入口均将 `/v1/` 交给阿里云本机 API，由它校验用户身份、保存任务并根据规范化后的分享链接域名分流：
 
-两台机器的独立 Nginx 站点配置、证书维护、回滚方法与验收记录见 [部署记录](deploy/OPERATIONS.md)。本次没有修改 API、worker、Rust 核心或下载引擎，也没有修改阿里云原有站点配置。微信 AppID/AppSecret 已配置到 AWS，并通过微信官方接口校验；开发者工具与真机上的真实微信登录仍待验收。
+| 来源 | 执行位置 |
+| --- | --- |
+| B 站，包括 `b23.tv` 短链、移动站和动态链接 | 阿里云本机 Captae CLI / 下载工具 |
+| 小红书，包括 `xhslink.com`、`xhslink.cn` 短链 | 阿里云本机 Captae CLI / 下载工具 |
+| X、Instagram、Threads | 经校验证书的 HTTPS 委托 AWS 下载；文件经阿里云流式返回 |
+
+小程序 API 的路径、任务 ID 格式和响应字段不变，不需要客户端判断平台或持有 AWS 地址。阿里云本地 worker 和 AWS relay 分别处理各自队列，AWS 不可用时本地队列仍可处理。海外媒体文件不在阿里云重复落盘。
+
+两台机器的独立配置、密钥角色、资源限制、回滚方法与验收记录见 [部署记录](deploy/OPERATIONS.md)。此次修改 API 的路由与服务间鉴权、worker 的磁盘余量检查；Rust 核心、CLI 和下载引擎没有修改。阿里云原有站点配置、证书和应用也没有修改。微信 AppID/AppSecret 已配置到两台服务器，当前客户端身份校验由阿里云处理；开发者工具与真机上的真实微信登录仍待验收。
 
 ## 部署到提供的服务器
 
@@ -34,6 +42,8 @@ python api/server.py local
 3. 运行 `python api/server.py serve` 与 `python api/server.py worker`。把 HTTPS 反向代理指向 `127.0.0.1:8787`，只转发 `/v1/`，保留 Authorization 请求头。限制入口请求体至 16 KiB，并对登录入口设置速率限制。限制工作账号的磁盘、CPU、可用内存及出站访问范围，允许访问公开网页和 CDN，隔离内网服务。模拟器使用的 `local` 模式须保持在开发机。
 4. 在微信公众平台登记同一个 HTTPS 域名为 request 和 downloadFile 合法域名，根据实际调用填报用户隐私保护指引，说明分享链接、任务记录与相册保存用途。将 `miniapp/project.config.json` 的 `appid` 改为实际小程序 AppID，在 `miniapp/config.js` 的 `apiBase` 填写域名，例如 `https://media.example.com`（省略 `/v1`）。正式 AppID 和服务器登录配置须匹配。AppSecret 仅在服务端配置。
 5. 用体验版分别在 iOS、Android 真机验证微信登录、多图连续保存、首次相册授权、拒绝后恢复、后台返回任务列表。替换服务器只涉及上述配置、域名登记和客户端重新构建。
+
+以上为单机模式。双机分流时，阿里云 API 和额外的 `python api/server.py relay` 进程配置 `CAPTAE_AWS_ORIGIN`、可选的 `CAPTAE_AWS_ADDRESS` 以及 `CAPTAE_RELAY_SECRET`；本地 worker 不需要这些密钥。AWS API 配置同一 `CAPTAE_RELAY_SECRET` 与 `CAPTAE_TRUST_RELAY=1`，不设置 `CAPTAE_AWS_ORIGIN`，继续运行既有 worker。环境文件仅在服务器保存，权限 `0600 root:root`。具体 systemd 模板和现网路径见部署记录。
 
 ## 请求和数据
 
@@ -45,7 +55,7 @@ python api/server.py local
 | `POST /v1/jobs/{id}/download` | 提交 `entry` 与 `quality`。图集传 0 表示全部，分 P 视频传解析结果中的序号。空清晰度表示自动选择 |
 | `GET /v1/jobs/{id}/files/{index}` | 获取本人任务中从 0 编号的 JPEG、PNG 或 MP4 文件 |
 
-任务及文件请求使用 `Authorization: Bearer <token>`。令牌有效期 24 小时，客户端遇到过期会重新登录。SQLite 保存队列和任务状态。原始媒体地址只对 worker 可见。文件和任务在最后一次状态更新后一小时过期，worker 定期清理。每项任务最多 48 个素材，交付文件合计上限 190 MiB。每用户最多保留 20 个未过期任务，全站最多 200 个。默认数据目录是 `api/var/`。同一目录只启一个 worker。服务重启时，排队项会继续处理，中断的进行中任务会向用户提示重新读取。
+任务及文件请求使用 `Authorization: Bearer <token>`。令牌有效期 24 小时，客户端遇到过期会重新登录。SQLite 保存队列和任务状态。原始媒体地址只对 worker 可见。文件和任务在最后一次状态更新后一小时过期，worker 定期清理。每项任务最多 48 个素材，交付文件合计上限 190 MiB。每用户最多保留 20 个未过期任务，全站最多 200 个，阿里云统一计算本地和海外任务。默认数据目录是 `api/var/`。同一目录只启一个本地 worker 和至多一个 relay，各有独立进程锁。服务重启时，排队项会继续处理，各 worker 只将自己队列中被中断的进行中任务标记失败。
 
 ## 实现与本机验收
 
@@ -61,7 +71,12 @@ python api/server.py local
 
 本机验证从 WSGI 接口发起任务，使用源码编译的 CLI 下载测试 HLS，通过 FFprobe 核验音视频轨，再用小程序的实际网络客户端读回 JPEG 与 MP4。Node 测试替代了微信登录和相册原生接口。WXML 和 WXSS 另经微信编译器验证。真机、正式微信登录及生产网络仍需在实际 AppID、域名和服务器就绪后验收。
 
+2026-12-02 分流部署验证：B 站和小红书任务仅出现在阿里云执行队列，AWS 没有收到它们。B 站视频样例在阿里云仍遭 HTTP 412（API 返回原 CLI 的 `unsupported`）；小红书提供的短链仍返回 `need_login`，不能将这两项记为生产下载通过。Threads 图片与 Instagram Reel 经 AWS 完成下载，并通过同一阿里云公网入口取回、核验。此前表格中的本机成功记录不代表阿里云样例已经成功。
+
 ```sh
 PYTHONPATH=api CAPTAE_TEST_HTTP=1 python -m unittest discover -s api/tests
+PYTHONPATH=api CAPTAE_TEST_RELAY_HTTP=1 python -m unittest discover -s api/tests
 node --test miniapp/tests/client.test.js
 ```
+
+`CAPTAE_TEST_HTTP=1` 需要本地真实 CLI、FFmpeg 和 Node；`CAPTAE_TEST_RELAY_HTTP=1` 使用两个 HTTP 服务、独立数据库和测试引擎验证分流、委托身份、任务选择、文件流与用户隔离，不代替真实平台下载验收。

@@ -14,6 +14,8 @@ crates/captae-cli         命令行 captae：MCP stdio、Native Messaging 宿主
 apps/desktop/src-tauri    桌面端的 Rust 外壳（Tauri 2）：窗口、登录窗口、各页面用的命令、Captae 自己的更新（第 15 节）
 apps/desktop/src          桌面端界面（React 19 + Vite），也是插件工具栏面板的源码（extension-popup/）
 extension                 Chrome 插件（Manifest V3）：网页里的部件是原生 JS + CSS，工具栏面板是 popup/ 里的构建产物
+miniapp                   原生微信小程序：分享链接、素材选择、保存到相册（codex/wechat-miniapp 分支）
+api                       独立服务端：任务与鉴权、复用 CLI 下载、阿里云/AWS 分流；部署说明在 api/RUNBOOK.md
 skills/captae             给 AI 助手的 Skill
 scripts                   打包和维护脚本：build-release.sh、fetch-sidecars.sh、check-bundle.sh、gen-licenses.py，以及语音识别脚本 captae_whisper.py
 licenses                  附带程序和第三方组件的许可证、源码地址（打进安装包）
