@@ -4,7 +4,7 @@
 
 维护者确认备案接入仍在办理，当前 `miniapp/config.js` 使用 `https://101.132.60.65`。请求经过阿里云新建的 `captae-ip` 站点再到 AWS。IP 入口继续使用原默认站点的自签名证书 `/etc/nginx/ssl/ip.crt` 与 `ip.key`；未替换原证书，也未改动默认站点。IP 客户端可能不发送 SNI，TLS 握手由原默认站点提供相同的证书，随后按 Host 匹配新增 IP 站点的路由。
 
-微信开发者工具必须开启“不校验合法域名、TLS 及 HTTPS 证书”，本机私有配置已设置 `urlCheck: false`。该选项不纳入提交。临时入口仅用于开发联调，不作为可发布的小程序合法域名；登录仍使用真实微信 code，AppSecret 待维护者配置，不提供公网模拟登录。后续备案接入通过后，改 `apiBase` 为 `https://techsync.cn`，重新编译并配置微信的 request/downloadFile 域名即可，无需修改后端业务代码。
+微信开发者工具必须开启“不校验合法域名、TLS 及 HTTPS 证书”，本机私有配置已设置 `urlCheck: false`。该选项不纳入提交。临时入口仅用于开发联调，不作为可发布的小程序合法域名；登录使用真实微信 code，AppSecret 已配置于 AWS，不提供公网模拟登录。后续备案接入通过后，改 `apiBase` 为 `https://techsync.cn`，重新编译并配置微信的 request/downloadFile 域名即可，无需修改后端业务代码。
 
 IP 入口和域名入口共用新增的 `captae-aliyun-routes.conf`。两者到 AWS 的 HTTPS 回源始终校验证书。公网 IP 验收在发送临时令牌之前，用经过 SSH 取得的原证书指纹确认目标身份；开发者工具跳过证书校验的临时配置不具备这项指纹校验能力。
 
@@ -52,6 +52,7 @@ AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 
 6. 从阿里云本机连接 `techsync.cn` 的 HTTPS 站点，完整经过 Nginx → AWS → API/worker，提交 Threads 与 Instagram 任务、轮询并选择下载，分别取回 1,833,100 字节 JPEG 和 1,949,831 字节 MP4。验证了 TLS 域名/证书链、401 鉴权、413 请求体限制、文件类型、长度及禁止缓存；测试会话和任务已清理。本项仅验证服务器内部完整链路，不包含仍被阻断的公网入口，也不包含真实微信登录。
 7. 根据维护者暂用 IP 的要求，新增独立 `captae-ip` 站点并复用公共路由。原配置和原 IP 证书 SHA-256 均保持不变，原域名首页与 IP 首页仍返回原本的 302。公网 IP 的 `/v1/jobs` 正确返回 API 的 401。本次准备、最终未采用的独立 IP 证书工具目录已清理。
 8. 本机通过公网 `https://101.132.60.65` 重跑完整任务流程，成功下载同一 Threads JPEG 与 Instagram MP4，字节数及 SHA-256 均与第 6 项相同。测试固定核对原 IP 证书指纹，且通过未登录 401、超限请求 413、禁止缓存等检查；临时测试数据与会话已清理。小程序客户端 3 项测试及 JS 语法检查再次通过。真实微信登录和真机相册保存不在此次验收范围。
+9. 将维护者提供的 AppID/AppSecret 写入 AWS `/etc/captae/wechat.env`，保留文件中的其他配置，权限为 `0600 root:root`，并重启 `captae-api`。从 AWS 调用微信官方稳定版接口凭据接口（普通模式、`force_refresh: false`）验证成功；未输出或保存返回令牌。阿里云公网入口仍正常返回未登录 401。密钥没有写入客户端、仓库或文档，真实 `wx.login` code 的登录流程仍需在开发者工具或真机中验证。
 
 原配置校验值（用于核对本次变更边界）：
 
@@ -66,5 +67,5 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 ## 维护者后续配置
 
 1. 核实 `techsync.cn` 的网站备案已接入阿里云，而不只是域名注册/实名认证或其他接入商的备案。阿里云给出了 [已备案仍被阻断的排查说明](https://help.aliyun.com/zh/icp-filing/basic-icp-service/support/web-site-suddenly-appeared-for-the-record-to-block-or-hang-and-so-on-and-so-forth)。阻断解除后重新验收公网 HTTPS 和证书自动续期。
-2. 在 AWS `/etc/captae/wechat.env` 配置匹配当前小程序的 `WECHAT_APP_ID`、`WECHAT_APP_SECRET`，重启 `captae-api`，再验证真实微信登录。本次按要求暂缓，未向公网启用模拟登录。
+2. AWS 的 `WECHAT_APP_ID`、`WECHAT_APP_SECRET` 已配置并通过官方接口校验。重新编译小程序，验证真实微信登录；后续如重置 AppSecret，更新 `/etc/captae/wechat.env` 并重启 `captae-api`。未向公网启用模拟登录。
 3. 微信公众平台中，将 `https://techsync.cn` 同时加入 request 与 downloadFile 合法域名。开发者工具重新编译，随后使用体验版测试真机登录、图片与视频保存。

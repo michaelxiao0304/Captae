@@ -23,7 +23,7 @@ python api/server.py local
 
 正式地址为 `https://techsync.cn`，DNS A 记录已经指向阿里云 `101.132.60.65`，域名证书也已部署。备案接入通过后，只需将 `miniapp/config.js` 的 `apiBase` 切回该域名并重新编译。两种入口均只将 `/v1/` 反向代理到 AWS `3.0.41.193:443`，AWS 再转给本机 API；图片和视频也经同一入口返回。阿里云到 AWS 始终校验证书；正式域名入口也使用可信证书。
 
-两台机器的独立 Nginx 站点配置、证书维护、回滚方法与验收记录见 [部署记录](deploy/OPERATIONS.md)。本次没有修改 API、worker、Rust 核心或下载引擎，也没有修改阿里云原有站点配置。微信 AppID/AppSecret 暂缓配置，真实微信登录尚未验收。
+两台机器的独立 Nginx 站点配置、证书维护、回滚方法与验收记录见 [部署记录](deploy/OPERATIONS.md)。本次没有修改 API、worker、Rust 核心或下载引擎，也没有修改阿里云原有站点配置。微信 AppID/AppSecret 已配置到 AWS，并通过微信官方接口校验；开发者工具与真机上的真实微信登录仍待验收。
 
 ## 部署到提供的服务器
 
