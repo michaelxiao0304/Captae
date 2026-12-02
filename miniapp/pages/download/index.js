@@ -23,6 +23,12 @@ function message(code) {
     invalid_link: t('请粘贴完整的分享链接'), unsupported_media: t('暂时无法保存这种媒体格式'),
     too_large: t('素材超过大小或数量上限'), rate_limited: t('请求过于频繁，请稍后再试'),
     missing_server: t('请先配置服务端地址'), login_failed: t('微信登录失败，请重试'),
+    device_server_required: t('当前 IP 服务地址仅供电脑调试，手机端需配置 HTTPS 域名'),
+    domain_not_allowed: t('服务域名尚未在微信后台登记，请联系维护者'),
+    tls_error: t('服务器安全连接失败，请联系维护者检查 HTTPS 证书'),
+    invalid_response: t('服务入口返回异常，请联系维护者检查域名接入'),
+    wechat_unavailable: t('暂时无法连接微信服务，请稍后重试'),
+    request_failed: t('服务请求失败，请稍后重试'), save_failed: t('保存到相册失败，请重试'),
     geo: t('内容有地区限制'), unavailable: t('帖子不可用'), interrupted: t('服务重启，请重新读取链接'),
     blocked: t('来源平台拒绝了请求'), timeout: t('读取超时，请重试'),
     not_found: t('任务已过期，请重新读取链接'), live: t('暂不支持正在直播的内容'),
@@ -70,16 +76,17 @@ Page({
   async refresh() {
     clearTimeout(this.timer)
     const version = this.version = (this.version || 0) + 1
-    let retry = false
+    let delay = 0
     try {
       const { jobs } = await this.api.request('GET', '/jobs')
       if (this.visible && version === this.version) { this.render(jobs); this.setData({ syncError: '' }) }
+      if (jobs.some(j => pending.includes(j.state))) delay = 1500
     } catch (err) {
-      retry = err.message !== 'missing_server'
+      if (err.retryable !== false && err.message !== 'missing_server') delay = 5000
       if (this.visible && version === this.version) this.setData({ syncError: message(err.message) })
     } finally {
-      if (this.visible && version === this.version && (retry || this.data.jobs.some(j => pending.includes(j.state)))) {
-        this.timer = setTimeout(() => this.refresh(), retry ? 5000 : 1500)
+      if (this.visible && version === this.version && delay) {
+        this.timer = setTimeout(() => this.refresh(), delay)
       }
     }
   },

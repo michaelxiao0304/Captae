@@ -8,6 +8,68 @@ test('真机会在微信登录前检查 HTTPS 服务地址', async () => {
   }
 })
 
+test('手机不会将临时 IP 入口当成可用的正式服务地址', async () => {
+  const wx = { getDeviceInfo: () => ({ platform: 'ios' }), login: () => assert.fail('must validate before wx.login') }
+  await assert.rejects(createClient(wx, 'https://101.132.60.65', false).request('GET', '/jobs'),
+    error => error.message === 'device_server_required' && error.retryable === false)
+})
+
+test('保留开发者工具 IP 调试和手机 HTTPS 域名请求', async () => {
+  for (const [platform, base] of [['devtools', 'https://101.132.60.65'], ['ios', 'https://test.example']]) {
+    const wx = {
+      getDeviceInfo: () => ({ platform }),
+      login: ({ success }) => success({ code: 'wx-code' }),
+      request: ({ url, success }) => success({ statusCode: 200,
+        data: url.endsWith('/session') ? { token: 'token' } : { jobs: [] } }),
+    }
+    assert.deepEqual(await createClient(wx, base, false).request('GET', '/jobs'), { jobs: [] })
+  }
+})
+
+test('微信原生失败保留原因，并区分域名、证书、超时与登录错误', async () => {
+  for (const [native, expected, retryable] of [
+    ['request:fail url not in domain list', 'domain_not_allowed', false],
+    ['request:fail ssl hand shake error', 'tls_error', false],
+    ['request:fail -1202 The certificate for this server is invalid.', 'tls_error', false],
+    ['request:fail timeout', 'timeout', true],
+    ['request:fail internet disconnected', 'network', true],
+  ]) {
+    const wx = {
+      login: ({ success }) => success({ code: 'wx-code' }),
+      request: ({ fail }) => fail({ errMsg: native }),
+    }
+    await assert.rejects(createClient(wx, 'https://test.example', false).request('GET', '/jobs'),
+      error => error instanceof Error && error.message === expected && error.errMsg === native && error.retryable === retryable)
+  }
+  await assert.rejects(createClient({ login: ({ fail }) => fail({ errMsg: 'login:fail unknown' }) },
+    'https://test.example', false).request('GET', '/jobs'), /login_failed/)
+})
+
+test('服务入口返回 HTML 拦截页时不伪装成微信登录失败', async () => {
+  const wx = {
+    login: ({ success }) => success({ code: 'wx-code' }),
+    request: ({ success }) => success({ statusCode: 403, data: '<html>Non-compliance ICP Filing</html>' }),
+  }
+  await assert.rejects(createClient(wx, 'https://test.example', false).request('GET', '/jobs'),
+    error => error.message === 'invalid_response' && error.retryable === false)
+})
+
+test('文件下载证书失败与相册权限拒绝保留不同原因', async () => {
+  let downloadFails = true
+  const wx = {
+    login: ({ success }) => success({ code: 'wx-code' }),
+    request: ({ success }) => success({ statusCode: 200, data: { token: 'token' } }),
+    downloadFile: ({ success, fail }) => downloadFails
+      ? fail({ errMsg: 'downloadFile:fail ssl handshake failed' })
+      : success({ statusCode: 200, tempFilePath: 'photo' }),
+    saveImageToPhotosAlbum: ({ fail }) => fail({ errMsg: 'saveImageToPhotosAlbum:fail auth deny' }),
+  }
+  const client = createClient(wx, 'https://test.example', false)
+  await assert.rejects(client.save('job', 0, 'image'), /tls_error/)
+  downloadFails = false
+  await assert.rejects(client.save('job', 0, 'image'), error => /auth deny/.test(error.errMsg))
+})
+
 test('登录过期后重登，下载照片和视频分别交给相册', async () => {
   let logins = 0
   const saved = []

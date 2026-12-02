@@ -1,19 +1,48 @@
+function failure(code, errMsg = '') {
+  const error = new Error(code)
+  error.errMsg = errMsg
+  error.retryable = !['missing_server', 'device_server_required', 'domain_not_allowed', 'tls_error', 'invalid_response'].includes(code)
+  return error
+}
+
+function nativeFailure(method, result) {
+  const detail = result && (result.errMsg || result.message) || ''
+  let code = method === 'login' ? 'login_failed' : 'save_failed'
+  if (method === 'request' || method === 'downloadFile') {
+    code = 'network'
+    if (/url not in domain list|domain.*not.*allowed/i.test(detail)) code = 'domain_not_allowed'
+    else if (/ssl|tls|certificat|hand[ -]?shake|-120[0-6]/i.test(detail)) code = 'tls_error'
+    else if (/timeout|timed out/i.test(detail)) code = 'timeout'
+  }
+  return failure(code, detail)
+}
+
 function createClient(wx, base, local) {
   let session = null
   function invoke(method, options = {}) {
-    return new Promise((resolve, reject) => wx[method]({ ...options, success: resolve, fail: reject }))
+    return new Promise((resolve, reject) => wx[method]({
+      ...options, success: resolve, fail: result => reject(nativeFailure(method, result)),
+    }))
   }
   function call(method, path, data, token) {
     return invoke('request', {
       url: base.replace(/\/$/, '') + '/v1' + path, method, data,
       header: token ? { Authorization: 'Bearer ' + token } : {},
+    }).then(result => {
+      if (!result.data || typeof result.data !== 'object' || Array.isArray(result.data)) throw failure('invalid_response')
+      return result
     })
   }
   async function login() {
-    if (!base || (!local && !/^https:\/\//i.test(base))) throw new Error('missing_server')
+    if (!base || (!local && !/^https:\/\//i.test(base))) throw failure('missing_server')
+    const device = wx.getDeviceInfo && wx.getDeviceInfo()
+    const ip = /^https:\/\/(?:\[[^\]]+\]|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?(?:\/|$)/i.test(base)
+    if (!local && device && device.platform !== 'devtools' && ip) throw failure('device_server_required')
     const code = local ? 'simulator' : (await invoke('login')).code
+    if (!code) throw failure('login_failed')
     const res = await call('POST', '/session', { code })
-    if (res.statusCode !== 200 || !res.data.token) throw new Error(res.data.error || 'login_failed')
+    if (res.statusCode !== 200) throw failure(res.data.error || 'login_failed')
+    if (typeof res.data.token !== 'string' || !res.data.token) throw failure('invalid_response')
     return res.data.token
   }
   function token() {
@@ -28,7 +57,7 @@ function createClient(wx, base, local) {
       result = await send(await token())
     }
     if (result.statusCode < 200 || result.statusCode >= 300) {
-      throw new Error((result.data && result.data.error) || 'request_failed')
+      throw failure((result.data && result.data.error) || 'request_failed')
     }
     return result
   }

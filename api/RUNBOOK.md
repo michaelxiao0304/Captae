@@ -37,6 +37,18 @@ python api/server.py local
 
 ## 部署到提供的服务器
 
+### iPhone 打开后提示“操作未完成”的排查记录（2026-12-03）
+
+旧客户端直接抛出微信 `fail` 回调对象，它使用 `errMsg`，而页面只读取 `Error.message`，导致连接和证书错误都显示通用提示。现已在微信调用边界转换为标准错误，区分域名未登记、证书/TLS、超时、网络、微信登录及相册保存失败；HTML 拦截页也不会再被误报为微信登录失败。证书、域名和服务配置错误停止自动轮询，可修复配置后手动重试。
+
+当前 IP 地址仍只用于电脑开发者工具。手机在发起微信登录前会明确提示需配置 HTTPS 域名；开发者工具的 IP 调试方式保持可用。iOS 不支持自签名证书，电脑开发者工具关闭域名/证书校验不能解决该 iOS 系统限制。见[微信官方网络说明](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/network.html)。
+
+此次实测：IP 入口校验证书失败；绕过本机代理、指定阿里云 IP 并使用 `techsync.cn` 的 SNI 时，Mac 和 AWS 的公网 HTTPS 请求都被重置，HTTP 仍返回 `Non-compliance ICP Filing`。本机经代理曾收到 HTTPS 401，不能据此宣称大陆手机链路恢复。阿里云三个 Captae 服务均运行正常，本次未修改服务器配置。
+
+手机恢复完整流程仍需要：备案接入阻断解除 → 复验公网可信 HTTPS → 在微信公众平台登记 `https://techsync.cn` 的 request 与 downloadFile 合法域名 → 修改 `miniapp/config.js` 的 `apiBase` → 重新编译预览或上传体验版。错误提示修复不代表这些外部条件已经完成，也不代表 iOS 真机下载已验收。
+
+### 新服务器配置
+
 1. 选择一台手机能访问其 HTTPS 域名、且能够访问微信登录服务及目标平台网页和媒体 CDN 的机器。在目标操作系统构建 CLI，安装上述工具，确保工作进程的 PATH 能找到 `yt-dlp`、`gallery-dl`、`ffmpeg`、`ffprobe` 和 `aria2c`。可用 `GALLERY_DL_BIN` 指定 gallery-dl 的绝对路径。
 2. 用独立非特权账号运行两个进程，共用环境变量 `CAPTAE_API_DATA` 指向私有持久化目录，worker 另设 `CAPTAE_BIN`。入口进程需从服务器的密钥配置注入 `WECHAT_APP_ID` 和 `WECHAT_APP_SECRET`。配置守护进程自动重启，并在停止 worker 时一并终止下载子进程。
 3. 运行 `python api/server.py serve` 与 `python api/server.py worker`。把 HTTPS 反向代理指向 `127.0.0.1:8787`，只转发 `/v1/`，保留 Authorization 请求头。限制入口请求体至 16 KiB，并对登录入口设置速率限制。限制工作账号的磁盘、CPU、可用内存及出站访问范围，允许访问公开网页和 CDN，隔离内网服务。模拟器使用的 `local` 模式须保持在开发机。

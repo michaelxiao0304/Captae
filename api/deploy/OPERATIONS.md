@@ -113,6 +113,8 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 
 ## 维护者后续配置
 
+2026-12-03 iOS 联调排查：阿里云 API、worker、relay 均 active，没有服务崩溃日志。当前 IP 证书为自签名，标准 TLS 验证失败；Mac 与 AWS 绕过代理直连 `techsync.cn` 均被重置，HTTP 仍有备案拦截，尚不能切换为可用的手机入口。本次仅修改小程序：规范化微信 `errMsg`、明确连接错误、停止配置错误的自动重试、在手机上提前识别临时 IP 配置。开发者工具继续可用 IP；没有修改两台服务器或原应用配置。先编写 5 项失败回归再修复，最终 9 项客户端/页面测试、JS 语法、i18n、TypeScript 及演示构建均通过。手机完整流程仍等待域名接入与真机复测。
+
 1. 核实 `techsync.cn` 的网站备案已接入阿里云，而不只是域名注册/实名认证或其他接入商的备案。阿里云给出了 [已备案仍被阻断的排查说明](https://help.aliyun.com/zh/icp-filing/basic-icp-service/support/web-site-suddenly-appeared-for-the-record-to-block-or-hang-and-so-on-and-so-forth)。阻断解除后重新验收公网 HTTPS 和证书自动续期。
 2. 同一组 `WECHAT_APP_ID`、`WECHAT_APP_SECRET` 已配置到两台服务器，此前已在 AWS 通过官方接口校验。重新编译小程序，验证经阿里云的真实微信登录；后续如重置 AppSecret，按上文同时更新两台配置。未向公网启用模拟登录。
 3. 微信公众平台中，将 `https://techsync.cn` 同时加入 request 与 downloadFile 合法域名。开发者工具重新编译，随后使用体验版测试真机登录、图片与视频保存。
