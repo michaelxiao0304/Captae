@@ -1,0 +1,34 @@
+[Unit]
+Description=Captae domestic download worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=captae
+Group=captae
+WorkingDirectory=/opt/captae/current/api
+Environment=CAPTAE_API_DATA=/var/lib/captae
+Environment=CAPTAE_BIN=/opt/captae/bin/captae
+Environment=PATH=/opt/captae/venv/bin:/usr/bin:/bin
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/captae
+IPAddressDeny=169.254.0.0/16 fd00:ec2::254/128
+IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7 fe80::/10
+MemoryHigh=320M
+MemoryMax=512M
+CPUQuota=100%
+Nice=10
+TasksMax=128
+KillMode=control-group
+Restart=on-failure
+RestartSec=3
+ExecStart=/opt/captae/venv/bin/python /opt/captae/current/api/server.py worker
+
+[Install]
+WantedBy=multi-user.target

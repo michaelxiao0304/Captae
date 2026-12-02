@@ -1,0 +1,32 @@
+[Unit]
+Description=Captae miniapp API and task router
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=captae
+Group=captae
+WorkingDirectory=/opt/captae/current/api
+Environment=CAPTAE_API_DATA=/var/lib/captae
+Environment=PATH=/opt/captae/venv/bin:/usr/bin:/bin
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/captae/wechat.env
+EnvironmentFile=/etc/captae/relay.env
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/captae
+IPAddressDeny=169.254.0.0/16 fd00:ec2::254/128
+MemoryHigh=128M
+MemoryMax=192M
+TasksMax=32
+KillMode=control-group
+Restart=on-failure
+RestartSec=3
+ExecStart=/opt/captae/venv/bin/gunicorn --bind 127.0.0.1:8787 --workers 1 --threads 4 server:production()
+
+[Install]
+WantedBy=multi-user.target

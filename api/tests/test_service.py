@@ -2,6 +2,7 @@ import io
 import json
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 from pathlib import Path
 from wsgiref.util import setup_testing_defaults
 
@@ -76,6 +77,15 @@ class Flow(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(Failure):
                 source_url(url)
         self.assertIn("xsec_token=ab%2B", source_url("分享 https://www.xiaohongshu.com/explore/" + "a"*24 + "?xsec_token=ab%2B。"))
+
+    def test_low_disk_rejects_work_without_starting_download_tools(self):
+        job = self.create()[1]
+        engine = Mock()
+        engine.probe.return_value = {}
+        with patch("worker.shutil.disk_usage", return_value=Mock(free=100 * 1024 * 1024)):
+            Worker(self.store, engine).step()
+        self.assertEqual(self.call("GET", "/jobs/" + job["id"], token=self.alice)[1]["error"], "busy")
+        engine.probe.assert_not_called()
 
 
 if __name__ == "__main__":

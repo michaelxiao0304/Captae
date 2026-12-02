@@ -20,6 +20,7 @@ from wsgiref.simple_server import WSGIServer, make_server
 from wsgiref.util import FileWrapper
 
 from worker import Engine, Failure, Worker, source_url
+from relay import RelayClient, RelayWorker, RemoteFile, backend_for_url, verify_owner
 
 TTL = 3600
 JOBS = """CREATE TABLE IF NOT EXISTS jobs (
@@ -34,13 +35,19 @@ def digest(token):
 
 
 class Store:
-    def __init__(self, root):
+    def __init__(self, root, routing=False, delegation_key=""):
         self.root = root.resolve()
+        self.routing, self.delegation_key = routing, delegation_key
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute(JOBS)
             db.execute("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL)")
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
+            for name, default in (("backend", "local"), ("remote_id", "")):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")
 
     @contextlib.contextmanager
     def connect(self):
@@ -59,6 +66,8 @@ class Store:
         return token
 
     def owner(self, authorization):
+        if self.delegation_key and authorization.startswith("Bearer relay."):
+            return verify_owner(authorization.removeprefix("Bearer "), self.delegation_key)
         with self.connect() as db:
             row = db.execute("SELECT owner FROM sessions WHERE token=? AND expires>?",
                              (digest(authorization.removeprefix("Bearer ")), time.time())).fetchone()
@@ -84,8 +93,9 @@ class Store:
                 raise Failure("busy", 503)
             job = secrets.token_hex(16)
             now = int(time.time())
-            db.execute("INSERT INTO jobs(id,owner,request,url,state,created,expires) VALUES(?,?,?,?,'probe_queued',?,?)",
-                       (job, owner, request, url, now, now + TTL))
+            backend = backend_for_url(url) if self.routing else "local"
+            db.execute("INSERT INTO jobs(id,owner,request,url,state,created,expires,backend) VALUES(?,?,?,?,'probe_queued',?,?,?)",
+                       (job, owner, request, url, now, now + TTL, backend))
             return public_job(self.get(db, job, owner))
 
     @staticmethod
@@ -107,7 +117,7 @@ class Store:
             row = self.get(db, job, owner)
             choices = json.loads(row["choices"])
             allowed = [e["n"] for e in choices.get("entries", [])]
-            if not allowed or json.loads(row["media"]):
+            if not allowed or choices.get("album"):
                 allowed.append(0)
             if type(entry) is not int or entry not in allowed or quality not in ["", *[q["label"] for q in choices.get("qualities", [])]]:
                 raise Failure("bad_selection")
@@ -118,11 +128,11 @@ class Store:
                 raise Failure("conflict", 409)
             return public_job(self.get(db, job, owner))
 
-    def claim(self):
+    def claim(self, backend="local"):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM jobs WHERE state IN ('probe_queued','download_queued') AND expires>? ORDER BY rowid LIMIT 1",
-                             (time.time(),)).fetchone()
+            row = db.execute("SELECT * FROM jobs WHERE backend=? AND state IN ('probe_queued','download_queued') AND expires>? ORDER BY rowid LIMIT 1",
+                             (backend, time.time())).fetchone()
             if row:
                 state = "probing" if row["state"] == "probe_queued" else "downloading"
                 db.execute("UPDATE jobs SET state=?,expires=? WHERE id=?", (state, int(time.time()) + TTL, row["id"]))
@@ -162,8 +172,8 @@ def wechat_login(app_id, secret):
 
 
 class Application:
-    def __init__(self, store, exchange):
-        self.store, self.exchange = store, exchange
+    def __init__(self, store, exchange, relay=None):
+        self.store, self.exchange, self.relay = store, exchange, relay
 
     @staticmethod
     def body(env):
@@ -203,6 +213,10 @@ class Application:
         if method == "GET" and index is not None and row["state"] == "ready":
             files = json.loads(row["files"])
             if int(index) < len(files):
+                if row["backend"] == "aws":
+                    if self.relay is None:
+                        raise Failure("network", 503)
+                    return 200, self.relay.file(owner, row["remote_id"], int(index))
                 file = files[int(index)]
                 return 200, (self.store.root / job / file["name"], file["mime"])
         raise Failure("not_found", 404)
@@ -210,6 +224,14 @@ class Application:
     def __call__(self, env, start):
         try:
             status, data = self.route(env)
+            if isinstance(data, RemoteFile):
+                try:
+                    start("200 OK", [("Content-Type", data.mime), ("Content-Length", str(data.size)),
+                                     ("Cache-Control", "private, no-store")])
+                except Exception:
+                    data.close()
+                    raise
+                return data
             if isinstance(data, tuple):
                 path, mime = data
                 stream = path.open("rb")
@@ -227,19 +249,26 @@ class Application:
 
 
 def store_from_env():
-    return Store(Path(os.environ.get("CAPTAE_API_DATA", Path(__file__).resolve().parent / "var")))
+    return Store(Path(os.environ.get("CAPTAE_API_DATA", Path(__file__).resolve().parent / "var")),
+                 routing=bool(os.environ.get("CAPTAE_AWS_ORIGIN")),
+                 delegation_key=os.environ.get("CAPTAE_RELAY_SECRET", "") if os.environ.get("CAPTAE_TRUST_RELAY") == "1" else "")
+
+
+def relay_from_env():
+    origin = os.environ.get("CAPTAE_AWS_ORIGIN")
+    return RelayClient(origin, os.environ["CAPTAE_RELAY_SECRET"], os.environ.get("CAPTAE_AWS_ADDRESS", "")) if origin else None
 
 
 def production():
-    return Application(store_from_env(), wechat_login(os.environ["WECHAT_APP_ID"], os.environ["WECHAT_APP_SECRET"]))
+    return Application(store_from_env(), wechat_login(os.environ["WECHAT_APP_ID"], os.environ["WECHAT_APP_SECRET"]), relay_from_env())
 
 
-def work(store):
-    with (store.root / "worker.lock").open("a") as lock:
+def work(store, backend="local"):
+    with (store.root / ("relay.lock" if backend == "aws" else "worker.lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with store.connect() as db:
-            db.execute("UPDATE jobs SET state='failed',error='interrupted' WHERE state IN ('probing','downloading')")
-        worker = Worker(store, Engine())
+            db.execute("UPDATE jobs SET state='failed',error='interrupted' WHERE backend=? AND state IN ('probing','downloading')", (backend,))
+        worker = RelayWorker(store, relay_from_env()) if backend == "aws" else Worker(store, Engine())
         while True:
             if not worker.step():
                 time.sleep(1)
@@ -251,11 +280,11 @@ class ThreadedServer(ThreadingMixIn, WSGIServer):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["local", "serve", "worker"])
+    parser.add_argument("mode", choices=["local", "serve", "worker", "relay"])
     parser.add_argument("--port", type=int, default=8787)
     args = parser.parse_args()
-    if args.mode == "worker":
-        work(store_from_env())
+    if args.mode in ("worker", "relay"):
+        work(store_from_env(), "aws" if args.mode == "relay" else "local")
     else:
         if args.mode == "local":
             store = store_from_env()

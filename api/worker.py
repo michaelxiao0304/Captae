@@ -302,6 +302,8 @@ class Worker:
         directory = self.store.root / job["id"]
         directory.mkdir(mode=0o700, exist_ok=True)
         try:
+            if shutil.disk_usage(self.store.root).free < MAX_WORK + 512 * 1024 * 1024:
+                raise Failure("busy", 503)
             if job["state"] == "probe_queued":
                 url = resolve_short(job["url"])
                 info = self.engine.probe(url, directory)

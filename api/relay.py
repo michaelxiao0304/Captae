@@ -1,0 +1,182 @@
+"""Route domestic work locally; delegate foreign jobs to a fixed, trusted AWS API."""
+import base64
+import hashlib
+import hmac
+import http.client
+import json
+import logging
+import re
+import socket
+import time
+from urllib.parse import urlsplit
+
+from worker import Failure, MAX_FILE
+
+
+def backend_for_url(url):
+    host = (urlsplit(url).hostname or "").removeprefix("www.")
+    return "local" if host in {"bilibili.com", "b23.tv", "xiaohongshu.com", "xhslink.com", "xhslink.cn"} else "aws"
+
+
+def sign_owner(owner, key):
+    payload = json.dumps({"owner": owner, "expires": int(time.time()) + 60}, separators=(",", ":")).encode()
+    encoded = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+    signature = hmac.new(key.encode(), encoded.encode(), hashlib.sha256).hexdigest()
+    return "relay." + encoded + "." + signature
+
+
+def verify_owner(token, key):
+    try:
+        prefix, encoded, signature = token.split(".")
+        expected = hmac.new(key.encode(), encoded.encode(), hashlib.sha256).hexdigest()
+        if not key or prefix != "relay" or not hmac.compare_digest(signature, expected):
+            raise ValueError()
+        data = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        owner, expires = data["owner"], data["expires"]
+        if not isinstance(owner, str) or not 0 < len(owner) <= 256 or type(expires) is not int:
+            raise ValueError()
+        if not time.time() < expires <= time.time() + 90:
+            raise ValueError()
+        return owner
+    except (ValueError, KeyError, TypeError):
+        raise Failure("unauthorized", 401) from None
+
+
+class Connection(http.client.HTTPSConnection):
+    def __init__(self, host, port, address, timeout):
+        super().__init__(host, port, timeout=timeout)
+        self.address = address
+
+    def connect(self):
+        if not self.address:
+            return super().connect()
+        raw = socket.create_connection((self.address, self.port), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+        except Exception:
+            raw.close()
+            raise
+
+
+class RemoteFile:
+    def __init__(self, connection, response):
+        self.connection, self.response = connection, response
+        self.mime = response.getheader("Content-Type", "")
+        try:
+            self.size = int(response.getheader("Content-Length", "0"))
+            if self.mime not in ("image/jpeg", "image/png", "video/mp4") or not 0 < self.size <= MAX_FILE:
+                raise ValueError()
+        except ValueError:
+            self.close()
+            raise Failure("network", 503) from None
+
+    def __iter__(self):
+        try:
+            while chunk := self.response.read(65536):
+                yield chunk
+        finally:
+            self.close()
+
+    def close(self):
+        self.response.close()
+        self.connection.close()
+
+
+class RelayClient:
+    def __init__(self, origin, key, address=""):
+        parsed = urlsplit(origin)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or
+                parsed.path not in ("", "/") or parsed.query or parsed.fragment or len(key) < 32):
+            raise ValueError("A fixed HTTPS origin and relay key are required")
+        self.host, self.port, self.address, self.key = parsed.hostname, parsed.port or 443, address, key
+
+    def open(self, owner, method, path, body=None):
+        connection = Connection(self.host, self.port, self.address, timeout=20)
+        headers = {"Authorization": "Bearer " + sign_owner(owner, self.key), "Content-Type": "application/json"}
+        try:
+            connection.request(method, "/v1" + path, body=None if body is None else json.dumps(body).encode(), headers=headers)
+            response = connection.getresponse()
+            if response.status in (200, 202):
+                return connection, response
+            code = {404: "not_found", 410: "expired", 429: "rate_limited"}.get(response.status, "network")
+            response.close()
+            connection.close()
+            raise Failure(code, 503 if code == "network" else response.status)
+        except (OSError, http.client.HTTPException):
+            connection.close()
+            raise Failure("network", 503) from None
+
+    def request(self, owner, method, path, body=None):
+        connection, response = self.open(owner, method, path, body)
+        try:
+            raw = response.read(2 * 1024 * 1024 + 1)
+            if len(raw) > 2 * 1024 * 1024:
+                raise ValueError()
+            result = json.loads(raw)
+            if not isinstance(result, dict):
+                raise ValueError()
+            return result
+        except (ValueError, OSError, http.client.HTTPException):
+            raise Failure("network", 503) from None
+        finally:
+            response.close()
+            connection.close()
+
+    @staticmethod
+    def path(job):
+        if not isinstance(job, str) or not re.fullmatch(r"[0-9a-f]{32}", job):
+            raise Failure("network", 503)
+        return "/jobs/" + job
+
+    def create(self, owner, url, request):
+        return self.request(owner, "POST", "/jobs", {"text": url, "requestId": request})
+
+    def download(self, owner, job, entry, quality):
+        return self.request(owner, "POST", self.path(job) + "/download", {"entry": entry, "quality": quality})
+
+    def get(self, owner, job):
+        return self.request(owner, "GET", self.path(job))
+
+    def file(self, owner, job, index):
+        return RemoteFile(*self.open(owner, "GET", self.path(job) + "/files/" + str(index)))
+
+
+class RelayWorker:
+    def __init__(self, store, client):
+        self.store, self.client = store, client
+
+    def wait(self, owner, remote, target, seconds):
+        deadline = time.monotonic() + seconds
+        while remote.get("state") not in (target, "ready", "failed"):
+            if time.monotonic() >= deadline:
+                raise Failure("timeout")
+            time.sleep(1.5)
+            remote = self.client.get(owner, remote["id"])
+        if remote.get("state") == "failed":
+            code = remote.get("error", "download_failed")
+            raise Failure(code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code) else "download_failed")
+        return remote
+
+    def step(self):
+        self.store.cleanup()
+        job = self.store.claim("aws")
+        if not job:
+            return False
+        try:
+            if job["state"] == "probe_queued":
+                remote = self.client.create(job["owner"], job["url"], "relay-" + job["id"]) if not job["remote_id"] else self.client.get(job["owner"], job["remote_id"])
+                RelayClient.path(remote.get("id"))
+                self.store.update(job["id"], remote_id=remote["id"])
+                remote = self.wait(job["owner"], remote, "select", 240)
+            else:
+                remote = self.client.download(job["owner"], job["remote_id"], job["entry"], job["quality"])
+                remote = self.wait(job["owner"], remote, "ready", 1200)
+            choices = {key: remote[key] for key in ("entries", "qualities", "album") if key in remote}
+            self.store.update(job["id"], state=remote["state"], title=remote.get("title", ""),
+                              choices=json.dumps(choices), files=json.dumps(remote.get("files", [])))
+        except Failure as error:
+            self.store.update(job["id"], state="failed", error=error.code)
+        except Exception:
+            logging.exception("Relay error for job %s", job["id"])
+            self.store.update(job["id"], state="failed", error="worker_error")
+        return True
