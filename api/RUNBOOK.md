@@ -15,7 +15,13 @@ export CAPTAE_BIN="$PWD/target/release/captae"
 python api/server.py local
 ```
 
-在微信开发者工具导入仓库下的 `miniapp/`，使用开发版模拟器。在本地设置中允许调试未登记的域名，保持 `miniapp/config.js` 的 `apiBase` 为空。模拟器会访问 `http://127.0.0.1:8787`。本地模式把所有请求视为同一个调试用户，只供本机模拟器使用。可以通过 `--port` 和 `simulatorBase` 同步更换端口。
+在微信开发者工具导入仓库下的 `miniapp/`，使用开发版模拟器。在本地设置中允许调试未登记的域名，临时将 `miniapp/config.js` 的 `apiBase` 清空。模拟器会访问 `http://127.0.0.1:8787`。本地模式把所有请求视为同一个调试用户，只供本机模拟器使用。可以通过 `--port` 和 `simulatorBase` 同步更换端口。当前仓库默认使用 `https://techsync.cn`；本机调试结束后恢复该值。
+
+## 当前的阿里云入口与 AWS 下载服务
+
+小程序默认访问 `https://techsync.cn`，DNS A 记录指向阿里云 `101.132.60.65`。阿里云只将 `/v1/` 反向代理到 AWS `3.0.41.193:443`，AWS 再转给本机 API。图片和视频也经同一域名返回，小程序无需直连境外媒体站点。两段 HTTPS 均校验证书。
+
+两台机器的独立 Nginx 站点配置、证书维护、回滚方法与验收记录见 [部署记录](deploy/OPERATIONS.md)。本次没有修改 API、worker、Rust 核心或下载引擎，也没有修改阿里云原有站点配置。微信 AppID/AppSecret 暂缓配置，真实微信登录尚未验收。
 
 ## 部署到提供的服务器
 
