@@ -193,7 +193,7 @@ class Engine:
             return self.cli_json("probe", url, directory)
         except Failure as err:
             if not album:
-                if detail_error and err.code in ("unsupported", "no_media", "download_failed", "unavailable"):
+                if detail_error and err.code in ("unsupported", "no_media", "download_failed", "unavailable", "unknown"):
                     raise detail_error
                 raise
             return {"title": platform, "media": album}
@@ -267,7 +267,7 @@ class Engine:
     @staticmethod
     def save_image(source, n, directory):
         env = {"PATH": os.environ["PATH"], "HOME": str(directory)}
-        allowed = "image2,jpeg_pipe,png_pipe,webp_pipe,gif,heif,mov,avif"
+        allowed = "image2,jpeg_pipe,png_pipe,apng,webp_pipe,gif,heif,mov,avif"
         flags = ["-protocol_whitelist", "file,pipe", "-format_whitelist", allowed]
         raw = run_command(["ffprobe", "-v", "error", *flags, "-show_entries",
                            "stream=codec_name,width,height", "-of", "json", str(source)], directory, env, 20, "no_media")
@@ -277,7 +277,10 @@ class Engine:
         codec = tracks[0].get("codec_name")
         with source.open("rb") as f:
             magic = f.read(8)
-        if codec == "png" and magic.startswith(bytes.fromhex("89504e47")):
+        if codec == 'gif' and magic[:6] in (b'GIF87a', b'GIF89a'):
+            name, mime = f'{n}.gif', 'image/gif'
+            source.rename(directory / name)
+        elif codec in ("png", "apng") and magic.startswith(bytes.fromhex("89504e47")):
             name, mime = f"{n}.png", "image/png"
             source.rename(directory / name)
         elif codec == "mjpeg" and magic.startswith(bytes.fromhex("ffd8ff")):

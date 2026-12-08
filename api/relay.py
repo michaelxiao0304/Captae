@@ -64,7 +64,7 @@ class RemoteFile:
         self.mime = response.getheader("Content-Type", "")
         try:
             self.size = int(response.getheader("Content-Length", "0"))
-            if self.mime not in ("image/jpeg", "image/png", "video/mp4") or not 0 < self.size <= MAX_FILE:
+            if self.mime not in ("image/jpeg", "image/png", "image/gif", "video/mp4") or not 0 < self.size <= MAX_FILE:
                 raise ValueError()
         except ValueError:
             self.close()

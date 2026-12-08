@@ -1,0 +1,155 @@
+"""Optional same-origin browser adapter around the existing authenticated API."""
+import json
+import re
+import secrets
+import zipfile
+from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from worker import Failure
+
+ASSETS = {'': ('index.html', 'text/html; charset=utf-8'),
+          'app.js': ('app.js', 'text/javascript; charset=utf-8'),
+          'i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'),
+          'en.js': ('en.js', 'text/javascript; charset=utf-8'),
+          'style.css': ('style.css', 'text/css; charset=utf-8'),
+          'logo.png': ('logo.png', 'image/png')}
+COOKIE = 'captae_browser'
+
+
+class ZipBuffer:
+    """Non-seekable output: retain at most one media chunk plus ZIP headers."""
+    def __init__(self):
+        self.pending, self.position = [], 0
+
+    def write(self, data):
+        self.pending.append(data)
+        self.position += len(data)
+        return len(data)
+
+    def tell(self):
+        return self.position
+
+    def flush(self):
+        pass
+
+    def take(self):
+        chunks, self.pending = self.pending, []
+        return chunks
+
+
+class WebApplication:
+    def __init__(self, api, hosts):
+        self.api, self.hosts = api, hosts
+        self.assets = Path(__file__).resolve().parent.parent / 'web'
+
+    @staticmethod
+    def respond(start, status, data, headers=()):
+        body = json.dumps(data).encode()
+        start(f'{status} {HTTPStatus(status).phrase}', [('Content-Type', 'application/json'),
+              ('Content-Length', str(len(body))), ('Cache-Control', 'no-store'), *headers])
+        return [body]
+
+    def browser_token(self, env):
+        cookies = SimpleCookie()
+        try:
+            cookies.load(env.get('HTTP_COOKIE', ''))
+            token = cookies[COOKIE].value
+            owner = self.api.store.owner('Bearer ' + token)
+            if owner.startswith('web:'):
+                return token
+        except (KeyError, Failure, ValueError, CookieError):
+            pass
+        return ''
+
+    def archive(self, env, job):
+        job_env = {**env, 'PATH_INFO': '/v1/jobs/' + job}
+        _, item = self.api.route(job_env)
+        if item['state'] != 'ready' or not item['files']:
+            raise Failure('not_found', 404)
+
+        def generate():
+            output = ZipBuffer()
+            with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_STORED) as bundle:
+                for index, file in enumerate(item['files']):
+                    file_env = {**job_env, 'PATH_INFO': job_env['PATH_INFO'] + '/files/' + str(index)}
+                    # Reuse the same ownership check and local/remote file implementation.
+                    status = []
+                    stream = self.api(file_env, lambda s, h: status.append(s))
+                    try:
+                        if status[0] != '200 OK':
+                            raise OSError('File expired during archive download')
+                        name = Path(file['name']).name
+                        with bundle.open(name, 'w') as target:
+                            for chunk in stream:
+                                target.write(chunk)
+                                yield from output.take()
+                    finally:
+                        if hasattr(stream, 'close'):
+                            stream.close()
+            yield from output.take()
+        return generate()
+
+    def __call__(self, env, start):
+        path, method = env['PATH_INFO'], env['REQUEST_METHOD']
+        if not path.startswith('/captae'):
+            return self.api(env, start)
+        try:
+            host = env.get('HTTP_HOST', '')
+            if urlsplit('//' + host).hostname not in self.hosts:
+                raise Failure('forbidden', 403)
+            if path == '/captae' and method == 'GET':
+                start('302 Found', [('Location', '/captae/'), ('Content-Length', '0')])
+                return [b'']
+            asset = ASSETS.get(path.removeprefix('/captae/')) if path.startswith('/captae/') else None
+            if asset and method == 'GET':
+                body = (self.assets / asset[0]).read_bytes()
+                start('200 OK', [('Content-Type', asset[1]), ('Content-Length', str(len(body))),
+                      ('Cache-Control', 'no-cache'), ('X-Content-Type-Options', 'nosniff'),
+                      ('Referrer-Policy', 'no-referrer'), ('Content-Security-Policy',
+                       "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; media-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")])
+                return [body]
+            if not path.startswith('/captae/api/'):
+                raise Failure('not_found', 404)
+            if method == 'POST':
+                origin = env.get('HTTP_ORIGIN')
+                scheme = env.get('HTTP_X_FORWARDED_PROTO', env['wsgi.url_scheme'])
+                if (env.get('HTTP_X_CAPTAE_REQUEST') != '1' or
+                        env.get('HTTP_SEC_FETCH_SITE') == 'cross-site' or
+                        (origin and origin != scheme + '://' + host)):
+                    raise Failure('forbidden', 403)
+            token = self.browser_token(env)
+            if path == '/captae/api/session' and method == 'POST':
+                if token:
+                    return self.respond(start, 200, {'ok': True})
+                token = self.api.store.login('web:' + secrets.token_hex(16))
+                secure = '; Secure' if env.get('HTTP_X_FORWARDED_PROTO', env['wsgi.url_scheme']) == 'https' else ''
+                cookie = f'{COOKIE}={token}; Path=/captae; HttpOnly; SameSite=Strict; Max-Age=86400{secure}'
+                return self.respond(start, 200, {'ok': True}, [('Set-Cookie', cookie)])
+            if not token:
+                raise Failure('unauthorized', 401)
+            target = '/v1/' + path.removeprefix('/captae/api/')
+            if target == '/v1/session':
+                raise Failure('not_found', 404)
+            forwarded = {**env, 'PATH_INFO': target, 'HTTP_AUTHORIZATION': 'Bearer ' + token}
+            archive = re.fullmatch(r'/v1/jobs/([0-9a-f]{32})/archive', target)
+            if archive and method == 'GET':
+                stream = self.archive(forwarded, archive[1])
+                start('200 OK', [('Content-Type', 'application/zip'), ('Cache-Control', 'private, no-store'),
+                      ('Content-Disposition', f'attachment; filename="captae-{archive[1][:8]}.zip"')])
+                return stream
+
+            def file_headers(status, headers):
+                match = re.fullmatch(r'/v1/jobs/([0-9a-f]{32})/files/([0-9]{1,3})', target)
+                if match and status == '200 OK' and env.get('QUERY_STRING') != 'inline=1':
+                    mime = dict(headers).get('Content-Type')
+                    extension = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'video/mp4': 'mp4'}[mime]
+                    headers.append(('Content-Disposition', f'attachment; filename="captae-{match[1][:8]}-{match[2]}.{extension}"'))
+                start(status, [*headers, ('X-Content-Type-Options', 'nosniff'), ('Referrer-Policy', 'no-referrer')])
+            return self.api(forwarded, file_headers)
+        except Failure as error:
+            return self.respond(start, error.status, {'error': error.code})
+        except FileNotFoundError:
+            return self.respond(start, 404, {'error': 'not_found'})

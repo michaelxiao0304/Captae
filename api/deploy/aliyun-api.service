@@ -11,6 +11,7 @@ Environment=CAPTAE_API_DATA=/var/lib/captae
 Environment=PATH=/opt/captae/venv/bin:/usr/bin:/bin
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
+Environment=CAPTAE_WEB_HOSTS=101.132.60.65,techsync.cn
 EnvironmentFile=/etc/captae/wechat.env
 EnvironmentFile=/etc/captae/relay.env
 UMask=0077

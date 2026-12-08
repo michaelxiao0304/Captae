@@ -87,6 +87,15 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.call("GET", "/jobs/" + job["id"], token=self.alice)[1]["error"], "busy")
         engine.probe.assert_not_called()
 
+    def test_specific_source_login_error_survives_generic_cli_failure(self):
+        from worker import Engine, Failure
+        engine = Engine()
+        with patch('worker.run_command', side_effect=Failure('need_login')), \
+             patch.object(engine, 'cli_json', side_effect=Failure('unknown')):
+            with self.assertRaises(Failure) as error:
+                engine.probe('https://x.com/demo/status/123', self.store.root)
+        self.assertEqual(error.exception.code, 'need_login')
+
 
 if __name__ == "__main__":
     unittest.main()

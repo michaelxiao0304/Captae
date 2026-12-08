@@ -18,6 +18,8 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 
 操作见 `api/RUNBOOK.md`、`api/deploy/OPERATIONS.md`，上线待办见 `api/LAUNCH-CHECKLIST.md`。阿里云原有站点与证书保持不变，后续部署只能操作 Captae 专用配置。
 
+2026-12-08 新增浏览器页面 `web/`，访问 `http://101.132.60.65/captae/`，原首页保留。浏览器独立会话复用同一 API/worker/分流，支持单文件与流式 ZIP；GIF 原样保留动画。真实 B 站图片和 31 帧 GIF、Instagram 视频、Threads 18 张图 ZIP 已通过公网验证；B 站视频、小红书与 X 样例仍有来源限制。运行与回滚记录见上述文档，可重复浏览器测试在 `web/TESTING.md`。
+
 ## 第三轮（2026-11-23 — 11-24）做了什么
 
 - **下载可靠性**：失败都归到 15 个错误码，界面、插件、AI 助手都按错误码给原因和下一步按钮，不再只有一句「读取视频信息失败」；安装包附带 deno（从访达打开时 yt-dlp 找不到 JS 运行时，YouTube 读不了，这是第二轮最主要的失败原因）；

@@ -260,7 +260,12 @@ def relay_from_env():
 
 
 def production():
-    return Application(store_from_env(), wechat_login(os.environ["WECHAT_APP_ID"], os.environ["WECHAT_APP_SECRET"]), relay_from_env())
+    app = Application(store_from_env(), wechat_login(os.environ["WECHAT_APP_ID"], os.environ["WECHAT_APP_SECRET"]), relay_from_env())
+    hosts = os.environ.get('CAPTAE_WEB_HOSTS', '')
+    if hosts:
+        from browser import WebApplication
+        return WebApplication(app, set(hosts.split(',')))
+    return app
 
 
 def work(store, backend="local"):

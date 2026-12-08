@@ -49,7 +49,7 @@ AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 
 
 ## 双机服务与维护
 
-两台服务器共用代码 `/opt/captae/releases/routing-20261202/api`，`/opt/captae/current` 指向该版本。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
+两台服务器当前共用代码 `/opt/captae/releases/web-20261208/api`，静态页面在同版本的 `web/`，`/opt/captae/current` 指向该版本；此前的 `routing-20261202` 保留供回滚。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
 
 | 配置 | 阿里云 | AWS |
 | --- | --- | --- |
@@ -110,6 +110,36 @@ nginx -t
 d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/snippets/secretchat-https.conf
 7edefad580f2a02d63ca7de1c27c07f08ad351f3aa232f5036c23e9031809fe2  /etc/nginx/ssl/ip.crt
 ```
+
+## 2026-12-08 浏览器入口
+
+维护者确认使用 `/captae/` 并保留原首页。当前可访问 **http://101.132.60.65/captae/**，无需微信身份或域名白名单，使用浏览器独立 cookie 会话。备案通过后的正式地址为 `https://techsync.cn/captae/`。HTTP IP 入口仅作当前功能验证，不作为小程序合法域名或正式 HTTPS 替代。
+
+变更范围与执行记录：
+
+1. 先建立浏览器身份、文件归属、ZIP、同源保护和 GIF 字节保留的失败测试，再实现 `api/browser.py` 包装原 API。新增 `web/` 原生 HTML/CSS/JS；未添加运行依赖，未修改 Rust 核心或 CLI。
+2. 增加浏览器会话与静态文件固定白名单、文件附件响应和流式 ZIP；原 `/v1/` 仍需原会话鉴权。随机浏览器用户与微信 OpenID 分开，浏览器 cookie 不会替换微信身份。来源错误优先保留已有的具体错误，避免被 CLI 的通用 `unknown` 覆盖。
+3. 在阿里云 Captae API unit 增加 `CAPTAE_WEB_HOSTS`；AWS 保持不开启网页入口。新增 `/etc/nginx/snippets/captae-browser.conf`（仓库 `aliyun-browser.nginx.conf`），只被 Captae 专用站点引用。在已有 `captae-ip` 文件内新增具名 HTTP 80 server，`/captae/` 指向本机 API，首页、secretchat 与 ACME 沿用原路由。Captae 限流 map 增加浏览器 session 路径，不限制正常轮询。
+4. 备份原 Captae 配置到 `/opt/captae/rollback/web-20261208/`，先上传独立新版本并在两台 Ubuntu 上通过回归，再确认无运行任务、切换 `current`、重启 Captae 服务。`nginx -t` 通过后平滑 reload。AWS 的 Captae drop-in 改为引用 `current/api`，没有改原 unit 文件。
+5. 上述五份原应用配置/证书的 SHA-256 与原基线完全相同。公网 IP 原首页仍返回 302，网页路径返回 200。阿里云 API、worker、relay 均 active，无异常重启；实测空闲占用约 30 / 30 / 14 MiB。
+6. 两端 Python 测试 28 项：27 项通过，原需真实 CLI 的本机测试开关未开启而跳过 1 项；双服务 HTTP 测试已运行。小程序与网页 Node 测试共 10 项通过。JS 语法、i18n、TypeScript 和演示构建通过。独立 Chrome 验证完整文件流程、ZIP 解包、390 像素视口、刷新后恢复、旧轮询不覆盖新任务及断网提示；没有使用用户浏览器里的平台登录状态。
+7. 本机最终 Python 回归同样 27 项通过、1 项跳过。验收后按记录的 ID 清理阿里云 9 项测试任务及 AWS 对应 4 项任务、媒体与任务用户会话；其他任务未改动。两端专用版本目录同步最终源码。原有 `miniapp/project.config.json` 本机修改保留，不纳入此次提交。
+
+公网样例结果（真实 API / worker / 下载工具，不能等同平台全部支持）：
+
+| 样例 | 结果 |
+| --- | --- |
+| B 站 `opus/376877663625978390`，选择单图 | 阿里云下载 JPEG，131,028 字节，618 × 618 |
+| B 站 `opus/1033007447949705239`，选择第一项 | 阿里云下载 GIF，3,996,983 字节，640 × 1024，31 帧，SHA-256 `9672ff3e3c90e6ac7245a9668b9763acb7c3d459e8d1e2bf96c9ea54b64bb502` |
+| Threads `share/BBpup13JAV`，全部素材 | AWS 下载 18 张图，阿里云流式 ZIP 35,449,437 字节；ZIP 完整性与条目数量检查通过 |
+| Instagram `reel/Chunk8-jurw` | AWS 下载 MP4，1,949,831 字节，H.264、720 × 1280 |
+| B 站 `video/BV17x411w7KC` | 仍返回 `unsupported`，视频解析尚未验收 |
+| 小红书 `xhslink.cn/o/6viyRBxisPX` | 仍返回 `need_login` |
+| X `giphz/status/657991469417025536/photo/1`、`starwars/status/665052190608723968` | 旧样例分别失败为 `unknown`、`network`；后续需有效样例或明确来源访问条件 |
+
+浏览器入口文件返回已验证另一用户 404、无会话 401。独立 Chrome 通过公网 IP 完成 B 站 GIF 的输入、读取、单项选择、准备、点击下载，获得同一 3,996,983 字节文件，页面无 JavaScript 错误。来源 GIF 保留原字节，测试生成的 GIF/MP4 也检查了帧数及 H.264/AAC 音视频轨。GIF 在微信真机相册中的行为不在此次浏览器验收范围。
+
+回滚网页：恢复备份中的 Captae IP 站点、路由片段、限流 map 和 API unit，移除新增 `captae-browser.conf`；校验 Nginx 后 reload。需要连代码一起回滚时，使用备份 `previous-release` 恢复 `current`，并恢复 AWS 的原两个 Captae drop-in，daemon-reload 后在任务结束时重启 Captae 服务。不要删除数据库、原站点或用户任务文件；原应用配置不参与回滚。
 
 ## 维护者后续配置
 
