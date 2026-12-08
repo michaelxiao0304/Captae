@@ -41,7 +41,7 @@ AWS 已有 `2ammoss.com` 证书，SAN 同时包含 `www.2ammoss.com`。新增独
 | 阿里云 | `renew-techsync.sh` | `/etc/letsencrypt/renewal-hooks/deploy/captae-techsync`，权限 755 |
 | AWS | `aws-techsync.nginx.conf` | `/etc/nginx/sites-available/captae-techsync` 及同名 sites-enabled 链接 |
 
-这些配置针对当前两台已部署机器，不是可覆盖整份 Nginx 配置的模板。阿里云原有 `nginx.conf`、`sites-available/webapp`、`snippets/secretchat-http.conf`、`snippets/secretchat-https.conf`、已有证书和应用均保持不变。新增站点继续引用原有 secretchat HTTPS 路由，非 `/v1/` 请求仍转交原本的 8899 服务。仅 `techsync.cn` 的 HTTP 入口改为跳转 HTTPS，ACME 验证目录除外；其他域名和 IP 的路由不变。
+这些配置针对当前两台已部署机器，不是可覆盖整份 Nginx 配置的模板。阿里云原有 `nginx.conf`、`sites-available/webapp`、`snippets/secretchat-http.conf`、`snippets/secretchat-https.conf`、已有证书和应用均保持不变。新增站点继续引用原有 secretchat HTTPS 路由，除 Captae 的 `/v1/`、`/captae/` 路径外，原应用请求仍转交原本的 8899 服务。仅 `techsync.cn` 的 HTTP 入口改为跳转 HTTPS，ACME 验证目录除外；IP 首页继续保留，网页新增路径见下文。
 
 AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 `captae-jobs.conf`。分流部署通过新增 `captae-api.service.d/routing.conf` 和 `captae-worker.service.d/routing.conf` 切换代码路径及委托配置，原 unit 文件、旧站点、SSH/防火墙规则保持不变。小程序本次不需要改代码；`project.config.json` 中使用者本地的 AppID 及开发者工具配置保留，不纳入此次提交。
 
@@ -49,7 +49,7 @@ AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 
 
 ## 双机服务与维护
 
-两台服务器当前共用代码 `/opt/captae/releases/web-20261208/api`，静态页面在同版本的 `web/`，`/opt/captae/current` 指向该版本；此前的 `routing-20261202` 保留供回滚。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
+两台服务器当前共用代码 `/opt/captae/releases/sources-20261208/api`，静态页面在同版本的 `web/`，`/opt/captae/current` 指向该版本；此前的 `web-20261208` 和 `routing-20261202` 保留供回滚。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
 
 | 配置 | 阿里云 | AWS |
 | --- | --- | --- |
@@ -140,6 +140,35 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 浏览器入口文件返回已验证另一用户 404、无会话 401。独立 Chrome 通过公网 IP 完成 B 站 GIF 的输入、读取、单项选择、准备、点击下载，获得同一 3,996,983 字节文件，页面无 JavaScript 错误。来源 GIF 保留原字节，测试生成的 GIF/MP4 也检查了帧数及 H.264/AAC 音视频轨。GIF 在微信真机相册中的行为不在此次浏览器验收范围。
 
 回滚网页：恢复备份中的 Captae IP 站点、路由片段、限流 map 和 API unit，移除新增 `captae-browser.conf`；校验 Nginx 后 reload。需要连代码一起回滚时，使用备份 `previous-release` 恢复 `current`，并恢复 AWS 的原两个 Captae drop-in，daemon-reload 后在任务结束时重启 Captae 服务。不要删除数据库、原站点或用户任务文件；原应用配置不参与回滚。
+
+## 2026-12-08 B 站、小红书、X 排查与修复
+
+这是上节网页初次验收后的后续结果，替代其中 B 站视频/小红书未通过的状态。
+
+1. 在独立临时目录对同一链接运行原 Captae CLI、yt-dlp 和 gallery-dl，保留原生产数据及账号配置。B 站失败发生在桌面页面 HTTP 412；隔离试验 [yt-dlp 2026.12.06](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06) 及其浏览器兼容请求同样失败，因此没有更新生产依赖。
+2. 小红书原始完整分享参数与规范化后的参数都在桌面页面跳到登录页，移动页面则直接返回公开笔记。先增加失败测试，再让 `media.py` 使用移动 User-Agent 并兼容 `noteData.data.noteData`，核对笔记 ID，继续复用原 `rednote_media` 和图集下载流程；旧桌面结构仍支持。用户新提供的视频也已验收，没有导入任何平台 cookies。
+3. B 站移动页公开元数据与播放接口可用。新增 `bilibili.py` 仅在原 CLI 出现可恢复的解析错误后介入；保留视频 ID、分 P、会员/试看检查，只选择实际返回的清晰度与白名单内的 CDN。旧单文件链接曾跳到未获信任的 CDN 域名，没有扩大白名单；采用平台返回的 DASH 音视频轨，复用下载限制、FFmpeg 合并及 H.264/AAC 兼容处理。
+4. 从原图集下载循环抽出 `fetch_media` 供 B 站音视频轨复用；合计 190 MiB 上限、超时和重定向白名单保持生效。B 站 CDN 请求增加完整 Range 请求头。多分 P 自动选择当前段的最佳公开流，显式 `?p=` 链接才显示当前段清晰度，避免不同分 P 的画质选项混用。回归公开动态时另发现 `major.draw=null` 会触发旧解析器异常，增加失败测试后修复空字段兼容。
+5. X 旧动画样例在 [yt-dlp 官方测试](https://github.com/yt-dlp/yt-dlp/blob/2026.11.23/yt_dlp/extractor/twitter.py) 已标记账号停用；旧 Star Wars 样例解析到的 `twitter:amplify` 地址返回 `500 Domain Not Found`。使用现有 gallery-dl/CLI 即通过下表有效样例，未替换 X 引擎或接入第三方解析服务。样例取自 [gallery-dl 测试](https://github.com/mikf/gallery-dl/blob/master/test/results/twitter.py) 和 yt-dlp 测试。
+6. 本机、阿里云、AWS 最终各运行 37 项 Python 回归，36 项通过、1 项未开启的原 CLI 本机集成测试跳过；包括实际双服务 HTTP、真实 FFmpeg DASH 合并、GIF 字节保留、下载大小/超时、跨用户隔离等。10 项客户端/网页 Node 测试及 i18n、diff 检查通过。本次未修改 UI、Rust 或运行依赖。
+7. 两端先部署到 `sources-20261208` 并跑测试，确认没有进行中任务后原子切换 `current`，只重启 Captae 自己的服务。未改 Nginx、证书、systemd 配置、环境密钥或原应用。回滚路径保存在 `/opt/captae/rollback/sources-20261208/previous-release`；恢复 `current` 到该路径、等待任务结束后重启 Captae 即可，不回滚数据库、不删除用户任务。
+8. 独立 Chrome 在 390 像素视口通过公网输入 B 站 `?p=2`，选择 360p、准备文件并出现下载按钮，页面无 JavaScript 错误。按明确记录的 ID 清理阿里云 10 个验收任务和 AWS 对应 5 个任务、媒体及任务用户会话，保留其他用户任务；隔离试验的新版下载器包已移除，生产版本保持不变。
+9. 最终使用正常引擎顺序复验原 B 站 GIF，SHA-256 与初次网页验收完全相同；直接调用动态备用接口不适用于该图文中的文章素材，仍由原 gallery-dl 负责。阿里云五份原配置/证书的 SHA-256 均与基线一致，Captae 服务正常，无异常重启。
+
+公网文件验收（均经阿里云入口；X 由 AWS 处理）：
+
+| 样例 | 实际文件 |
+| --- | --- |
+| B 站 `BV17x411w7KC` 第一段 | MP4 6,948,832 字节，512 × 288，199.333625 秒，H.264 + AAC；SHA-256 `1d6f0659e396b51fd07a7040ffd6088171d8e8c357cdfc8787862d4b2781c835` |
+| B 站 `BV17x411w7KC?p=2`，选择 360p | MP4 10,920,652 字节，640 × 360，205.728367 秒，H.264 + AAC；SHA-256 `de1e094551c49ae5a00fbfa80f0fa39a7a5fb3f25a28fb59244e409c7af57754` |
+| 小红书 `https://xhslink.cn/o/6viyRBxisPX` | 9 张 JPEG，整组 ZIP 5,801,337 字节；完整性及 9 个条目检查通过 |
+| 小红书 `https://xhslink.com/o/Au1tvQAYH80` | MP4 15,022,576 字节，720 × 1280，210.218667 秒，H.264 + AAC；SHA-256 `bc6e19ed1ea10d193ef752cdd0e5e11da36c321f706444e60bbcd179f3c5fa87` |
+| X `perrypumas/status/894001459754180609` | 4 张 JPEG，整组 ZIP 1,798,736 字节 |
+| X `GrimboGrim/status/1839019491835129889` | 动画 MP4 97,602 字节，1280 × 578；平台以 MP4 提供动画 |
+| X `carrotsprout_/status/1577924293023133696` | JPEG + MP4，整组 ZIP 810,430 字节；新版本部署后再次通过 |
+| X `historyinmemes/status/1790637656616943991` | MP4 1,406,440 字节，728 × 720，H.264 + AAC |
+
+这些结果证明上述公开样例通过，不代表会员、私密、已删除内容或所有清晰度均可获取。小程序真机保存、备案及正式 HTTPS 的待办仍见上线清单。
 
 ## 维护者后续配置
 

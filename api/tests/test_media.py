@@ -44,6 +44,11 @@ class Album(unittest.TestCase):
                                                 {"urlDefault": "https://sns-webpic.xhscdn.com/2"}]}
         self.assertEqual(len(rednote_media(note)), 2)
 
+    def test_bili_opus_null_draw_field_does_not_hide_its_pictures(self):
+        item = {'modules': {'module_dynamic': {'major': {
+            'draw': None, 'opus': {'pics': [{'url': 'https://i0.hdslb.com/animated.gif'}]}}}}}
+        self.assertEqual(bili_media(item), [{'kind': 'image', 'url': 'https://i0.hdslb.com/animated.gif'}])
+
     def test_threads_selects_only_matching_post(self):
         media = {"code": "match123", "carousel_media": [{"image_versions2": {"candidates": [{"url": "https://scontent.cdninstagram.com/1.jpg"}]}},
                                                         {"video_versions": [{"url": "https://scontent.cdninstagram.com/2.mp4"}]}]}
@@ -109,3 +114,22 @@ class Album(unittest.TestCase):
             with self.subTest(kinds=kinds), patch("media.document", return_value=page):
                 items = public_album("https://www.xiaohongshu.com/explore/" + code)
                 self.assertEqual([item["kind"] for item in items], kinds)
+
+    def test_xiaohongshu_mobile_share_preserves_album_and_checks_note_id(self):
+        code = '1' * 24
+        url = 'https://www.xiaohongshu.com/discovery/item/' + code + '?xsec_token=share'
+        note = {'noteId': code, 'type': 'normal', 'imageList': [
+            {'url': 'https://sns-webpic.xhscdn.com/1.jpg'},
+            {'url': 'https://sns-webpic.xhscdn.com/2.jpg'}]}
+        for note_id in (code, '2' * 24):
+            note['noteId'] = note_id
+            state = {'noteData': {'data': {'noteData': note}}}
+            html = '<script>window.__INITIAL_STATE__=' + json.dumps(state) + ';</script>'
+            with self.subTest(note_id=note_id), patch('media.document', return_value=html) as page:
+                if note_id == code:
+                    items = public_album(url)
+                    self.assertEqual([item['url'] for item in items], [p['url'] for p in note['imageList']])
+                    self.assertIn('iPhone', page.call_args.kwargs.get('user_agent', ''))
+                else:
+                    with self.assertRaisesRegex(Failure, 'unavailable'):
+                        public_album(url)

@@ -22,6 +22,9 @@ CDNS = {
     "xiaohongshu.com": ("xhscdn.com", "rednotecdn.com", "xhscdn.net"),
 }
 
+MOBILE_AGENT = ('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) '
+                'AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1')
+
 
 def site(url):
     return urlsplit(url).hostname.removeprefix("www.")
@@ -49,9 +52,11 @@ class Redirects(HTTPRedirectHandler):
 
 
 @contextlib.contextmanager
-def response(url, domains, referer):
-    request = Request(safe_remote(url, domains), headers={"User-Agent": "Mozilla/5.0", "Referer": referer,
+def response(url, domains, referer, user_agent="Mozilla/5.0"):
+    request = Request(safe_remote(url, domains), headers={"User-Agent": user_agent, "Referer": referer,
                                                          "Accept-Encoding": "identity"})
+    if site(referer) == 'bilibili.com' and domains == CDNS['bilibili.com']:
+        request.add_header('Range', 'bytes=0-')
     try:
         with build_opener(Redirects(domains)).open(request, timeout=20) as stream:
             yield stream
@@ -63,8 +68,8 @@ def response(url, domains, referer):
         raise Failure("network") from None
 
 
-def document(url, domains, referer):
-    with response(url, domains, referer) as stream:
+def document(url, domains, referer, user_agent="Mozilla/5.0"):
+    with response(url, domains, referer, user_agent=user_agent) as stream:
         path = urlsplit(stream.geturl()).path.rstrip("/")
         if path == "/404":
             raise Failure("unavailable")
@@ -114,7 +119,7 @@ def gallery_media(records, post):
 
 def bili_media(item):
     major = item.get("modules", {}).get("module_dynamic", {}).get("major") or {}
-    pictures = major.get("draw", {}).get("items") or major.get("opus", {}).get("pics") or []
+    pictures = (major.get("draw") or {}).get("items") or (major.get("opus") or {}).get("pics") or []
     return [asset("image", pic.get("src") or pic["url"]) for pic in pictures]
 
 
@@ -274,7 +279,8 @@ def public_album(url):
         return []
     domains = ("xiaohongshu.com", "rednote.com") if platform == "xiaohongshu.com" else (platform,)
     page = Scripts()
-    page.feed(document(url, domains, url))
+    options = {"user_agent": MOBILE_AGENT} if platform == "xiaohongshu.com" else {}
+    page.feed(document(url, domains, url, **options))
     for script in page.scripts:
         if platform == "xiaohongshu.com":
             found = re.search(r"window\.__INITIAL_STATE__\s*=\s*", script)
@@ -284,7 +290,12 @@ def public_album(url):
             clean = re.sub(r'"(?:\\.|[^"\\])*"|\bundefined\b',
                            lambda m: "null" if m[0] == "undefined" else m[0], script[found.end():])
             tree, _ = json.JSONDecoder().raw_decode(clean)
-            note = tree.get("note", {}).get("noteDetailMap", {}).get(code, {}).get("note", {})
+            note = tree.get("noteData", {}).get("data", {}).get("noteData")
+            if note is not None:
+                if note.get("noteId") != code:
+                    raise Failure("unavailable")
+            else:
+                note = tree.get("note", {}).get("noteDetailMap", {}).get(code, {}).get("note", {})
             return rednote_media(note)
         try:
             media = meta_post(json.loads(script), code)

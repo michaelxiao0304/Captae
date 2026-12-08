@@ -14,6 +14,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from media import CDNS, Failure, gallery_media, public_album, response, site
+from bilibili import resolve as bilibili_resolve
 
 MAX_FILE = 190 * 1024 * 1024
 MAX_WORK = 3 * MAX_FILE
@@ -146,6 +147,11 @@ class Engine:
     def __init__(self):
         self.cli = os.environ.get("CAPTAE_BIN", "captae")
 
+    @staticmethod
+    def can_use_bilibili_fallback(url, error):
+        return (site(url) == 'bilibili.com' and '/video/' in url and
+                error.code in ('unsupported', 'no_media', 'download_failed', 'unknown', 'blocked'))
+
     def cli_json(self, action, url, directory, flags=()):
         home = directory / "home"
         data = home / "data"
@@ -192,6 +198,8 @@ class Engine:
         try:
             return self.cli_json("probe", url, directory)
         except Failure as err:
+            if self.can_use_bilibili_fallback(url, err):
+                return bilibili_resolve(url)['info']
             if not album:
                 if detail_error and err.code in ("unsupported", "no_media", "download_failed", "unavailable", "unknown"):
                     raise detail_error
@@ -206,7 +214,13 @@ class Engine:
             flags.extend(["--items", str(entry)])
         if quality:
             flags.extend(["--resolution", quality])
-        result = self.cli_json("download", url, directory, flags)
+        try:
+            result = self.cli_json("download", url, directory, flags)
+        except Failure as err:
+            if not self.can_use_bilibili_fallback(url, err):
+                raise
+            self.bilibili_download(url, directory, entry, quality)
+            return
         files = result.get("items", [result])
         if len(files) != 1 or not files[0].get("path"):
             raise Failure("no_media")
@@ -216,6 +230,44 @@ class Engine:
         if media.stat().st_size > MAX_FILE:
             raise Failure("too_large")
         self.compatible_video(media, directory, directory / "video.mp4")
+
+    def bilibili_download(self, url, directory, entry, quality):
+        streams = bilibili_resolve(url, entry, quality)['streams']
+        if len(streams) == 1:
+            files = self.album(url, directory, [{'kind': 'video', 'url': streams[0]}], 1)
+            (directory / files[0]['name']).replace(directory / 'video.mp4')
+            return
+        paths = [directory / 'bili-video.m4s', directory / 'bili-audio.m4s']
+        merged = directory / 'bili-merged.mp4'
+        total, deadline = 0, time.monotonic() + 900
+        try:
+            for source, path in zip(streams, paths):
+                total += self.fetch_media(source, path, url, MAX_FILE - total, deadline)
+            env = {'PATH': os.environ['PATH'], 'HOME': str(directory)}
+            args = ['ffmpeg', '-nostdin', '-y', '-v', 'error']
+            for path in paths:
+                args.extend(['-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mov', '-i', str(path)])
+            run_command([*args, '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', str(merged)],
+                        directory, env, 600, 'conversion_failed')
+            for path in paths:
+                path.unlink()
+            self.compatible_video(merged, directory, directory / 'video.mp4')
+        finally:
+            for path in [*paths, merged]:
+                path.unlink(missing_ok=True)
+
+    @staticmethod
+    def fetch_media(url, target, referer, remaining, deadline):
+        size = 0
+        with response(url, CDNS[site(referer)], referer) as stream, target.open('wb') as dest:
+            while chunk := stream.read(256 * 1024):
+                if time.monotonic() >= deadline:
+                    raise Failure('timeout')
+                size += len(chunk)
+                if size > remaining:
+                    raise Failure('too_large')
+                dest.write(chunk)
+        return size
 
     @staticmethod
     def compatible_video(media, directory, target):
@@ -245,14 +297,7 @@ class Engine:
         deadline = time.monotonic() + 900
         for n, item in selected:
             source = directory / "original"
-            with response(item["url"], CDNS[site(url)], url) as stream, source.open("wb") as dest:
-                while chunk := stream.read(256 * 1024):
-                    if time.monotonic() >= deadline:
-                        raise Failure("timeout")
-                    total += len(chunk)
-                    if total > MAX_FILE:
-                        raise Failure("too_large")
-                    dest.write(chunk)
+            total += self.fetch_media(item['url'], source, url, MAX_FILE - total, deadline)
             if item["kind"] == "video":
                 name, mime = f"{n}.mp4", "video/mp4"
                 self.compatible_video(source, directory, directory / name)
