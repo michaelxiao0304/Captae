@@ -96,6 +96,30 @@ class Flow(unittest.TestCase):
                 engine.probe('https://x.com/demo/status/123', self.store.root)
         self.assertEqual(error.exception.code, 'need_login')
 
+    def test_single_video_without_a_direct_url_reuses_cli_sample_for_its_first_frame(self):
+        from worker import Engine
+        engine = Engine()
+        directory = self.store.root
+        sample_dir = directory / 'preview-sample'; sample_dir.mkdir()
+        sample = sample_dir / 'sample.mp4'; sample.write_bytes(b'video sample')
+        with patch('worker.run_command', side_effect=Failure('unavailable')), \
+             patch('worker.public_album', return_value=[]), \
+             patch.object(engine, 'cli_json', side_effect=[{'title': 'reel', 'thumbnail': 'https://cdninstagram.com/cover.jpg'},
+                 {'path': str(sample), 'media': {'kind': 'video'}}]) as cli:
+            info = engine.probe('https://www.instagram.com/reel/abcd', directory)
+        self.assertEqual(info['_preview_file'], str(sample))
+        self.assertIn('--sample', cli.call_args.args[3])
+        self.assertEqual(cli.call_args.kwargs['timeout'], 45)
+
+    def test_cli_sample_cannot_make_preview_read_a_file_outside_the_task(self):
+        from worker import Engine
+        engine = Engine()
+        with patch('worker.run_command', side_effect=Failure('unavailable')), \
+             patch('worker.public_album', return_value=[]), \
+             patch.object(engine, 'cli_json', side_effect=[{'title': 'reel'}, {'path': '/etc/passwd', 'media': {'kind': 'video'}}]):
+            info = engine.probe('https://www.instagram.com/reel/abcd', self.store.root)
+        self.assertNotIn('_preview_file', info)
+
 
 if __name__ == "__main__":
     unittest.main()

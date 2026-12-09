@@ -1,7 +1,9 @@
 """Bounded server-side previews. Source URLs never leave the download worker."""
 import os
+import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from media import CDNS, Failure, response, safe_remote, site
 
@@ -21,6 +23,8 @@ def make_previews(info, entries, url, directory, run):
         source = media[n - 1] if media and 0 < n <= len(media) else supplied.get(n, {})
         cover = source.get('thumbnail') or entry.get('thumbnail') or entry.get('thumb') or info.get('thumbnail')
         candidates = []
+        if n == 0 and info.get('_preview_file'):
+            candidates.append((Path(info['_preview_file']), 'frame'))
         if source.get('url'):
             candidates.append((source['url'], 'frame' if source.get('kind') == 'video' else 'image'))
         if isinstance(cover, str) and cover:
@@ -31,17 +35,22 @@ def make_previews(info, entries, url, directory, run):
             try:
                 if time.monotonic() >= deadline:
                     break
-                remote = safe_remote(remote, domains)
-                with response(remote, domains, url) as stream, original.open('wb') as output:
-                    remaining = MAX_PREVIEW_SOURCE
-                    while remaining:
-                        if time.monotonic() >= deadline:
-                            raise Failure('timeout')
-                        chunk = stream.read(min(65536, remaining))
-                        if not chunk:
-                            break
-                        output.write(chunk)
-                        remaining -= len(chunk)
+                if isinstance(remote, Path):
+                    if not remote.resolve().is_relative_to((directory / 'preview-sample').resolve()) or remote.stat().st_size > MAX_PREVIEW_SOURCE:
+                        raise Failure('unsupported_media')
+                    shutil.copyfile(remote, original)
+                else:
+                    remote = safe_remote(remote, domains)
+                    with response(remote, domains, url) as stream, original.open('wb') as output:
+                        remaining = MAX_PREVIEW_SOURCE
+                        while remaining:
+                            if time.monotonic() >= deadline:
+                                raise Failure('timeout')
+                            chunk = stream.read(min(65536, remaining))
+                            if not chunk:
+                                break
+                            output.write(chunk)
+                            remaining -= len(chunk)
                     if not remaining and kind != 'frame':
                         raise Failure('too_large')
                 # Only local, bounded input is passed to FFmpeg, never a remote URL.

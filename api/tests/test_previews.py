@@ -36,6 +36,12 @@ class Previews(unittest.TestCase):
                 self.assertTrue(target.read_bytes().startswith(b'\xff\xd8'))
                 self.assertLess(target.stat().st_size, 512 * 1024)
             self.assertFalse((root / 'video.mp4').exists(), 'preview must not mark a full download complete')
+            sample_dir = root / 'preview-sample'; sample_dir.mkdir()
+            sample = sample_dir / 'sample.mp4'; shutil.copyfile(video, sample)
+            entries = [{'n': 0, 'kind': 'video'}]
+            make_previews({'_preview_file': str(sample)}, entries, 'https://x.com/demo/status/123', root, run_command)
+            self.assertEqual(entries[0]['preview'], 'frame')
+            self.assertTrue((root / 'preview-0.jpg').read_bytes().startswith(b'\xff\xd8'))
 
     def test_untrusted_or_broken_preview_does_not_fail_the_job(self):
         with tempfile.TemporaryDirectory() as tmp:

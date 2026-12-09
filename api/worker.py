@@ -15,7 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from media import CDNS, Failure, gallery_media, public_album, response, site
 from bilibili import resolve as bilibili_resolve
-from previews import make_previews
+from previews import make_previews, MAX_PREVIEW_SOURCE
 
 MAX_FILE = 190 * 1024 * 1024
 MAX_WORK = 3 * MAX_FILE
@@ -153,7 +153,7 @@ class Engine:
         return (site(url) == 'bilibili.com' and '/video/' in url and
                 error.code in ('unsupported', 'no_media', 'download_failed', 'unknown', 'blocked'))
 
-    def cli_json(self, action, url, directory, flags=()):
+    def cli_json(self, action, url, directory, flags=(), timeout=None):
         home = directory / "home"
         data = home / "data"
         data.mkdir(parents=True, exist_ok=True)
@@ -161,7 +161,7 @@ class Engine:
         env = {"PATH": os.environ["PATH"], "HOME": str(home), "CAPTAE_HOME": str(home),
                "CAPTAE_TEST_NO_CLIPBOARD": "1", "CAPTAE_LANG": "zh-CN"}
         raw = run_command([self.cli, action, url, "--json", *flags], directory, env,
-                          180 if action == "probe" else 900, "download_failed")
+                          timeout or (180 if action == "probe" else 900), "download_failed")
         result = json.loads(raw)
         if not result.get("ok"):
             raise Failure("download_failed")
@@ -200,6 +200,20 @@ class Engine:
             result = self.cli_json("probe", url, directory)
             if album and not result.get('entries'):
                 result['_previews'] = {0: album[0]}
+            elif not result.get('entries') and not result.get('isLive'):
+                # Reuse the existing CLI's bounded sample path for extractors which
+                # expose a cover but no direct media URL (notably Instagram).
+                sample_dir = directory / 'preview-sample'
+                try:
+                    sample = self.cli_json('download', url, directory,
+                                           ('--sample', '0.5', '--out', str(sample_dir)), timeout=45)
+                    path = Path(sample.get('path', '')).resolve()
+                    if (path.is_relative_to(sample_dir.resolve()) and path.is_file()
+                            and 0 < path.stat().st_size <= MAX_PREVIEW_SOURCE
+                            and sample.get('media', {}).get('kind') == 'video'):
+                        result['_preview_file'] = str(path)
+                except (Failure, OSError, ValueError):
+                    pass  # A preview failure must not change source availability.
             return result
         except Failure as err:
             if self.can_use_bilibili_fallback(url, err):
@@ -396,6 +410,6 @@ class Worker:
             shutil.rmtree(directory, ignore_errors=True)
             self.store.update(job["id"], state="failed", error="worker_error")
         finally:
-            for name in ("home", "out"):
+            for name in ("home", "out", "preview-sample"):
                 shutil.rmtree(directory / name, ignore_errors=True)
         return True
