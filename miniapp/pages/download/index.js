@@ -2,7 +2,7 @@ const { t } = require('../../lib/i18n')
 
 function labels() {
   return {
-    title: t('下载素材'), placeholder: t('粘贴帖子分享链接或整段分享文案'),
+    title: t('多媒体助手'), placeholder: t('粘贴帖子分享链接或整段分享文案'),
     resolve: t('读取链接'), jobs: t('最近的任务'), get: t('准备文件'), save: t('保存到相册'),
     all: t('全部素材'), best: t('最高可用'), image: t('图片'), video: t('视频'),
     entry: t('选择内容'), quality: t('清晰度'), retry: t('重试'), settings: t('打开相册权限设置'),
@@ -41,7 +41,11 @@ const pending = ['probe_queued', 'probing', 'download_queued', 'downloading']
 Page({
   data: { text: '', jobs: [], current: null, entries: [], qualities: [], entry: 0, quality: 0,
     busy: false, error: '', saving: '', saved: false, denied: false },
-  onLoad() { this.setData({ l: labels() }); this.api = getApp().api },
+  onLoad() {
+    this.setData({ l: labels() })
+    wx.setNavigationBarTitle({ title: this.data.l.title })
+    this.api = getApp().api
+  },
   onShow() { this.visible = true; this.refresh() },
   onHide() { this.visible = false; clearTimeout(this.timer) },
   onUnload() { this.onHide() },

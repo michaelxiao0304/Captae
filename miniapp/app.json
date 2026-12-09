@@ -1,6 +1,6 @@
 {
   "pages": ["pages/download/index"],
-  "window": { "navigationBarTitleText": "Captae", "navigationBarBackgroundColor": "#f7f7f7", "navigationBarTextStyle": "black", "backgroundColor": "#f7f7f7" },
+  "window": { "navigationBarTitleText": "多媒体助手", "navigationBarBackgroundColor": "#f7f7f7", "navigationBarTextStyle": "black", "backgroundColor": "#f7f7f7" },
   "style": "v2",
   "lazyCodeLoading": "requiredComponents",
   "__usePrivacyCheck__": true,

@@ -1,4 +1,5 @@
 export default {
+  "多媒体助手": "Multimedia Assistant",
   "网页下载": "Web downloader",
   "让喜欢的内容，留在手边。": "Keep the things you love.",
   "粘贴分享链接，下载图片、动图与视频。": "Paste a share link to download photos, animations and videos.",

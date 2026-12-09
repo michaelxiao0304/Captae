@@ -1,5 +1,5 @@
 module.exports = {
-  "下载素材": "Download media",
+  "多媒体助手": "Multimedia Assistant",
   "粘贴帖子分享链接或整段分享文案": "Paste a post link or its share text",
   "读取链接": "Read link",
   "最近的任务": "Recent tasks",

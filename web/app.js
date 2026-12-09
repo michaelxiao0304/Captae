@@ -108,6 +108,7 @@ function chooseDownload(job, entry) {
   const button = element('button', t('开始下载'))
   button.dataset.prepare = '1'; button.onclick = () => prepare(job, entry, quality.value)
   body.append(label, quality, element('p', t('仅列出来源平台当前可用的画质。'), 'muted'), button)
+  quality.focus()
 }
 
 function preview(job, entry, original) {
@@ -206,6 +207,7 @@ function render() {
     const choose = (n, button) => {
       button.dataset.entry = n; button.setAttribute('role', 'radio')
       button.setAttribute('aria-checked', String(n === selected))
+      button.tabIndex = n === selected ? 0 : -1
       button.onclick = () => {
         selections.set(job.id, n); rendered = ''; render()
         root.querySelector('[data-entry="' + n + '"]').focus({ preventScroll: true })
@@ -272,6 +274,7 @@ $('share-form').addEventListener('submit', async event => {
   event.preventDefault()
   if ($('read').disabled || !$('share').value.trim()) return
   $('read').disabled = true; showError(null)
+  if (mobile) $('share').blur()
   requestId ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
   try {
     const job = await api('POST', '/jobs', { text: $('share').value, requestId })

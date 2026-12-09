@@ -17,6 +17,32 @@ async def main():
             assert await page.locator('#result select').count() == 0
             await page.wait_for_function('Array.from(document.querySelectorAll(".media-choice img")).every(i=>i.complete && i.naturalWidth>0)')
             assert await page.get_by_alt_text('视频首帧').count() == 1
+            # Desktop, narrow windows/tablets, and phone landscape share one layout.
+            for width,height in ((768,1024),(1024,768),(1440,900),(1920,1080),(844,390)):
+                await page.set_viewport_size({'width':width,'height':height})
+                assert not await page.evaluate('document.documentElement.scrollWidth > innerWidth')
+                result,history = await page.locator('.result').bounding_box(),await page.locator('.history').bounding_box()
+                if width <= 960:
+                    assert history['y'] >= result['y'] + result['height'], 'Narrow windows must stack history below media'
+                else:
+                    assert history['x'] >= result['x'] + result['width'], 'Wide screens keep history alongside media'
+                assert (await page.locator('main').bounding_box())['width'] <= 1200
+            await page.set_viewport_size({'width':1440,'height':900})
+            assert await page.title() == '多媒体助手'
+            assert await page.locator('.brand').inner_text() == '多媒体助手'
+            # The gallery is one keyboard tab stop; arrows select the next item.
+            await page.get_by_role('radio',name='全部素材',exact=True).focus()
+            await page.keyboard.press('ArrowRight')
+            assert await page.locator('.media-choice').first.get_attribute('aria-checked') == 'true'
+            await page.keyboard.press('Tab')
+            assert await page.get_by_role('button',name='下载所选素材').evaluate('e=>e===document.activeElement')
+            await page.get_by_role('radio',name='全部素材',exact=True).click()
+            await page.get_by_role('button',name='下载所选素材',exact=True).click()
+            assert await page.get_by_label('清晰度',exact=True).evaluate('e=>e===document.activeElement')
+            await page.keyboard.press('Escape')
+            assert not await page.locator('dialog').evaluate('e=>e.open')
+            assert await page.get_by_role('button',name='下载所选素材').evaluate('e=>e===document.activeElement')
+            await page.screenshot(path='/tmp/captae-desktop-gallery.png',full_page=True)
             await page.get_by_role('button',name='下载所选素材',exact=True).click(timeout=10000)
             await page.get_by_role('button',name='开始下载',exact=True).click()
             await page.get_by_role('link',name='整组下载 ZIP').wait_for(timeout=10000)
@@ -69,9 +95,14 @@ async def main():
                     await phone.set_viewport_size({'width':width,'height':844})
                     assert not await phone.evaluate('document.documentElement.scrollWidth > innerWidth')
                     assert await phone.locator('#share').evaluate('e=>parseFloat(getComputedStyle(e).fontSize)') >= 16
+                assert await phone.title() == '多媒体助手'
                 await phone.screenshot(path='/tmp/captae-'+device+'-gallery.png', full_page=True)
+                await phone.set_viewport_size({'width':844,'height':390})
                 await phone.get_by_role('button',name='下载所选素材').click()
+                bounds = await phone.locator('dialog').bounding_box()
+                assert bounds['y'] >= 0 and bounds['y'] + bounds['height'] <= 390
                 await phone.get_by_role('button',name='开始下载').click()
+                await phone.set_viewport_size({'width':390,'height':844})
                 await phone.get_by_role('button',name='保存到手机').first.wait_for(timeout=10000)
                 # Loopback is secure. Simulate a supported system share target and its cancellation.
                 await phone.evaluate("Object.defineProperty(navigator, 'canShare', {configurable:true,value:()=>true}); Object.defineProperty(navigator,'share',{configurable:true,value:(data)=>{window.sharedName=data.files[0].name;return Promise.reject(new DOMException('cancel','AbortError'))}})")
@@ -93,7 +124,7 @@ async def main():
                 await phone.screenshot(path='/tmp/captae-'+device+'-save.png', full_page=True)
                 await context.close()
             assert not errors,errors
-            print('PASS: thumbnails before download, video first frame, quality dialog, ZIP/GIF/video, 320–430px layouts, iOS/Android save UI, share cancellation, Range playback, reload, stale polling, offline error')
+            print('PASS: titles, 320–1920px layouts, desktop keyboard and dialog focus, phone landscape, thumbnails, ZIP/GIF/video, mobile saving UI, share cancellation, Range playback, reload, stale polling, offline error')
         finally: await browser.close()
 
 asyncio.run(main())
