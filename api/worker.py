@@ -16,6 +16,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from media import CDNS, Failure, gallery_media, public_album, response, site
 from bilibili import resolve as bilibili_resolve
 from previews import make_previews, MAX_PREVIEW_SOURCE
+from downloads import requested
 
 MAX_FILE = 190 * 1024 * 1024
 MAX_WORK = 3 * MAX_FILE
@@ -397,27 +398,75 @@ class Worker:
                                   choices=json.dumps({"entries": entries, "qualities": qualities, "album": bool(media)}),
                                   media=json.dumps(media))
             else:
-                media = json.loads(job["media"])
-                if media:
-                    files = self.engine.album(job["url"], directory, media, job["entry"])
-                else:
-                    self.engine.download(job["url"], directory, job["entry"], job["quality"])
-                    files = [{"name": "video.mp4", "kind": "video", "mime": "video/mp4"}]
-                if not files or any(f.get('kind') not in ('image', 'video') for f in files):
-                    raise Failure('no_media')
-                selected = [e['n'] for e in json.loads(job['choices']).get('entries', [])
-                            if not job['entry'] or e['n'] == job['entry']]
-                for file, n in zip(files, selected):
-                    file['entry'] = n
-                self.store.update(job["id"], state="ready", files=json.dumps(files))
+                self.download_batch(job, directory)
         except Failure as err:
-            shutil.rmtree(directory, ignore_errors=True)
-            self.store.update(job["id"], state="failed", error=err.code)
+            self.failed(job, directory, err.code)
         except Exception:
-            logging.exception("Worker error for job %s", job["id"])
-            shutil.rmtree(directory, ignore_errors=True)
-            self.store.update(job["id"], state="failed", error="worker_error")
+            logging.exception('Worker error for job %s', job['id'])
+            self.failed(job, directory, 'worker_error')
         finally:
             for name in ("home", "out", "preview-sample"):
                 shutil.rmtree(directory / name, ignore_errors=True)
         return True
+
+
+    def failed(self, job, directory, error):
+        if job['state'] == 'probe_queued':
+            shutil.rmtree(directory, ignore_errors=True)
+            self.store.update(job['id'], state='failed', error=error)
+        else:
+            self.store.fail_download(job['id'], error)
+
+    def download_one(self, job, directory, media, entry, existing):
+        with tempfile.TemporaryDirectory(prefix='download-', dir=directory) as temp:
+            stage = Path(temp)
+            if media:
+                files = self.engine.album(job['url'], stage, media, entry)
+            else:
+                self.engine.download(job['url'], stage, entry, job['quality'])
+                files = [{'name': 'video.mp4', 'kind': 'video', 'mime': 'video/mp4'}]
+            if len(files) != 1 or files[0].get('kind') not in ('image', 'video'):
+                raise Failure('no_media')
+            file = files[0]
+            extensions = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'video/mp4': 'mp4'}
+            if file.get('mime') not in extensions: raise Failure('unsupported_media')
+            source = (stage / file['name']).resolve()
+            if not source.is_relative_to(stage.resolve()) or not source.is_file(): raise Failure('no_media')
+            size = source.stat().st_size
+            if not 0 < size or sum((directory / f['name']).stat().st_size for f in existing) + size > MAX_FILE:
+                raise Failure('too_large')
+            name = str(entry) + '.' + extensions[file['mime']]
+            source.replace(directory / name)
+            return {**file, 'name': name, 'entry': entry}
+
+    @staticmethod
+    def clean_staging(directory, files):
+        committed = {f['name'] for f in files}
+        for path in directory.iterdir():
+            if path.name.startswith('download-') and path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            elif re.fullmatch(r'[0-9]+\.(jpg|png|gif|mp4)', path.name) and path.name not in committed:
+                path.unlink()
+
+    def download_batch(self, job, directory):
+        entries = requested(job)
+        if not entries: raise Failure('no_media')
+        media, files = json.loads(job['media']), json.loads(job['files'])
+        self.clean_staging(directory, files)
+        errors = json.loads(job['download_errors'])
+        deadline = time.monotonic() + 900
+        for entry in entries:
+            if any(f.get('entry') == entry for f in files): continue
+            try:
+                if time.monotonic() >= deadline: raise Failure('timeout')
+                file = self.download_one(job, directory, media, entry, files)
+                files.append(file); errors.pop(str(entry), None)
+            except Failure as err:
+                errors[str(entry)] = err.code
+            except Exception:
+                logging.exception('Entry download error for job %s, entry %s', job['id'], entry)
+                errors[str(entry)] = 'worker_error'
+            # Publish each completed entry immediately. Previously issued file indexes never change.
+            self.store.update(job['id'], files=json.dumps(files), download_errors=json.dumps(errors))
+        self.store.update(job['id'], state='ready' if files else 'select', error=next(iter(errors.values()), ''),
+                          files=json.dumps(files), download_errors=json.dumps(errors))

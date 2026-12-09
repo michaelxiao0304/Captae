@@ -4,6 +4,7 @@ import json
 import secrets
 import time
 from worker import Failure
+from downloads import failure_fields
 
 AMOUNT = 50  # CNY fen; never accept a price from a client.
 
@@ -120,7 +121,9 @@ class Billing:
     def recover(self, backend):
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            rows = db.execute("SELECT id FROM jobs WHERE backend=? AND state IN ('probing','downloading')", (backend,)).fetchall()
+            rows = db.execute("SELECT * FROM jobs WHERE backend=? AND state IN ('probing','downloading')", (backend,)).fetchall()
             for row in rows:
                 self.release(db, row['id'])
-                db.execute("UPDATE jobs SET state='failed',error='interrupted' WHERE id=?", (row['id'],))
+                fields = failure_fields(row, 'interrupted') if row['state'] == 'downloading' else {'state': 'failed', 'error': 'interrupted'}
+                assignments = ','.join(f'{key}=?' for key in fields)
+                db.execute(f'UPDATE jobs SET {assignments} WHERE id=?', [*fields.values(), row['id']])

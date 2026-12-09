@@ -30,24 +30,26 @@ async def main():
             await page.set_viewport_size({'width':1440,'height':900})
             assert await page.title() == '多媒体助手'
             assert await page.locator('.brand').inner_text() == '多媒体助手'
-            # The gallery is one keyboard tab stop; arrows select the next item.
-            await page.get_by_role('radio',name='全部素材',exact=True).focus()
-            await page.keyboard.press('ArrowRight')
+            # Multi-selection uses checkboxes; arrows move focus without changing selection.
+            await page.get_by_role('checkbox').first.focus()
+            await page.keyboard.press('Space')
             assert await page.locator('.media-choice').first.get_attribute('aria-checked') == 'true'
-            await page.keyboard.press('Tab')
-            assert await page.get_by_role('button',name='下载所选素材').evaluate('e=>e===document.activeElement')
-            await page.get_by_role('radio',name='全部素材',exact=True).click()
-            await page.get_by_role('button',name='下载所选素材',exact=True).click()
+            await page.keyboard.press('ArrowRight')
+            assert await page.get_by_role('checkbox').nth(1).evaluate('e=>e===document.activeElement')
+            assert await page.get_by_role('checkbox',checked=True).count() == 1
+            await page.keyboard.press('Space')
+            await page.get_by_role('checkbox').nth(2).click()
+            await page.get_by_role('button',name='下载所选素材',exact=False).click()
             assert await page.get_by_label('清晰度',exact=True).evaluate('e=>e===document.activeElement')
             await page.keyboard.press('Escape')
             assert not await page.locator('dialog').evaluate('e=>e.open')
             assert await page.get_by_role('button',name='下载所选素材').evaluate('e=>e===document.activeElement')
             await page.screenshot(path='/tmp/captae-desktop-gallery.png',full_page=True)
-            await page.get_by_role('button',name='下载所选素材',exact=True).click(timeout=10000)
+            await page.get_by_role('button',name='下载所选素材',exact=False).click(timeout=10000)
             await page.get_by_role('button',name='开始下载',exact=True).click()
-            await page.get_by_role('link',name='整组下载 ZIP').wait_for(timeout=10000)
+            await page.get_by_role('link',name='打包已下载素材 ZIP').wait_for(timeout=10000)
             async with page.expect_download() as event:
-                await page.get_by_role('link',name='整组下载 ZIP').click()
+                await page.get_by_role('link',name='打包已下载素材 ZIP').click()
             download=await event.value
             with tempfile.TemporaryDirectory() as tmp:
                 path=Path(tmp)/'files.zip';await download.save_as(path)
@@ -62,7 +64,7 @@ async def main():
                 assert {s['codec_name'] for s in streams('3.mp4')} == {'h264', 'aac'}
             await page.set_viewport_size({'width':390,'height':844})
             assert not await page.evaluate('document.documentElement.scrollWidth > innerWidth')
-            await page.reload();await page.get_by_role('link',name='整组下载 ZIP').wait_for(timeout=10000)
+            await page.reload();await page.get_by_role('link',name='打包已下载素材 ZIP').wait_for(timeout=10000)
             # Hold an old task-list response while a new task is created.
             captured,release=asyncio.Event(),asyncio.Event()
             async def stale_list(route):
@@ -76,7 +78,9 @@ async def main():
                 await page.get_by_role('button',name='读取链接',exact=True).click()
             created=await (await event.value).json()
             release.set()
-            await page.get_by_role('button',name='下载所选素材',exact=True).click(timeout=10000)
+            await page.get_by_role('checkbox').first.wait_for(timeout=10000)
+            for box in await page.get_by_role('checkbox').all(): await box.click()
+            await page.get_by_role('button',name='下载所选素材',exact=False).click(timeout=10000)
             await page.get_by_role('button',name='开始下载',exact=True).click()
             await page.locator(f'a[href*="{created["id"]}/archive"]').wait_for(timeout=10000)
             await page.unroute('**/api/jobs')
@@ -111,22 +115,23 @@ async def main():
                 assert await phone.title() == '多媒体助手'
                 await phone.screenshot(path='/tmp/captae-'+device+'-gallery.png', full_page=True)
                 await phone.set_viewport_size({'width':844,'height':390})
+                for box in await phone.get_by_role('checkbox').all(): await box.click()
                 await phone.get_by_role('button',name='下载所选素材').click()
                 bounds = await phone.locator('dialog').bounding_box()
                 assert bounds['y'] >= 0 and bounds['y'] + bounds['height'] <= 390
                 await phone.get_by_role('button',name='开始下载').click()
                 await phone.set_viewport_size({'width':390,'height':844})
-                await phone.get_by_role('button',name='保存到手机').first.wait_for(timeout=10000)
+                await phone.locator('.media-choice[data-state=ready]').nth(2).wait_for(timeout=10000)
                 # Loopback is secure. Simulate a supported system share target and its cancellation.
                 await phone.evaluate("Object.defineProperty(navigator, 'canShare', {configurable:true,value:()=>true}); Object.defineProperty(navigator,'share',{configurable:true,value:(data)=>{window.sharedName=data.files[0].name;return Promise.reject(new DOMException('cancel','AbortError'))}})")
-                await phone.get_by_role('button',name='保存到手机').first.click()
+                await phone.locator('.media-choice[data-state=ready]').first.click()
                 await phone.get_by_role('button',name='打开系统保存菜单').click(timeout=10000)
                 await phone.get_by_text('已取消，可再次打开系统菜单。',exact=True).wait_for()
                 assert (await phone.evaluate('window.sharedName')).endswith('.jpg')
                 await phone.get_by_role('button',name='关闭',exact=True).click()
                 # HTTP/unsupported API fallback still exposes the original and native video player.
                 await phone.evaluate("Object.defineProperty(navigator,'share',{configurable:true,value:undefined})")
-                await phone.get_by_role('button',name='保存到手机').nth(2).click()
+                await phone.locator('.media-choice[data-state=ready]').nth(2).click()
                 await phone.locator('dialog video').wait_for()
                 for _ in range(100):
                     state = await phone.locator('dialog video').evaluate('(video)=>({ready:video.readyState,error:video.error && video.error.message})')

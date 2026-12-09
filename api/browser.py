@@ -17,6 +17,7 @@ ASSETS = {'admin/': ('admin.html', 'text/html; charset=utf-8'),
           'admin/admin.js': ('admin.js', 'text/javascript; charset=utf-8'),
           '': ('index.html', 'text/html; charset=utf-8'),
           'app.js': ('app.js', 'text/javascript; charset=utf-8'),
+          'gallery.js': ('gallery.js', 'text/javascript; charset=utf-8'),
           'save.js': ('save.js', 'text/javascript; charset=utf-8'),
           'i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'),
           'en.js': ('en.js', 'text/javascript; charset=utf-8'),
@@ -74,7 +75,7 @@ class WebApplication:
     def archive(self, env, job):
         job_env = {**env, 'PATH_INFO': '/v1/jobs/' + job}
         _, item = self.api.route(job_env)
-        if item['state'] != 'ready' or not item['files']:
+        if not item['files']:
             raise Failure('not_found', 404)
 
         def generate():

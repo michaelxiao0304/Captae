@@ -1,5 +1,6 @@
 import { t, translatePage } from './i18n.js'
 import { isMobile, canShareFiles, shareFile } from './save.js'
+import { createGallery } from './gallery.js'
 translatePage()
 const $ = id => document.getElementById(id)
 const pending = new Set(['probe_queued', 'probing', 'download_queued', 'downloading'])
@@ -16,7 +17,7 @@ const errors = { token_required: t('请填写提供方发放的单次 token。')
   forbidden: t('当前访问地址未启用，请使用提供的网页地址。'),
   interrupted: t('服务已重启，请重新读取链接。'), unsupported_media: t('暂时无法处理这种媒体格式。'),
   live: t('暂不支持正在直播的内容。'), geo: t('内容有地区限制。'), drm: t('内容受 DRM 保护。') }
-let jobs = [], currentId = '', rendered = '', timer, session, requestId, syncing = false, revision = 0, resync = false
+let jobs = [], currentId = '', view = null, timer, session, requestId, syncing = false, revision = 0, resync = false
 const mobile = isMobile(navigator), selections = new Map()
 let preparing = false, closeSheet = () => {}
 function message(error) { return errors[error.message || error] || t('操作未完成，请稍后重试。') }
@@ -92,22 +93,23 @@ function sheet(title) {
 $('close-sheet').onclick = () => $('sheet').close()
 $('sheet').addEventListener('close', () => { closeSheet(); closeSheet = () => {} })
 
-async function prepare(job, entry, quality) {
+async function prepare(job, entries, quality) {
   if (preparing) return
-  preparing = true; showError(null)
+  preparing = true; showError(null); render()
   document.querySelectorAll('[data-prepare]').forEach(button => { button.disabled = true })
   try {
-    const updated = await api('POST', '/jobs/' + job.id + '/download', { entry, quality })
+    const updated = await api('POST', '/jobs/' + job.id + '/download', { entries, quality })
     revision++
     jobs = jobs.map(j => j.id === updated.id ? updated : j)
-    $('sheet').close(); rendered = ''; render(); await refresh()
+    $('sheet').close(); render(); await refresh()
   } catch (error) { showError(error); $('sheet').close() }
-  finally { preparing = false; rendered = ''; render() }
+  finally { preparing = false; render() }
 }
 
-function chooseDownload(job, entry) {
-  const selected = (job.entries || []).filter(e => !entry || e.n === entry)
-  if (selected.length && selected.every(e => e.kind === 'image')) return prepare(job, entry, '')
+function chooseDownload(job, entries) {
+  if (!entries.length) return
+  const selected = (job.entries || []).filter(e => entries.includes(e.n))
+  if (selected.length && selected.every(e => e.kind === 'image')) return prepare(job, entries, '')
   const body = sheet(t('选择下载清晰度'))
   const label = element('label', t('清晰度')), quality = element('select')
   label.htmlFor = quality.id = 'quality'
@@ -115,7 +117,7 @@ function chooseDownload(job, entry) {
     const option = element('option', text); option.value = value; quality.append(option)
   }
   const button = element('button', t('开始下载'))
-  button.dataset.prepare = '1'; button.onclick = () => prepare(job, entry, quality.value)
+  button.dataset.prepare = '1'; button.onclick = () => prepare(job, entries, quality.value)
   body.append(label, quality, element('p', t('仅列出来源平台当前可用的画质。'), 'muted'), button)
   quality.focus()
 }
@@ -187,78 +189,49 @@ function saveOnPhone(job, index, file) {
       .finally(() => { if (active) button.disabled = false })
   }
 }
+function saveDownloaded(job, index, file) {
+  if (mobile) return saveOnPhone(job, index, file)
+  const link = downloadLink(job, index, t('下载文件'))
+  document.body.append(link); link.click(); link.remove()
+}
 function render() {
-  const job = displayJob(jobs.find(job => job.id === currentId) || jobs[0])
+  const job = displayJob(jobs.find(item => item.id === currentId) || jobs[0])
   currentId = job ? job.id : ''
-  const key = JSON.stringify(job || null)
-  if (key === rendered) return
-  rendered = key
   const root = $('result')
-  root.replaceChildren()
-  if (!job) {
-    const empty = element('div', '', 'empty')
-    empty.append(element('div', '↓', 'empty-icon'), element('div', t('文件会出现在这里')), element('small', t('选择素材后，即可下载单个文件或整组打包。')))
-    root.append(empty); return
+  if (!view || view.id !== currentId) {
+    root.replaceChildren(); view = { id: currentId }
+    if (!job) {
+      const empty = element('div', '', 'empty')
+      empty.append(element('div', '↓', 'empty-icon'), element('div', t('文件会出现在这里')),
+        element('small', t('选择素材后，即可下载单个文件或整组打包。')))
+      root.append(empty); return
+    }
+    view.title = element('h2'); view.status = element('div', '', 'status')
+    view.content = element('div')
+    root.append(view.title, view.status, view.content)
   }
-  root.append(element('h2', job.title || t('新任务')))
-  root.append(element('div', job.error ? message(job.error) : states[job.state], 'status' + (job.error ? ' fail' : '')))
-  if (job.state === 'select') {
-    const entries = job.entries.filter(e => ['image', 'video'].includes(e.kind))
-    const selected = selections.get(job.id) ?? (job.album ? 0 : entries[0].n)
-    const group = element('div', '', 'selection'); group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', t('选择内容'))
-    group.onkeydown = event => {
-      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
-      const buttons = [...group.querySelectorAll('[role=radio]')], at = buttons.indexOf(document.activeElement)
-      if (at < 0) return
-      event.preventDefault()
-      buttons[(at + (['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1) + buttons.length) % buttons.length].click()
+  if (!job) return
+  view.title.textContent = job.title || t('新任务')
+  view.status.textContent = job.error ? message(job.error) : states[job.state]
+  view.status.className = 'status' + (job.error ? ' fail' : '')
+  const entries = (job.entries || []).filter(e => ['image', 'video'].includes(e.kind))
+  if (entries.length) {
+    if (!view.gallery) {
+      view.content.replaceChildren()
+      if (!selections.has(job.id)) selections.set(job.id, new Set())
+      view.gallery = createGallery({ root: view.content, preview, selected: selections.get(job.id),
+        onDownload: chooseDownload, onSave: saveDownloaded,
+        archiveLink: () => downloadLink(job, 'archive', t('打包已下载素材 ZIP')) })
     }
-    const choose = (n, button) => {
-      button.dataset.entry = n; button.setAttribute('role', 'radio')
-      button.setAttribute('aria-checked', String(n === selected))
-      button.tabIndex = n === selected ? 0 : -1
-      button.onclick = () => {
-        selections.set(job.id, n); rendered = ''; render()
-        root.querySelector('[data-entry="' + n + '"]').focus({ preventScroll: true })
-      }
+    view.gallery.update(job, preparing)
+  } else {
+    view.gallery = null
+    if (view.emptyState !== job.state) {
+      view.emptyState = job.state; view.content.replaceChildren()
+      if (job.state === 'failed' && job.error !== 'no_media')
+        view.content.append(element('p', t('可以粘贴其他链接重试，或稍后重新读取。'), 'muted'))
     }
-    if (job.album && entries.length > 1) {
-      const all = element('button', t('全部素材'), 'secondary all-media'); choose(0, all); group.append(all)
-    }
-    group.append(element('p', t('点击缩略图选择素材，再点击下载。'), 'muted'))
-    const grid = element('div', '', 'files')
-    for (const entry of entries) {
-      const button = element('button', '', 'media-choice')
-      choose(entry.n, button)
-      const title = entry.title || (entry.kind === 'image' ? t('图片') : t('视频')) + ' ' + (entry.n || 1)
-      button.setAttribute('aria-label', title)
-      button.append(preview(job, entry), element('span', title, 'media-title'), element('span', '✓', 'selected-mark'))
-      grid.append(button)
-    }
-    group.append(grid)
-    const actions = element('div', '', 'actions'), button = element('button', t('下载所选素材'))
-    button.dataset.prepare = '1'; button.disabled = preparing
-    button.onclick = () => chooseDownload(job, selected)
-    actions.append(button); root.append(group, actions)
   }
-  if (job.state === 'ready') {
-    if (job.files.length > 1) root.append(downloadLink(job, 'archive', t('整组下载 ZIP')))
-    const files = element('div', '', 'files')
-    job.files.forEach((file, index) => {
-      if (!['image', 'video'].includes(file.kind)) return
-      const card = element('article', '', 'file')
-      const kind = file.mime === 'image/gif' ? t('动图') : file.kind === 'video' ? t('视频') : t('图片')
-      const entry = (job.entries || []).find(e => e.n === file.entry) || { kind: file.kind, n: index + 1 }
-      const thumbnail = preview(job, entry, file.kind === 'image' ? './api/jobs/' + job.id + '/files/' + index + '?inline=1' : '')
-      const info = element('div', '', 'file-info')
-      const save = mobile ? element('button', t('保存到手机'), 'download') : downloadLink(job, index, t('下载文件'))
-      if (mobile) save.onclick = () => saveOnPhone(job, index, file)
-      info.append(element('span', kind + ' ' + (index + 1)), save)
-      card.append(thumbnail, info); files.append(card)
-    })
-    root.append(files)
-  }
-  if (job.state === 'failed' && job.error !== 'no_media') root.append(element('p', t('可以粘贴其他链接重试，或稍后重新读取。'), 'muted'))
 }
 async function refresh() {
   clearTimeout(timer)
@@ -292,7 +265,7 @@ $('share-form').addEventListener('submit', async event => {
     const job = await api('POST', '/jobs', { text: $('share').value, requestId, accessToken: $('access-token').value.trim() })
     revision++
     currentId = job.id; requestId = null; jobs = [job, ...jobs.filter(j => j.id !== job.id)]
-    rendered = ''; render(); history(); await refresh()
+    render(); history(); await refresh()
     if (mobile) $('result').scrollIntoView({ block: 'start' })
   } catch (error) { showError(error) }
   finally { $('read').disabled = false }

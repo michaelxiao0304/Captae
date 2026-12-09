@@ -23,6 +23,7 @@ from relay import RelayClient, RelayWorker, RemoteFile, backend_for_url, verify_
 from files import local_file
 from billing import Billing, AMOUNT, allowed, require_access
 from security import require_secure
+from downloads import completed, requested, selection, failure_fields
 
 TTL = 3600
 JOBS = """CREATE TABLE IF NOT EXISTS jobs (
@@ -47,7 +48,7 @@ class Store:
             db.execute("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL)")
             db.execute("BEGIN IMMEDIATE")
             columns = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
-            for name, default in (("backend", "local"), ("remote_id", ""), ("charge", "free")):
+            for name, default in (("backend", "local"), ("remote_id", ""), ("charge", "free"), ("download_entries", "[]"), ("download_errors", "{}")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")
 
@@ -118,25 +119,30 @@ class Store:
                                                       (owner, time.time()))]
 
     def select(self, owner, job, data):
-        entry, quality = data.get("entry", 0), data.get("quality", "")
         with self.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+            db.execute('BEGIN IMMEDIATE')
             row = self.get(db, job, owner)
             require_access(row)
-            choices = json.loads(row["choices"])
-            allowed = [e["n"] for e in choices.get("entries", []) if e.get('kind') in ('image', 'video')]
-            if not allowed:
-                raise Failure('no_media')
-            if choices.get("album"):
-                allowed.append(0)
-            if type(entry) is not int or entry not in allowed or quality not in ["", *[q["label"] for q in choices.get("qualities", [])]]:
-                raise Failure("bad_selection")
-            if row["state"] == "select":
-                db.execute("UPDATE jobs SET state='download_queued',entry=?,quality=?,expires=? WHERE id=?",
-                           (entry, quality, int(time.time()) + TTL, job))
-            elif row["state"] not in ("download_queued", "downloading", "ready") or (entry, quality) != (row["entry"], row["quality"]):
-                raise Failure("conflict", 409)
+            entries, quality = selection(row, data)
+            remaining = [n for n in entries if n not in completed(row)]
+            if not remaining:
+                return public_job(row)
+            if row['state'] in ('download_queued', 'downloading'):
+                if not set(remaining).issubset(requested(row)) or quality != row['quality']:
+                    raise Failure('conflict', 409)
+            elif row['state'] in ('select', 'ready', 'failed'):
+                errors = json.loads(row['download_errors'])
+                for n in remaining: errors.pop(str(n), None)
+                db.execute("UPDATE jobs SET state='download_queued',entry=?,quality=?,download_entries=?,download_errors=?,error='',expires=? WHERE id=?",
+                           (remaining[0], quality, json.dumps(remaining), json.dumps(errors), int(time.time()) + TTL, job))
+            else:
+                raise Failure('conflict', 409)
             return public_job(self.get(db, job, owner))
+
+    def fail_download(self, job, error):
+        with self.connect() as db:
+            row = db.execute('SELECT * FROM jobs WHERE id=?', (job,)).fetchone()
+        if row: self.update(job, **failure_fields(row, error))
 
     def claim(self, backend="local"):
         with self.connect() as db:
@@ -173,7 +179,8 @@ def public_job(row):
         state = 'payment_required' if row['state'] == 'select' and row['charge'] == 'wechat' else row['state']
         return {'id': row['id'], 'state': state, 'title': '', 'error': row['error'], 'files': [], 'amount': AMOUNT}
     return {"id": row["id"], "state": row["state"], "title": row["title"], "error": row["error"],
-            "files": json.loads(row["files"]), **json.loads(row["choices"])}
+            "files": json.loads(row["files"]), "downloadEntries": requested(row) if row["state"] in ("download_queued", "downloading") else [],
+            "downloadErrors": json.loads(row["download_errors"]), **json.loads(row["choices"])}
 
 
 def wechat_login(app_id, secret):
@@ -270,7 +277,7 @@ class Application:
                     raise Failure('network', 503)
                 return 200, self.relay.preview(owner, row['remote_id'], int(index))
             return 200, (self.store.root / job / f'preview-{int(index)}.jpg', 'image/jpeg')
-        if method == "GET" and index is not None and row["state"] == "ready":
+        if method == "GET" and action and action.startswith("files/") and index is not None:
             files = json.loads(row["files"])
             if int(index) < len(files):
                 if row["backend"] == "aws":

@@ -33,7 +33,7 @@ class RelayHTTP(unittest.TestCase):
     def exercise(self, charged):
         class Engine:
             def probe(self, url, directory):
-                return {"title": url, "media": [{"kind": "image", "url": "https://example.test/fixture.jpg"}]}
+                return {"title": url, "media": [{"kind": "image", "url": "https://example.test/fixture.jpg"} for _ in range(3)]}
 
             def album(self, url, directory, media, entry):
                 (directory / "1.jpg").write_bytes(b"\xff\xd8fixture-image")
@@ -77,12 +77,18 @@ class RelayHTTP(unittest.TestCase):
                         self.assertEqual(call(app, "GET", path, token=alice)[1]["state"], "select")
                         self.assertEqual(call(app, 'GET', path + '/previews/1', token=alice), (200, b'\xff\xd8preview'))
                         self.assertEqual(call(app, 'GET', path + '/previews/1', token=bob)[0], 404)
-                        self.assertEqual(call(app, "POST", path + "/download", {"entry": 0}, alice)[0], 202)
+                        self.assertEqual(call(app, "POST", path + "/download", {"entries": [1,3]}, alice)[0], 202)
                         worker.step()
                         self.assertEqual(call(app, "GET", path, token=alice)[1]["state"], "ready")
                         self.assertEqual(call(app, "GET", path + "/files/0", token=alice), (200, b"\xff\xd8fixture-image"))
                         self.assertEqual(call(app, 'GET', path + '/files/0', token=alice, HTTP_RANGE='bytes=0-1'), (206, b'\xff\xd8'))
                         self.assertEqual(call(app, "GET", path + "/files/0", token=bob)[0], 404)
+                        self.assertEqual([f['entry'] for f in call(app, 'GET', path, token=alice)[1]['files']], [1,3])
+                        self.assertEqual(call(app, 'POST', path + '/download', {'entries': [2]}, alice)[0], 202)
+                        self.assertEqual(call(app, 'GET', path + '/files/0', token=alice), (200, b'\xff\xd8fixture-image'))
+                        worker.step()
+                        self.assertEqual([f['entry'] for f in call(app, 'GET', path, token=alice)[1]['files']], [1,3,2])
+                        self.assertEqual(call(app, 'GET', path + '/files/2', token=alice), (200, b'\xff\xd8fixture-image'))
                         jobs.append(job["id"])
                     self.assertEqual(len(call(app, "GET", "/jobs", token=alice)[1]["jobs"]), 2)
                     self.assertEqual(len(origin_store.list_jobs(owner)), 1)

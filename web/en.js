@@ -137,5 +137,15 @@ export default {
   "修改并重新登录": "Change and sign in again",
   "开启后，网页读取需要 token，小程序有素材后需支付 ¥0.50。微信支付未配置时，小程序收费内容无法解锁。": "Web reads will require a token. Miniapp links with media will require ¥0.50. Paid miniapp content stays locked until WeChat Pay is configured.",
   "确认开启": "Enable billing",
-  "取消": "Cancel"
+  "取消": "Cancel",
+  "点击缩略图选择或取消，可同时选择多项。": "Click thumbnails to select or deselect one or more items.",
+  "已下载表示文件已准备好，点击缩略图保存到手机或电脑。": "Downloaded means the file is ready. Click its thumbnail to save it to your phone or computer.",
+  "{title}，已下载，点击保存": "{title}, downloaded, click to save",
+  "已下载 · 点击保存": "Downloaded · Click to save",
+  "正在下载…": "Downloading…",
+  "下载失败，可重新选择": "Download failed. Select to retry",
+  "已选择": "Selected",
+  "点击选择": "Click to select",
+  "下载所选素材（{n}）": "Download selected ({n})",
+  "打包已下载素材 ZIP": "Download prepared files as ZIP"
 }
