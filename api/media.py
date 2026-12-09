@@ -272,6 +272,26 @@ class InstagramEmbed(Scripts):
             self.post_link = False
 
 
+def instagram_embed_media(script, code):
+    try:
+        return meta_post(json.loads(script), code)
+    except ValueError:
+        pass
+    # ServerJS wraps an escaped contextJSON string in JavaScript. Decode only
+    # that JSON value; never execute the surrounding script or accept its cover.
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r'"contextJSON"\s*:\s*', script):
+        try:
+            context, _ = decoder.raw_decode(script, match.end())
+        except ValueError:
+            continue
+        if isinstance(context, str):
+            media = meta_post({"contextJSON": context}, code)
+            if media:
+                return media
+    return []
+
+
 def public_album(url):
     platform = site(url)
     code = urlsplit(url).path.rstrip("/").split("/")[-1]
@@ -323,10 +343,7 @@ def public_album(url):
         if embed.media_type == "GraphImage" and embed.photo:
             return [asset("image", safe_remote(embed.photo, CDNS[platform]))]
         for script in embed.scripts:
-            try:
-                items = meta_post(json.loads(script), code)
-            except ValueError:
-                continue
+            items = instagram_embed_media(script, code)
             if items:
                 return items
         if embed.media_type == "GraphSidecar":

@@ -88,6 +88,42 @@ class Album(unittest.TestCase):
         tree = {"code": "match123", "carousel_media": [{"image_versions2": {"candidates": [{"url": "https://photo"}]}}, {}]}
         self.assertEqual(meta_post(tree, "match123"), [])
 
+    def test_instagram_wrapped_embed_preserves_every_carousel_item(self):
+        post = "https://www.instagram.com/p/match123"
+        media = {"shortcode": "match123", "display_url": "https://cover", "edge_sidecar_to_children": {"edges": [
+            {"node": {"display_url": "https://photo"}},
+            {"node": {"is_video": True, "video_url": "https://clip"}}]}}
+        context = {"context": {"shortcode": "match123", "type": "GraphSidecar"},
+                   "gql_data": {"shortcode_media": media}}
+        data = json.dumps({"require": [["Embed", "init", [], [{"contextJSON": json.dumps(context)}]] ]})
+        for script in (data, 'requireLazy(["ServerJS"],function(ServerJS){var s=new ServerJS();s.handle(' + data + ');});'):
+            html = '<div data-media-type="GraphSidecar"></div><script>' + script + '</script>'
+            with self.subTest(wrapped=script != data), patch("media.document", side_effect=["", html]):
+                self.assertEqual(public_album(post), [{"kind": "image", "url": "https://photo"},
+                                                     {"kind": "video", "url": "https://clip"}])
+
+    def test_instagram_wrapped_embed_rejects_wrong_post_and_incomplete_album(self):
+        post = "https://www.instagram.com/p/match123"
+        for media in (
+            {"shortcode": "other123", "display_url": "https://unrelated"},
+            {"shortcode": "match123", "display_url": "https://cover", "edge_sidecar_to_children": {"edges": [
+                {"node": {"display_url": "https://photo"}}, {"node": {"is_video": True}}]}},
+        ):
+            context = json.dumps({"gql_data": {"shortcode_media": media}})
+            script = 's.handle(' + json.dumps({"contextJSON": context}) + ');'
+            html = '<div data-media-type="GraphSidecar"></div><script>' + script + '</script>'
+            with self.subTest(media=media), patch("media.document", side_effect=["", html]):
+                with self.assertRaisesRegex(Failure, "unsupported_media"):
+                    public_album(post)
+
+    def test_instagram_wrapped_embed_requires_json_without_executing_javascript(self):
+        post = "https://www.instagram.com/p/match123"
+        for context in ('"broken', 'function(){return "not-json"}()', '"not-json"'):
+            html = '<div data-media-type="GraphSidecar"></div><script>s.handle({"contextJSON":' + context + '});</script>'
+            with self.subTest(context=context), patch("media.document", side_effect=["", html]):
+                with self.assertRaisesRegex(Failure, "unsupported_media"):
+                    public_album(post)
+
     def test_public_instagram_embed_only_delivers_declared_single_image(self):
         post = "https://www.instagram.com/p/match123"
         for kind in ("GraphImage", "GraphSidecar", "GraphVideo"):
