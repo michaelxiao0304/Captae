@@ -236,3 +236,11 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 - 公网小红书 `https://xhslink.cn/o/6viyRBxisPX`（9 图，阿里云本地）和 Threads `https://www.threads.com/share/BBpup13JAV`（18 图，经 AWS）：两者先下 `[1,3]`，再下 `[2]`，最终文件顺序均为 `1.jpg, 3.jpg, 2.jpg`。第二批进行中第一张仍可 Range 下载，前后字节一致；原缩略图字节不变；重复提交已完成三项保持 ready 且不产生新文件。ZIP 完整性校验通过，包含上述三项。
 - 实测保持生产收费关闭，未发起支付或消费 token。精确清理 3 个阿里云测试任务（包含一次测试脚本传错画质的解析任务）及对应 1 个 AWS 委托任务、文件与测试会话；未清理用户任务、账本或管理员审计。测试脚本已改用接口约定的空字符串表示自动清晰度。
 - 启动后用接口、资源和 systemd 状态检查可用性；服务没有 `/health` 公共健康端点，其 401 不作为故障。两端 `/opt/captae/rollback/batches-d3535a1/previous-release` 指向 `billing-9f3a7f7`，停服务时用 SQLite backup API 生成 `jobs-before-batches.sqlite3`（0600）。需要回退时先等待任务完成，只恢复代码指向，不恢复旧数据库覆盖新交易；旧版不支持继续分批选择，但保留收费校验。
+
+## Instagram 包装图集修复（instagram-baace5e）
+
+- 两端发布目录 `/opt/captae/releases/instagram-baace5e`，源码 `baace5e1b042663e872ff4848573de92ae9293d1`。67 个发布文件校验 SHA-256；本机、AWS、阿里云各 90 项 API 回归（89 通过、1 项旧 opt-in 跳过）。确认无活动任务并备份 SQLite 后先切 AWS、再切阿里云，仅重启 Captae 自身服务。
+- 根因：Instagram 帖子 `Dgf9e4AmHar` 是 10 张图的轮播。gallery-dl 游客请求跳转登录页，公开 embed 中的完整数据由 JavaScript 包装，旧 `json.loads(script)` 未提取 `contextJSON`，导致 `unsupported_media`。修复只在 `api/media.py` 增加纯 JSON 提取并复用原 `meta_post`；不执行脚本，不更改工具、账号配置、接口或计费。
+- 服务均 active、NRestarts=0，AWS 活跃 `media.py` 哈希与本机源码一致。阿里云原五个配置/证书哈希不变。两端回滚目录 `/opt/captae/rollback/instagram-baace5e/` 保存 `previous-release`（`batches-d3535a1`）及 `jobs-before-instagram.sqlite3`（0600）；回退只切代码，不能以旧数据库覆盖新交易。
+- 公网隔离 Chrome 提交用户原始带 `evlk` 链接，10 张缩略图有效，多选全部并完成 10 项下载。ZIP 内 `1.jpg` 至 `10.jpg` 全部为 JPEG，CRC 校验通过，解压文件合计 14,379,793 字节；完成时图片 DOM 不变且没有新增预览请求，浏览器无页面错误，收费保持关闭。
+- 已精确清理本轮 2 个阿里云及对应 2 个 AWS 测试任务、媒体、测试会话和隔离候选代码，用户原失败任务及其他数据保留。旧失败任务不会自动重试，需重新提交链接。
