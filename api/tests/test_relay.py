@@ -13,13 +13,14 @@ from server import Application, JOBS, Store, digest
 from worker import Failure, Worker, source_url
 
 
-def call(app, method, path, data=None, token=""):
+def call(app, method, path, data=None, token="", **extra):
     body = json.dumps(data or {}).encode()
     env = {}
     setup_testing_defaults(env)
     env.update(PATH_INFO="/v1" + path, REQUEST_METHOD=method, CONTENT_LENGTH=str(len(body)),
                HTTP_AUTHORIZATION="Bearer " + token)
     env["wsgi.input"] = io.BytesIO(body)
+    env.update(extra)
     headers = []
     result = app(env, lambda status, h: headers.extend([int(status[:3]), dict(h)]))
     try:

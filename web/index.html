@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Captae</title><link rel="icon" href="./logo.png"><link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -14,7 +14,7 @@
     </section>
     <form id="share-form" class="panel composer">
       <label for="share" data-i18n="分享链接">分享链接</label>
-      <textarea id="share" maxlength="4096" rows="3" required data-placeholder="粘贴链接，或包含链接的完整分享文案" placeholder="粘贴链接，或包含链接的完整分享文案"></textarea>
+      <textarea id="share" maxlength="4096" rows="2" required inputmode="url" autocapitalize="off" spellcheck="false" data-placeholder="粘贴链接，或包含链接的完整分享文案" placeholder="粘贴链接，或包含链接的完整分享文案"></textarea>
       <div class="composer-bottom"><small data-i18n="可读取公开帖子，受限内容以平台返回结果为准。">可读取公开帖子，受限内容以平台返回结果为准。</small><button id="read" type="submit" data-i18n="读取链接">读取链接</button></div>
     </form>
     <div id="error" class="error" role="alert" hidden></div>
@@ -23,9 +23,13 @@
       <aside class="panel history"><div class="section-head"><h2 data-i18n="最近的任务">最近的任务</h2><button id="refresh" class="text-button" data-i18n="刷新">刷新</button></div><div id="history"></div></aside>
     </div>
     <footer><p data-i18n="文件保留约 1 小时，每个任务最多 48 项、合计 190 MiB。">文件保留约 1 小时，每个任务最多 48 项、合计 190 MiB。</p>
-      <p data-i18n="手机可在下载完成后，通过系统分享菜单保存到相册。">手机可在下载完成后，通过系统分享菜单保存到相册。</p>
+      <p data-i18n="手机保存需要在系统菜单中确认，网页无法自动写入相册。">手机保存需要在系统菜单中确认，网页无法自动写入相册。</p>
       <a href="https://github.com/michaelxiao0304/Captae/tree/codex/wechat-miniapp" target="_blank" rel="noopener" data-i18n="开源代码">开源代码</a> · AGPL-3.0-or-later
     </footer>
   </main>
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <div class="sheet-head"><h2 id="sheet-title"></h2><button id="close-sheet" type="button" class="secondary" data-i18n="关闭">关闭</button></div>
+    <div id="sheet-body"></div>
+  </dialog>
 </body>
 </html>

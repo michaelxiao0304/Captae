@@ -81,8 +81,8 @@ def document(url, domains, referer, user_agent="Mozilla/5.0"):
     return body.decode("utf-8", "replace")
 
 
-def asset(kind, url):
-    return {"kind": kind, "url": url}
+def asset(kind, url, thumbnail=None):
+    return {"kind": kind, "url": url, **({'thumbnail': thumbnail} if isinstance(thumbnail, str) and thumbnail else {})}
 
 
 def gallery_media(records, post):
@@ -113,7 +113,7 @@ def gallery_media(records, post):
             continue
         seen.add(url)
         kind = "video" if meta.get("extension") in ("mp4", "webm", "m3u8", "mov") else "image"
-        out.append(asset(kind, safe_remote(url, CDNS[site(post)])))
+        out.append(asset(kind, safe_remote(url, CDNS[site(post)]), meta.get('thumbnail') if kind == 'video' else None))
     return out
 
 
@@ -128,7 +128,8 @@ def rednote_media(note):
         streams = note.get("video", {}).get("media", {}).get("stream", {})
         for variant in streams.get("h264") or []:
             if variant.get("masterUrl"):
-                return [asset("video", variant["masterUrl"])]
+                photos = note.get('imageList') or [{}]
+                return [asset("video", variant["masterUrl"], photos[0].get('urlDefault') or photos[0].get('url'))]
         return []
     out = []
     for photo in note.get("imageList", []):
@@ -147,7 +148,8 @@ def meta_item(item):
     videos = item.get("video_versions") or []
     url = item.get("video_url") or (videos and videos[0].get("url"))
     if url:
-        return asset("video", url)
+        photos = (item.get('image_versions2') or {}).get('candidates') or [{}]
+        return asset("video", url, item.get('display_url') or photos[0].get('url'))
     if item.get("is_video") or item.get("media_type") == 2:
         return None
     photos = (item.get("image_versions2") or {}).get("candidates") or []

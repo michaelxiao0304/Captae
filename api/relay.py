@@ -62,9 +62,19 @@ class RemoteFile:
     def __init__(self, connection, response):
         self.connection, self.response = connection, response
         self.mime = response.getheader("Content-Type", "")
+        self.content_range = response.getheader('Content-Range', '')
         try:
             self.size = int(response.getheader("Content-Length", "0"))
             if self.mime not in ("image/jpeg", "image/png", "image/gif", "video/mp4") or not 0 < self.size <= MAX_FILE:
+                raise ValueError()
+            if response.status == 206:
+                match = re.fullmatch(r'bytes ([0-9]+)-([0-9]+)/([0-9]+)', self.content_range)
+                if not match:
+                    raise ValueError()
+                first, last, total = map(int, match.groups())
+                if not 0 <= first <= last < total <= MAX_FILE or last - first + 1 != self.size:
+                    raise ValueError()
+            elif self.content_range:
                 raise ValueError()
         except ValueError:
             self.close()
@@ -90,15 +100,19 @@ class RelayClient:
             raise ValueError("A fixed HTTPS origin and relay key are required")
         self.host, self.port, self.address, self.key = parsed.hostname, parsed.port or 443, address, key
 
-    def open(self, owner, method, path, body=None):
+    def open(self, owner, method, path, body=None, byte_range=None):
         connection = Connection(self.host, self.port, self.address, timeout=20)
         headers = {"Authorization": "Bearer " + sign_owner(owner, self.key), "Content-Type": "application/json"}
+        if byte_range:
+            if not re.fullmatch(r'bytes=[0-9]{0,20}-[0-9]{0,20}', byte_range):
+                raise Failure('bad_range', 416)
+            headers['Range'] = byte_range
         try:
             connection.request(method, "/v1" + path, body=None if body is None else json.dumps(body).encode(), headers=headers)
             response = connection.getresponse()
-            if response.status in (200, 202):
+            if response.status in (200, 202, 206):
                 return connection, response
-            code = {404: "not_found", 410: "expired", 429: "rate_limited"}.get(response.status, "network")
+            code = {404: "not_found", 410: "expired", 416: 'bad_range', 429: "rate_limited"}.get(response.status, "network")
             response.close()
             connection.close()
             raise Failure(code, 503 if code == "network" else response.status)
@@ -137,8 +151,11 @@ class RelayClient:
     def get(self, owner, job):
         return self.request(owner, "GET", self.path(job))
 
-    def file(self, owner, job, index):
-        return RemoteFile(*self.open(owner, "GET", self.path(job) + "/files/" + str(index)))
+    def file(self, owner, job, index, byte_range=None):
+        return RemoteFile(*self.open(owner, "GET", self.path(job) + "/files/" + str(index), byte_range=byte_range))
+
+    def preview(self, owner, job, index):
+        return RemoteFile(*self.open(owner, 'GET', self.path(job) + '/previews/' + str(index)))
 
 
 class RelayWorker:
@@ -167,7 +184,7 @@ class RelayWorker:
                 remote = self.client.create(job["owner"], job["url"], "relay-" + job["id"]) if not job["remote_id"] else self.client.get(job["owner"], job["remote_id"])
                 RelayClient.path(remote.get("id"))
                 self.store.update(job["id"], remote_id=remote["id"])
-                remote = self.wait(job["owner"], remote, "select", 240)
+                remote = self.wait(job["owner"], remote, "select", 480)
             else:
                 remote = self.client.download(job["owner"], job["remote_id"], job["entry"], job["quality"])
                 remote = self.wait(job["owner"], remote, "ready", 1200)

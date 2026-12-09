@@ -15,6 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from media import CDNS, Failure, gallery_media, public_album, response, site
 from bilibili import resolve as bilibili_resolve
+from previews import make_previews
 
 MAX_FILE = 190 * 1024 * 1024
 MAX_WORK = 3 * MAX_FILE
@@ -196,7 +197,10 @@ class Engine:
         if album and (len(album) > 1 or album[0]["kind"] == "image"):
             return {"title": platform + " · " + urlsplit(url).path.split("/")[-1], "media": album}
         try:
-            return self.cli_json("probe", url, directory)
+            result = self.cli_json("probe", url, directory)
+            if album and not result.get('entries'):
+                result['_previews'] = {0: album[0]}
+            return result
         except Failure as err:
             if self.can_use_bilibili_fallback(url, err):
                 return bilibili_resolve(url)['info']
@@ -355,7 +359,8 @@ class Worker:
             if job["state"] == "probe_queued":
                 url = resolve_short(job["url"])
                 info = self.engine.probe(url, directory)
-                entries = [{"n": e["n"], "title": e["title"]} for e in info.get("entries", [])]
+                entries = [{"n": e["n"], "title": e["title"], "kind": "video",
+                            "thumbnail": e.get('thumbnail') or e.get('thumb')} for e in info.get("entries", [])]
                 qualities = [{"label": q["label"], "bytes": q.get("bytes")} for q in info.get("qualities", [])
                              if re.fullmatch(r"[0-9]{2,5}p", q["label"])]
                 media = info.get("media", [])
@@ -363,6 +368,11 @@ class Worker:
                     entries = [{"n": n, "kind": m["kind"]} for n, m in enumerate(media, 1)]
                 if info.get("isLive") or (info.get("choose") and not entries):
                     raise Failure("live" if info.get("isLive") else "no_media")
+                if not entries:
+                    entries = [{"n": 0, "kind": "video"}]
+                if len(entries) > 48:
+                    raise Failure('too_large')
+                make_previews(info, entries, url, directory, run_command)
                 self.store.update(job["id"], state="select", url=url, title=info.get("title") or urlsplit(url).hostname,
                                   choices=json.dumps({"entries": entries, "qualities": qualities, "album": bool(media)}),
                                   media=json.dumps(media))
@@ -373,6 +383,10 @@ class Worker:
                 else:
                     self.engine.download(job["url"], directory, job["entry"], job["quality"])
                     files = [{"name": "video.mp4", "kind": "video", "mime": "video/mp4"}]
+                selected = [e['n'] for e in json.loads(job['choices']).get('entries', [])
+                            if not job['entry'] or e['n'] == job['entry']]
+                for file, n in zip(files, selected):
+                    file['entry'] = n
                 self.store.update(job["id"], state="ready", files=json.dumps(files))
         except Failure as err:
             shutil.rmtree(directory, ignore_errors=True)

@@ -49,7 +49,10 @@ class RelayHTTP(unittest.TestCase):
             for thread in threads:
                 thread.start()
             try:
-                with patch("relay.Connection", PlainConnection):
+                def previews(info, entries, url, directory, run):
+                    (directory / 'preview-1.jpg').write_bytes(b'\xff\xd8preview')
+                    entries[0]['preview'] = 'image'
+                with patch("relay.Connection", PlainConnection), patch('worker.make_previews', previews):
                     relay = RelayClient("https://127.0.0.1:" + str(origin.server_port), key)
                     store = Store(Path(tmp) / "gateway", routing=True)
                     app = Application(store, lambda code: code, relay)
@@ -65,10 +68,13 @@ class RelayHTTP(unittest.TestCase):
                         path = "/jobs/" + job["id"]
                         worker.step()
                         self.assertEqual(call(app, "GET", path, token=alice)[1]["state"], "select")
+                        self.assertEqual(call(app, 'GET', path + '/previews/1', token=alice), (200, b'\xff\xd8preview'))
+                        self.assertEqual(call(app, 'GET', path + '/previews/1', token=bob)[0], 404)
                         self.assertEqual(call(app, "POST", path + "/download", {"entry": 0}, alice)[0], 202)
                         worker.step()
                         self.assertEqual(call(app, "GET", path, token=alice)[1]["state"], "ready")
                         self.assertEqual(call(app, "GET", path + "/files/0", token=alice), (200, b"\xff\xd8fixture-image"))
+                        self.assertEqual(call(app, 'GET', path + '/files/0', token=alice, HTTP_RANGE='bytes=0-1'), (206, b'\xff\xd8'))
                         self.assertEqual(call(app, "GET", path + "/files/0", token=bob)[0], 404)
                         jobs.append(job["id"])
                     self.assertEqual(len(call(app, "GET", "/jobs", token=alice)[1]["jobs"]), 2)

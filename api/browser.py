@@ -12,6 +12,7 @@ from worker import Failure
 
 ASSETS = {'': ('index.html', 'text/html; charset=utf-8'),
           'app.js': ('app.js', 'text/javascript; charset=utf-8'),
+          'save.js': ('save.js', 'text/javascript; charset=utf-8'),
           'i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'),
           'en.js': ('en.js', 'text/javascript; charset=utf-8'),
           'style.css': ('style.css', 'text/css; charset=utf-8'),
@@ -75,6 +76,7 @@ class WebApplication:
             with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_STORED) as bundle:
                 for index, file in enumerate(item['files']):
                     file_env = {**job_env, 'PATH_INFO': job_env['PATH_INFO'] + '/files/' + str(index)}
+                    file_env.pop('HTTP_RANGE', None)  # A ZIP must always contain complete files.
                     # Reuse the same ownership check and local/remote file implementation.
                     status = []
                     stream = self.api(file_env, lambda s, h: status.append(s))
@@ -143,7 +145,7 @@ class WebApplication:
 
             def file_headers(status, headers):
                 match = re.fullmatch(r'/v1/jobs/([0-9a-f]{32})/files/([0-9]{1,3})', target)
-                if match and status == '200 OK' and env.get('QUERY_STRING') != 'inline=1':
+                if match and status in ('200 OK', '206 Partial Content') and env.get('QUERY_STRING') != 'inline=1':
                     mime = dict(headers).get('Content-Type')
                     extension = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'video/mp4': 'mp4'}[mime]
                     headers.append(('Content-Disposition', f'attachment; filename="captae-{match[1][:8]}-{match[2]}.{extension}"'))

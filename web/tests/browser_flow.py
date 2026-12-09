@@ -12,7 +12,13 @@ async def main():
             await page.goto('http://127.0.0.1:8791/captae/')
             await page.get_by_label('分享链接').fill('https://x.com/demo/status/123')
             await page.get_by_role('button',name='读取链接',exact=True).click()
-            await page.get_by_role('button',name='准备下载',exact=True).click(timeout=10000)
+            await page.locator('.media-choice img').first.wait_for(timeout=10000)
+            assert await page.locator('.media-choice').count() == 3
+            assert await page.locator('#result select').count() == 0
+            await page.wait_for_function('Array.from(document.querySelectorAll(".media-choice img")).every(i=>i.complete && i.naturalWidth>0)')
+            assert await page.get_by_alt_text('视频首帧').count() == 1
+            await page.get_by_role('button',name='下载所选素材',exact=True).click(timeout=10000)
+            await page.get_by_role('button',name='开始下载',exact=True).click()
             await page.get_by_role('link',name='整组下载 ZIP').wait_for(timeout=10000)
             async with page.expect_download() as event:
                 await page.get_by_role('link',name='整组下载 ZIP').click()
@@ -44,14 +50,50 @@ async def main():
                 await page.get_by_role('button',name='读取链接',exact=True).click()
             created=await (await event.value).json()
             release.set()
-            await page.get_by_role('button',name='准备下载',exact=True).click(timeout=10000)
+            await page.get_by_role('button',name='下载所选素材',exact=True).click(timeout=10000)
+            await page.get_by_role('button',name='开始下载',exact=True).click()
             await page.locator(f'a[href*="{created["id"]}/archive"]').wait_for(timeout=10000)
             await page.unroute('**/api/jobs')
             await page.route('**/api/jobs', lambda route: route.abort('internetdisconnected'))
             await page.get_by_role('button',name='刷新',exact=True).click()
             await page.get_by_text('网络连接失败，请重试。',exact=True).wait_for(timeout=5000)
+            # Phone layout and saving: test the UI with iPhone and Android user agents.
+            for device, agent in [('ios', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile Safari/604.1'), ('android', 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36')]:
+                context = await browser.new_context(locale='zh-CN', user_agent=agent, viewport={'width':390,'height':844}, is_mobile=True, has_touch=True)
+                phone = await context.new_page()
+                await phone.goto('http://127.0.0.1:8791/captae/')
+                await phone.get_by_label('分享链接').fill('https://x.com/demo/status/987')
+                await phone.get_by_role('button',name='读取链接',exact=True).click()
+                await phone.locator('.media-choice img').first.wait_for(timeout=10000)
+                for width in (320, 375, 390, 430):
+                    await phone.set_viewport_size({'width':width,'height':844})
+                    assert not await phone.evaluate('document.documentElement.scrollWidth > innerWidth')
+                    assert await phone.locator('#share').evaluate('e=>parseFloat(getComputedStyle(e).fontSize)') >= 16
+                await phone.screenshot(path='/tmp/captae-'+device+'-gallery.png', full_page=True)
+                await phone.get_by_role('button',name='下载所选素材').click()
+                await phone.get_by_role('button',name='开始下载').click()
+                await phone.get_by_role('button',name='保存到手机').first.wait_for(timeout=10000)
+                # Loopback is secure. Simulate a supported system share target and its cancellation.
+                await phone.evaluate("Object.defineProperty(navigator, 'canShare', {configurable:true,value:()=>true}); Object.defineProperty(navigator,'share',{configurable:true,value:(data)=>{window.sharedName=data.files[0].name;return Promise.reject(new DOMException('cancel','AbortError'))}})")
+                await phone.get_by_role('button',name='保存到手机').first.click()
+                await phone.get_by_role('button',name='打开系统保存菜单').click(timeout=10000)
+                await phone.get_by_text('已取消，可再次打开系统菜单。',exact=True).wait_for()
+                assert (await phone.evaluate('window.sharedName')).endswith('.jpg')
+                await phone.get_by_role('button',name='关闭',exact=True).click()
+                # HTTP/unsupported API fallback still exposes the original and native video player.
+                await phone.evaluate("Object.defineProperty(navigator,'share',{configurable:true,value:undefined})")
+                await phone.get_by_role('button',name='保存到手机').nth(2).click()
+                await phone.locator('dialog video').wait_for()
+                for _ in range(100):
+                    state = await phone.locator('dialog video').evaluate('(video)=>({ready:video.readyState,error:video.error && video.error.message})')
+                    if state['ready'] >= 1: break
+                    await asyncio.sleep(.1)
+                assert state['ready'] >= 1, state
+                assert await phone.get_by_role('link',name='打开视频',exact=True).count() == 1
+                await phone.screenshot(path='/tmp/captae-'+device+'-save.png', full_page=True)
+                await context.close()
             assert not errors,errors
-            print('PASS: browser files, ZIP, GIF frames, video/audio, mobile layout, reload, stale polling, and offline error')
+            print('PASS: thumbnails before download, video first frame, quality dialog, ZIP/GIF/video, 320–430px layouts, iOS/Android save UI, share cancellation, Range playback, reload, stale polling, offline error')
         finally: await browser.close()
 
 asyncio.run(main())

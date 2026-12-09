@@ -17,10 +17,10 @@ from socketserver import ThreadingMixIn
 from urllib.parse import urlencode
 from urllib.request import urlopen
 from wsgiref.simple_server import WSGIServer, make_server
-from wsgiref.util import FileWrapper
 
 from worker import Engine, Failure, Worker, source_url
 from relay import RelayClient, RelayWorker, RemoteFile, backend_for_url, verify_owner
+from files import local_file
 
 TTL = 3600
 JOBS = """CREATE TABLE IF NOT EXISTS jobs (
@@ -200,7 +200,7 @@ class Application:
             return 202, self.store.create(owner, self.body(env))
         if path == "/v1/jobs" and method == "GET":
             return 200, {"jobs": self.store.list_jobs(owner)}
-        match = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})(?:/(download|files/([0-9]{1,3})))?", path)
+        match = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})(?:/(download|(?:files|previews)/([0-9]{1,3})))?", path)
         if not match:
             raise Failure("not_found", 404)
         job, action, index = match.groups()
@@ -210,13 +210,22 @@ class Application:
             row = self.store.get(db, job, owner)
         if method == "GET" and not action:
             return 200, public_job(row)
+        if method == 'GET' and action.startswith('previews/'):
+            entries = json.loads(row['choices']).get('entries', [])
+            if not any(e['n'] == int(index) and e.get('preview') for e in entries):
+                raise Failure('not_found', 404)
+            if row['backend'] == 'aws':
+                if self.relay is None:
+                    raise Failure('network', 503)
+                return 200, self.relay.preview(owner, row['remote_id'], int(index))
+            return 200, (self.store.root / job / f'preview-{int(index)}.jpg', 'image/jpeg')
         if method == "GET" and index is not None and row["state"] == "ready":
             files = json.loads(row["files"])
             if int(index) < len(files):
                 if row["backend"] == "aws":
                     if self.relay is None:
                         raise Failure("network", 503)
-                    return 200, self.relay.file(owner, row["remote_id"], int(index))
+                    return 200, self.relay.file(owner, row["remote_id"], int(index), env.get('HTTP_RANGE'))
                 file = files[int(index)]
                 return 200, (self.store.root / job / file["name"], file["mime"])
         raise Failure("not_found", 404)
@@ -226,18 +235,18 @@ class Application:
             status, data = self.route(env)
             if isinstance(data, RemoteFile):
                 try:
-                    start("200 OK", [("Content-Type", data.mime), ("Content-Length", str(data.size)),
-                                     ("Cache-Control", "private, no-store")])
+                    headers = [("Content-Type", data.mime), ("Content-Length", str(data.size)),
+                               ("Cache-Control", "private, no-store"), ('Accept-Ranges', 'bytes')]
+                    if data.content_range:
+                        headers.append(('Content-Range', data.content_range))
+                    start('206 Partial Content' if data.content_range else '200 OK', headers)
                 except Exception:
                     data.close()
                     raise
                 return data
             if isinstance(data, tuple):
                 path, mime = data
-                stream = path.open("rb")
-                start("200 OK", [("Content-Type", mime), ("Content-Length", str(os.fstat(stream.fileno()).st_size)),
-                                 ("Cache-Control", "private, no-store")])
-                return env.get("wsgi.file_wrapper", FileWrapper)(stream, 65536)
+                return local_file(path, mime, env, start)
         except FileNotFoundError:
             status, data = 404, {"error": "not_found"}
         except Failure as err:

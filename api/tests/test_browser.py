@@ -81,6 +81,36 @@ class BrowserFlow(unittest.TestCase):
         self.assertEqual(self.call('POST', '/captae/api/session', HTTP_HOST='other.test')[0], 403)
         self.assertEqual(self.call('GET', '/captae/../server.py')[0], 404)
 
+    def test_previews_are_available_at_selection_and_are_owner_scoped(self):
+        alice, bob = self.session(), self.session()
+        _, _, body = self.call('POST', '/captae/api/jobs', {'text': 'https://x.com/demo/status/123', 'requestId': 'preview-12345'}, alice)
+        job = json.loads(body)
+        directory = self.store.root / job['id']; directory.mkdir()
+        (directory / 'preview-1.jpg').write_bytes(b'\xff\xd8preview')
+        self.store.update(job['id'], state='select', choices=json.dumps({'entries': [{'n': 1, 'kind': 'image', 'preview': 'image'}]}))
+        path = '/captae/api/jobs/' + job['id'] + '/previews/1'
+        status, headers, payload = self.call('GET', path, cookie=alice)
+        self.assertEqual((status, payload), (200, b'\xff\xd8preview'))
+        self.assertNotIn('Content-Disposition', headers)
+        self.assertEqual(self.call('GET', path, cookie=bob)[0], 404)
+        self.assertEqual(self.call('GET', path)[0], 401)
+        self.assertEqual(self.call('GET', path[:-1] + '2', cookie=alice)[0], 404)
+
+    def test_inline_video_supports_ranges_for_mobile_players(self):
+        alice = self.session()
+        _, _, body = self.call('POST', '/captae/api/jobs', {'text': 'https://x.com/demo/status/123', 'requestId': 'range-12345'}, alice)
+        job = json.loads(body)
+        directory = self.store.root / job['id']; directory.mkdir()
+        (directory / 'video.mp4').write_bytes(b'0123456789')
+        self.store.update(job['id'], state='ready', files=json.dumps([{'name': 'video.mp4', 'mime': 'video/mp4', 'kind': 'video'}]))
+        path = '/captae/api/jobs/' + job['id'] + '/files/0'
+        for value, expected, content_range in [('bytes=0-1', b'01', 'bytes 0-1/10'), ('bytes=-3', b'789', 'bytes 7-9/10'), ('bytes=7-', b'789', 'bytes 7-9/10')]:
+            status, headers, payload = self.call('GET', path, cookie=alice, QUERY_STRING='inline=1', HTTP_RANGE=value)
+            self.assertEqual((status, payload), (206, expected))
+            self.assertEqual(headers['Content-Range'], content_range)
+            self.assertNotIn('Content-Disposition', headers)
+        self.assertEqual(self.call('GET', path, cookie=alice, HTTP_RANGE='bytes=20-')[0], 416)
+
     def test_frontend_is_served_with_security_headers(self):
         status, headers, body = self.call('GET', '/captae/')
         self.assertEqual(status, 200)

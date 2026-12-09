@@ -47,12 +47,15 @@ def resolve(url, entry=0, quality=''):
     if play.get('is_preview') or (expected and duration + max(2, expected * .02) < expected):
         raise Failure('need_login')
     streams, qualities = select_streams(play, quality)
-    entries = [{'n': p['page'], 'title': p.get('part') or str(p['page'])} for p in parts] if not explicit and len(parts) > 1 else []
+    entries = [{'n': p['page'], 'title': p.get('part') or str(p['page']),
+                'thumbnail': p.get('first_frame') or view.get('pic')} for p in parts] if not explicit and len(parts) > 1 else []
     # Each part can expose a different set of resolutions. Resolve its best public
     # stream after selection; a URL with ?p= can advertise that part's exact choices.
     if entries:
         qualities = []
     return {'info': {'title': view.get('title') or video_id, 'entries': entries,
+                     'thumbnail': part.get('first_frame') or view.get('pic'),
+                     '_previews': {selected if entries else 0: {'kind': 'video', 'url': streams[0]}},
                      'qualities': [{'label': q} for q in qualities]}, 'streams': streams}
 
 
