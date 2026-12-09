@@ -1,2 +1,7 @@
 # Public post metadata for X, Instagram and Bilibili articles. Runs as a separate CLI.
 gallery-dl==1.32.21
+# WeChat Pay RSA signatures and AES-256-GCM notifications.
+cryptography==51.0.1
+# Pin the cryptography runtime dependencies for reproducible service deployment.
+cffi==2.1.1
+pycparser==3.12

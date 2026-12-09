@@ -27,6 +27,10 @@ class PlainConnection(http.client.HTTPConnection):
 @unittest.skipUnless(os.environ.get("CAPTAE_TEST_RELAY_HTTP"), "requires loopback HTTP")
 class RelayHTTP(unittest.TestCase):
     def test_two_workers_keep_one_user_contract_and_stream_remote_files(self):
+        for charged in (False, True):
+            with self.subTest(charged=charged): self.exercise(charged)
+
+    def exercise(self, charged):
         class Engine:
             def probe(self, url, directory):
                 return {"title": url, "media": [{"kind": "image", "url": "https://example.test/fixture.jpg"}]}
@@ -56,14 +60,17 @@ class RelayHTTP(unittest.TestCase):
                     relay = RelayClient("https://127.0.0.1:" + str(origin.server_port), key)
                     store = Store(Path(tmp) / "gateway", routing=True)
                     app = Application(store, lambda code: code, relay)
-                    alice, bob = store.login("alice"), store.login("bob")
+                    store.billing.set_enabled(charged)
+                    owner = 'web:alice'
+                    alice, bob = store.login(owner), store.login('web:bob')
                     domestic_worker, remote_worker = Worker(store, Engine()), RelayWorker(store, relay)
                     jobs = []
                     for request, url, worker in [
                         ("local-request", "https://www.bilibili.com/opus/123456", domestic_worker),
                         ("foreign-request", "https://www.instagram.com/p/abcd", remote_worker),
                     ]:
-                        status, job = call(app, "POST", "/jobs", {"text": url, "requestId": request}, alice)
+                        token = store.billing.issue(1, '')[0]['token'] if charged else ''
+                        status, job = call(app, "POST", "/jobs", {"text": url, "requestId": request, 'accessToken': token}, alice)
                         self.assertEqual(status, 202)
                         path = "/jobs/" + job["id"]
                         worker.step()
@@ -78,7 +85,10 @@ class RelayHTTP(unittest.TestCase):
                         self.assertEqual(call(app, "GET", path + "/files/0", token=bob)[0], 404)
                         jobs.append(job["id"])
                     self.assertEqual(len(call(app, "GET", "/jobs", token=alice)[1]["jobs"]), 2)
-                    self.assertEqual(len(origin_store.list_jobs("alice")), 1)
+                    self.assertEqual(len(origin_store.list_jobs(owner)), 1)
+                    self.assertEqual(call(Application(origin_store, lambda code: code), 'POST', '/session', {'code': 'any'})[0], 403)
+                    if charged:
+                        self.assertTrue(all(t['state'] == 'used' for t in store.billing.tokens()))
                     self.assertEqual(origin_store.list_jobs("bob"), [])
                     self.assertFalse((store.root / jobs[1]).exists(), "foreign files must stream without a gateway disk copy")
                     bad = RelayClient("https://127.0.0.1:" + str(origin.server_port), "wrong-secret-" * 4)

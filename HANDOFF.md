@@ -14,6 +14,8 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 
 ## 微信小程序分支（2026-12-02 — 12-03）
 
+收费功能新增独立管理台 `/captae/admin/`：网页单次 token 首次绑定浏览器，成功解析即消费；小程序自动登录后，有素材先支付 50 分再展示。收费默认关闭，微信商户尚未开通，真实支付待配置验收。API 统一限制任务/预览/下载/文件/ZIP，AWS 关闭独立登录只信任阿里云委托；原下载引擎不变。配置、安全边界、回滚限制见 `api/BILLING.md`，实施记录见 `api/BILLING-LOG.md`。
+
 `codex/wechat-miniapp` 新增独立 `miniapp/` 与 `api/`，复用既有 CLI/下载引擎。现网阿里云统一处理身份及任务，B 站、小红书在阿里云执行，X、Instagram、Threads 委托 AWS；客户端接口不变。分流已部署，Threads 图片与 Instagram 视频已走公网入口下载；B 站阿里云样例仍有 HTTP 412，小红书样例仍需来源平台登录。域名备案接入、真实微信自动身份校验及真机保存尚待验收。
 
 操作见 `api/RUNBOOK.md`、`api/deploy/OPERATIONS.md`，上线待办见 `api/LAUNCH-CHECKLIST.md`。阿里云原有站点与证书保持不变，后续部署只能操作 Captae 专用配置。

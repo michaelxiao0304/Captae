@@ -51,5 +51,19 @@ module.exports = {
   "网络连接失败，请重试": "Connection failed. Try again",
   "下载服务繁忙，请稍后再试": "Download service busy. Try again later",
   "操作未完成，请稍后重试": "Could not complete the request. Try again later",
-  "隐私保护指引暂不可用": "The privacy policy is currently unavailable"
+  "隐私保护指引暂不可用": "The privacy policy is currently unavailable",
+  "支付 ¥0.50 并查看内容": "Pay ¥0.50 to view media",
+  "已付款？查询结果": "Already paid? Check status",
+  "正在微信自动登录": "Signing in with WeChat",
+  "已通过微信登录": "Signed in with WeChat",
+  "确认有素材后需支付 ¥0.50，与是否下载无关；无素材不收费。": "Links with media cost ¥0.50 to view, whether or not you download them. Empty links are free.",
+  "当前免费使用": "Currently free to use",
+  "已发现可下载内容，支付后展示素材。": "Downloadable media found. Pay to view it.",
+  "待支付 ¥0.50": "Awaiting ¥0.50 payment",
+  "微信支付尚未开通，请稍后使用或联系提供方。": "WeChat Pay is not available yet. Try later or contact the provider.",
+  "支付结果确认中，请点击查询结果，不要重复创建任务。": "Payment confirmation is pending. Check status instead of creating another task.",
+  "已取消支付，内容尚未解锁。": "Payment cancelled. Content remains locked.",
+  "支付未完成，请重试。": "Payment was not completed. Try again.",
+  "支付订单已超时，请重新读取链接。": "The payment order expired. Read the link again.",
+  "收费模式需要有效的 HTTPS 服务地址。": "Billing requires a valid HTTPS server address."
 }

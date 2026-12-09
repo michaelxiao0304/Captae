@@ -14,6 +14,8 @@ Environment=PYTHONUNBUFFERED=1
 Environment=CAPTAE_WEB_HOSTS=101.132.60.65,techsync.cn
 EnvironmentFile=/etc/captae/wechat.env
 EnvironmentFile=/etc/captae/relay.env
+EnvironmentFile=-/etc/captae/billing.env
+EnvironmentFile=-/etc/captae/payments.env
 UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict

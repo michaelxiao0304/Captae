@@ -1,0 +1,10 @@
+[Unit]
+Description=Check pending Captae payments every minute
+
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=60
+Unit=captae-payments.service
+
+[Install]
+WantedBy=timers.target

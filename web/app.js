@@ -5,7 +5,8 @@ const $ = id => document.getElementById(id)
 const pending = new Set(['probe_queued', 'probing', 'download_queued', 'downloading'])
 const states = { probe_queued: t('等待读取'), probing: t('正在读取帖子'), select: t('可以选择内容'),
   download_queued: t('等待下载'), downloading: t('正在准备文件'), ready: t('文件已就绪'), failed: t('下载失败') }
-const errors = { need_login: t('来源平台要求登录，暂时无法获取这条内容。'),
+const errors = { token_required: t('请填写提供方发放的单次 token。'), token_invalid: t('token 无效、已消耗、正在使用或已绑定其他浏览器。'),
+  https_required: t('收费模式需要通过 HTTPS 地址访问，请联系提供方。'), need_login: t('来源平台要求登录，暂时无法获取这条内容。'),
   need_verify: t('来源平台要求验证，请稍后重试。'), blocked: t('来源平台拒绝了请求，请尝试其他公开链接。'),
   unsupported: t('暂时无法解析这个链接，可能受来源平台限制。'), unavailable: t('帖子已失效或不可访问。'),
   invalid_link: t('请粘贴完整的分享链接。'), no_media: t('未发现可下载的图片、动图或视频，请尝试其他链接。'),
@@ -268,6 +269,7 @@ async function refresh() {
   try {
     const result = await api('GET', '/jobs')
     if (version !== revision) { resync = true; return }
+    if (result.billing) { $('token-field').hidden = !result.billing.enabled; $('access-token').required = result.billing.enabled }
     jobs = result.jobs
     render(); history(); showError(null)
     if (jobs.some(j => pending.has(j.state))) delay = 1800
@@ -278,6 +280,7 @@ async function refresh() {
     resync = false
   }
 }
+$('access-token').addEventListener('input', () => { requestId = null })
 $('share').addEventListener('input', () => { requestId = null })
 $('share-form').addEventListener('submit', async event => {
   event.preventDefault()
@@ -286,7 +289,7 @@ $('share-form').addEventListener('submit', async event => {
   if (mobile) $('share').blur()
   requestId ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
   try {
-    const job = await api('POST', '/jobs', { text: $('share').value, requestId })
+    const job = await api('POST', '/jobs', { text: $('share').value, requestId, accessToken: $('access-token').value.trim() })
     revision++
     currentId = job.id; requestId = null; jobs = [job, ...jobs.filter(j => j.id !== job.id)]
     rendered = ''; render(); history(); await refresh()
@@ -296,4 +299,4 @@ $('share-form').addEventListener('submit', async event => {
 })
 $('refresh').onclick = refresh
 document.addEventListener('visibilitychange', () => { clearTimeout(timer); if (!document.hidden) refresh() })
-render(); refresh()
+render(); api('GET', '/config').then(config => { $('token-field').hidden = !config.enabled; $('access-token').required = config.enabled }).catch(showError); refresh()

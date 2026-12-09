@@ -1,10 +1,12 @@
 """Loopback-only generated media for browser regression; never deploy as a service."""
 import shutil, subprocess, sys, tempfile, threading
+import os
 from contextlib import contextmanager
 from unittest.mock import patch
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from browser import WebApplication
+from admin import Admin, password_hash
 from server import Application, Store, ThreadedServer
 from worker import Worker
 from wsgiref.simple_server import make_server
@@ -19,6 +21,7 @@ with tempfile.TemporaryDirectory(prefix='captae-browser-') as tmp:
             yield stream
     class Fixture:
         def probe(self, url, directory):
+            if '/status/20' in url: return {'title': '纯文字', 'media': []}
             return {'title':'测试素材：图片、GIF、视频','media':[
                 {'kind':kind, 'url':'https://pbs.twimg.com/'+name} for kind,name in
                 zip(('image','image','video'),('1.jpg','2.gif','3.mp4'))]}
@@ -37,6 +40,8 @@ with tempfile.TemporaryDirectory(prefix='captae-browser-') as tmp:
     thread = threading.Thread(target=run)
     thread.start()
     app = WebApplication(Application(store,lambda code:'local-only'),{'127.0.0.1','localhost'})
+    if os.environ.get('CAPTAE_BILLING_FIXTURE') == '1':
+        app.admin = Admin(app.api, password_hash('fixture-admin'))
     print('Fixture-only browser test server http://127.0.0.1:8791/captae/',flush=True)
     try:
         with patch('previews.response', preview_source), make_server('127.0.0.1',8791,app,server_class=ThreadedServer) as server:

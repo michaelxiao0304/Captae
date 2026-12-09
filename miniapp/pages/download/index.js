@@ -2,6 +2,10 @@ const { t } = require('../../lib/i18n')
 
 function labels() {
   return {
+    pay: t('支付 ¥0.50 并查看内容'), checkPayment: t('已付款？查询结果'),
+    loggingIn: t('正在微信自动登录'), loggedIn: t('已通过微信登录'),
+    fee: t('确认有素材后需支付 ¥0.50，与是否下载无关；无素材不收费。'),
+    free: t('当前免费使用'), paymentInfo: t('已发现可下载内容，支付后展示素材。'),
     title: t('多媒体助手'), placeholder: t('粘贴帖子分享链接或整段分享文案'),
     resolve: t('读取链接'), jobs: t('最近的任务'), get: t('准备文件'), save: t('保存到相册'),
     all: t('全部素材'), best: t('最高可用'), image: t('图片'), video: t('视频'),
@@ -13,11 +17,15 @@ function stateName(state) {
   return {
     probe_queued: t('等待读取'), probing: t('正在读取帖子'), select: t('可以选择内容'),
     download_queued: t('等待下载'), downloading: t('服务器正在准备文件'),
-    ready: t('可以保存到相册'), failed: t('下载失败'),
+    payment_required: t('待支付 ¥0.50'), ready: t('可以保存到相册'), failed: t('下载失败'),
   }[state]
 }
 function message(code) {
-  const names = {
+  const names = { payment_unavailable: t('微信支付尚未开通，请稍后使用或联系提供方。'),
+    payment_pending: t('支付结果确认中，请点击查询结果，不要重复创建任务。'),
+    payment_cancelled: t('已取消支付，内容尚未解锁。'), payment_failed: t('支付未完成，请重试。'),
+    payment_expired: t('支付订单已超时，请重新读取链接。'),
+    https_required: t('收费模式需要有效的 HTTPS 服务地址。'),
     need_login: t('来源平台要求登录'), need_verify: t('来源平台要求验证'), drm: t('内容受 DRM 保护'),
     unsupported: t('暂时不支持这个分享链接'), no_media: t('未发现可下载的图片、动图或视频，请尝试其他链接。'),
     invalid_link: t('请粘贴完整的分享链接'), unsupported_media: t('暂时无法保存这种媒体格式'),
@@ -47,7 +55,7 @@ function displayJob(job) {
 
 Page({
   data: { text: '', jobs: [], current: null, entries: [], qualities: [], entry: 0, quality: 0,
-    busy: false, error: '', saving: '', saved: false, denied: false },
+    authenticated: false, charging: false, busy: false, error: '', saving: '', saved: false, denied: false },
   onLoad() {
     this.setData({ l: labels() })
     wx.setNavigationBarTitle({ title: this.data.l.title })
@@ -90,8 +98,8 @@ Page({
     const version = this.version = (this.version || 0) + 1
     let delay = 0
     try {
-      const { jobs } = await this.api.request('GET', '/jobs')
-      if (this.visible && version === this.version) { this.render(jobs); this.setData({ syncError: '' }) }
+      const { jobs, billing } = await this.api.request('GET', '/jobs')
+      if (this.visible && version === this.version) { this.render(jobs); this.setData({ syncError: '', authenticated: true, ...(billing ? { charging: billing.enabled } : {}) }) }
       if (jobs.some(j => pending.includes(j.state))) delay = 1500
     } catch (err) {
       if (err.retryable !== false && err.message !== 'missing_server') delay = 5000
@@ -103,9 +111,26 @@ Page({
     }
   },
   async submit() {
-    if (!this.data.text.trim() || this.data.busy) return
+    if (!this.data.authenticated || !this.data.text.trim() || this.data.busy) return
     this.pendingRequest = this.pendingRequest || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
     await this.action('/jobs', { text: this.data.text, requestId: this.pendingRequest }, true)
+  },
+  async pay() {
+    if (this.data.busy || this.data.current?.state !== 'payment_required') return
+    this.setData({ busy: true, error: '' })
+    try { await this.api.pay(this.currentId); await this.refresh() }
+    catch (err) { this.setData({ error: message(err.message) }) }
+    finally { this.setData({ busy: false }) }
+  },
+  async checkPayment() {
+    if (this.data.busy) return
+    this.setData({ busy: true, error: '' })
+    try {
+      const result = await this.api.request('POST', '/jobs/' + this.currentId + '/payment-status', {})
+      if (!result.paid) this.setData({ error: message('payment_pending') })
+      await this.refresh()
+    } catch (err) { this.setData({ error: message(err.message) }) }
+    finally { this.setData({ busy: false }) }
   },
   async prepare() {
     if (this.data.current?.state !== 'select' || !this.data.entries.length || this.data.busy) return

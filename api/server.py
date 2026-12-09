@@ -21,6 +21,8 @@ from wsgiref.simple_server import WSGIServer, make_server
 from worker import Engine, Failure, Worker, source_url
 from relay import RelayClient, RelayWorker, RemoteFile, backend_for_url, verify_owner
 from files import local_file
+from billing import Billing, AMOUNT, allowed, require_access
+from security import require_secure
 
 TTL = 3600
 JOBS = """CREATE TABLE IF NOT EXISTS jobs (
@@ -45,9 +47,13 @@ class Store:
             db.execute("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL)")
             db.execute("BEGIN IMMEDIATE")
             columns = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
-            for name, default in (("backend", "local"), ("remote_id", "")):
+            for name, default in (("backend", "local"), ("remote_id", ""), ("charge", "free")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")
+
+            if 'granted' not in columns:
+                db.execute('ALTER TABLE jobs ADD COLUMN granted INTEGER NOT NULL DEFAULT 0')
+        self.billing = Billing(self)
 
     @contextlib.contextmanager
     def connect(self):
@@ -66,7 +72,7 @@ class Store:
         return token
 
     def owner(self, authorization):
-        if self.delegation_key and authorization.startswith("Bearer relay."):
+        if self.delegation_key:
             return verify_owner(authorization.removeprefix("Bearer "), self.delegation_key)
         with self.connect() as db:
             row = db.execute("SELECT owner FROM sessions WHERE token=? AND expires>?",
@@ -94,8 +100,9 @@ class Store:
             job = secrets.token_hex(16)
             now = int(time.time())
             backend = backend_for_url(url) if self.routing else "local"
-            db.execute("INSERT INTO jobs(id,owner,request,url,state,created,expires,backend) VALUES(?,?,?,?,'probe_queued',?,?,?)",
-                       (job, owner, request, url, now, now + TTL, backend))
+            charge = self.billing.reserve(db, job, owner, data.get('accessToken'))
+            db.execute("INSERT INTO jobs(id,owner,request,url,state,created,expires,backend,charge) VALUES(?,?,?,?,'probe_queued',?,?,?,?)",
+                       (job, owner, request, url, now, now + TTL, backend, charge))
             return public_job(self.get(db, job, owner))
 
     @staticmethod
@@ -115,6 +122,7 @@ class Store:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = self.get(db, job, owner)
+            require_access(row)
             choices = json.loads(row["choices"])
             allowed = [e["n"] for e in choices.get("entries", []) if e.get('kind') in ('image', 'video')]
             if not allowed:
@@ -133,7 +141,7 @@ class Store:
     def claim(self, backend="local"):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM jobs WHERE backend=? AND state IN ('probe_queued','download_queued') AND expires>? ORDER BY rowid LIMIT 1",
+            row = db.execute("SELECT * FROM jobs WHERE backend=? AND (state='probe_queued' OR (state='download_queued' AND (charge='free' OR granted=1))) AND expires>? ORDER BY rowid LIMIT 1",
                              (backend, time.time())).fetchone()
             if row:
                 state = "probing" if row["state"] == "probe_queued" else "downloading"
@@ -141,20 +149,29 @@ class Store:
             return row
 
     def update(self, job, **fields):
-        fields["expires"] = int(time.time()) + TTL
-        assignments = ",".join(f"{key}=?" for key in fields)
+        fields['expires'] = int(time.time()) + TTL
         with self.connect() as db:
-            db.execute(f"UPDATE jobs SET {assignments} WHERE id=?", [*fields.values(), job])
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM jobs WHERE id=?', (job,)).fetchone()
+            if not row: return
+            self.billing.complete_probe(db, row, fields)
+            assignments = ','.join(f'{key}=?' for key in fields)
+            db.execute(f'UPDATE jobs SET {assignments} WHERE id=?', [*fields.values(), job])
 
     def cleanup(self):
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
             for row in db.execute("SELECT id FROM jobs WHERE expires<=?", (time.time(),)).fetchall():
+                self.billing.release(db, row["id"])
                 shutil.rmtree(self.root / row["id"], ignore_errors=True)
                 db.execute("DELETE FROM jobs WHERE id=?", (row["id"],))
 
 
 def public_job(row):
+    if not allowed(row):
+        state = 'payment_required' if row['state'] == 'select' and row['charge'] == 'wechat' else row['state']
+        return {'id': row['id'], 'state': state, 'title': '', 'error': row['error'], 'files': [], 'amount': AMOUNT}
     return {"id": row["id"], "state": row["state"], "title": row["title"], "error": row["error"],
             "files": json.loads(row["files"]), **json.loads(row["choices"])}
 
@@ -176,6 +193,11 @@ def wechat_login(app_id, secret):
 class Application:
     def __init__(self, store, exchange, relay=None):
         self.store, self.exchange, self.relay = store, exchange, relay
+        self.payments = None
+        self.enforce_secure = False
+
+    def billing_config(self):
+        return {'enabled': self.store.billing.enabled(), 'amount': AMOUNT, 'paymentReady': bool(self.payments)}
 
     @staticmethod
     def body(env):
@@ -190,29 +212,56 @@ class Application:
             raise Failure("bad_request")
         return body
 
+    def check_transport(self, env, charged=False):
+        if self.enforce_secure and not self.store.delegation_key and (charged or self.store.billing.enabled()):
+            require_secure(env)
+
+    def payment_notification(self, env):
+        if not self.payments: raise Failure('payment_unavailable', 503)
+        try:
+            size = int(env.get('CONTENT_LENGTH') or 0)
+            if not 0 < size <= 16384: raise ValueError()
+        except ValueError: raise Failure('bad_request') from None
+        raw = env['wsgi.input'].read(size)
+        headers = {k.removeprefix('HTTP_').replace('_', '-'): v for k, v in env.items() if k.startswith('HTTP_WECHATPAY_')}
+        self.payments.notify(raw, headers)
+        return 200, {'code': 'SUCCESS'}
+
     def route(self, env):
         path, method = env["PATH_INFO"], env["REQUEST_METHOD"]
+        self.check_transport(env)
+        if path == '/v1/payments/notify' and method == 'POST':
+            return self.payment_notification(env)
         if path == "/v1/session" and method == "POST":
+            if self.store.delegation_key: raise Failure("forbidden", 403)
             code = self.body(env).get("code")
             if not isinstance(code, str) or not 0 < len(code) <= 256:
                 raise Failure("bad_request")
             return 200, {"token": self.store.login(self.exchange(code))}
         owner = self.store.owner(env.get("HTTP_AUTHORIZATION", ""))
+        if path == "/v1/config" and method == "GET":
+            return 200, self.billing_config()
         if path == "/v1/jobs" and method == "POST":
             return 202, self.store.create(owner, self.body(env))
         if path == "/v1/jobs" and method == "GET":
-            return 200, {"jobs": self.store.list_jobs(owner)}
-        match = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})(?:/(download|(?:files|previews)/([0-9]{1,3})))?", path)
+            return 200, {"jobs": self.store.list_jobs(owner), "billing": self.billing_config()}
+        match = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})(?:/(download|payment|payment-status|(?:files|previews)/([0-9]{1,3})))?", path)
         if not match:
             raise Failure("not_found", 404)
         job, action, index = match.groups()
-        if action == "download" and method == "POST":
-            return 202, self.store.select(owner, job, self.body(env))
         with self.store.connect() as db:
             row = self.store.get(db, job, owner)
+        self.check_transport(env, row['charge'] != 'free')
+        if action in ('payment', 'payment-status') and method == 'POST':
+            if not self.payments: raise Failure('payment_unavailable', 503)
+            operation = self.payments.prepay if action == 'payment' else self.payments.confirm
+            return 200, operation(owner, job)
+        if action == 'download' and method == 'POST':
+            return 202, self.store.select(owner, job, self.body(env))
         if method == "GET" and not action:
             return 200, public_job(row)
-        if method == 'GET' and action.startswith('previews/'):
+        require_access(row)
+        if method == 'GET' and action and action.startswith('previews/'):
             entries = json.loads(row['choices']).get('entries', [])
             if not any(e['n'] == int(index) and e.get('preview') for e in entries):
                 raise Failure('not_found', 404)
@@ -260,6 +309,8 @@ class Application:
 
 
 def store_from_env():
+    if os.environ.get('CAPTAE_TRUST_RELAY') == '1' and len(os.environ.get('CAPTAE_RELAY_SECRET', '')) < 32:
+        raise ValueError('A relay-only origin requires a strong delegation secret')
     return Store(Path(os.environ.get("CAPTAE_API_DATA", Path(__file__).resolve().parent / "var")),
                  routing=bool(os.environ.get("CAPTAE_AWS_ORIGIN")),
                  delegation_key=os.environ.get("CAPTAE_RELAY_SECRET", "") if os.environ.get("CAPTAE_TRUST_RELAY") == "1" else "")
@@ -272,6 +323,10 @@ def relay_from_env():
 
 def production():
     app = Application(store_from_env(), wechat_login(os.environ["WECHAT_APP_ID"], os.environ["WECHAT_APP_SECRET"]), relay_from_env())
+    app.enforce_secure = True
+    if os.environ.get('WECHAT_PAY_MCH_ID'):
+        from wechat_pay import from_env
+        app.payments = from_env(app.store)
     hosts = os.environ.get('CAPTAE_WEB_HOSTS', '')
     if hosts:
         from browser import WebApplication
@@ -282,8 +337,7 @@ def production():
 def work(store, backend="local"):
     with (store.root / ("relay.lock" if backend == "aws" else "worker.lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with store.connect() as db:
-            db.execute("UPDATE jobs SET state='failed',error='interrupted' WHERE backend=? AND state IN ('probing','downloading')", (backend,))
+        store.billing.recover(backend)
         worker = RelayWorker(store, relay_from_env()) if backend == "aws" else Worker(store, Engine())
         while True:
             if not worker.step():

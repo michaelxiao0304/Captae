@@ -73,3 +73,7 @@ TypeScript、Vite、@vitejs/plugin-react、@types/react、@types/react-dom、vit
 | dav1d（AV1 解码，静态链进 FFmpeg 的 libavcodec） | 1.5.5 | BSD-2-Clause | https://code.videolan.org/videolan/dav1d | `licenses/ffmpeg-android/` |
 
 yt-dlp 可以在 App 里更新：从 GitHub 官方发布页下载新的 zipapp，先用 yt-dlp 官方公钥验签、核对 SHA256，自检通过才换（许可证同上）。
+
+## 独立 Python 服务的支付验证
+
+`api/` 使用 cryptography 51.0.1（Apache-2.0 / BSD-3-Clause）进行微信支付 RSA 签名验证与 AES-GCM 通知解密，及 cffi、pycparser 运行依赖；版本、来源和许可证原文见 [licenses/python-server/README.md](licenses/python-server/README.md)。这些包仅安装在服务器，不进入小程序或桌面端安装包。

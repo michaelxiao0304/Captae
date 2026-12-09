@@ -9,8 +9,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from worker import Failure
+from admin import Admin
+from security import scheme, require_same_origin, require_secure
+import os
 
-ASSETS = {'': ('index.html', 'text/html; charset=utf-8'),
+ASSETS = {'admin/': ('admin.html', 'text/html; charset=utf-8'),
+          'admin/admin.js': ('admin.js', 'text/javascript; charset=utf-8'),
+          '': ('index.html', 'text/html; charset=utf-8'),
           'app.js': ('app.js', 'text/javascript; charset=utf-8'),
           'save.js': ('save.js', 'text/javascript; charset=utf-8'),
           'i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'),
@@ -44,6 +49,7 @@ class ZipBuffer:
 class WebApplication:
     def __init__(self, api, hosts):
         self.api, self.hosts = api, hosts
+        self.admin = Admin(api, os.environ.get('CAPTAE_ADMIN_PASSWORD_HASH', ''))
         self.assets = Path(__file__).resolve().parent.parent / 'web'
 
     @staticmethod
@@ -100,8 +106,15 @@ class WebApplication:
             return self.api(env, start)
         try:
             host = env.get('HTTP_HOST', '')
-            if urlsplit('//' + host).hostname not in self.hosts:
+            if urlsplit('//' + host).hostname not in self.hosts and not (
+                    env.get('REMOTE_ADDR') in ('127.0.0.1', '::1') and 'HTTP_X_FORWARDED_PROTO' not in env and
+                    urlsplit('//' + host).hostname in ('localhost', '127.0.0.1', '::1')):
                 raise Failure('forbidden', 403)
+            if path.startswith('/captae/admin/api/'):
+                status, data, headers = self.admin.route(env)
+                return self.respond(start, status, data, headers)
+            if path == '/captae/admin' and method == 'GET':
+                start('302 Found', [('Location', '/captae/admin/'), ('Content-Length', '0')]); return [b'']
             if path == '/captae' and method == 'GET':
                 start('302 Found', [('Location', '/captae/'), ('Content-Length', '0')])
                 return [b'']
@@ -115,19 +128,13 @@ class WebApplication:
                 return [body]
             if not path.startswith('/captae/api/'):
                 raise Failure('not_found', 404)
-            if method == 'POST':
-                origin = env.get('HTTP_ORIGIN')
-                scheme = env.get('HTTP_X_FORWARDED_PROTO', env['wsgi.url_scheme'])
-                if (env.get('HTTP_X_CAPTAE_REQUEST') != '1' or
-                        env.get('HTTP_SEC_FETCH_SITE') == 'cross-site' or
-                        (origin and origin != scheme + '://' + host)):
-                    raise Failure('forbidden', 403)
+            if method == 'POST': require_same_origin(env)
             token = self.browser_token(env)
             if path == '/captae/api/session' and method == 'POST':
-                if token:
+                if token and scheme(env) != 'https':
                     return self.respond(start, 200, {'ok': True})
-                token = self.api.store.login('web:' + secrets.token_hex(16))
-                secure = '; Secure' if env.get('HTTP_X_FORWARDED_PROTO', env['wsgi.url_scheme']) == 'https' else ''
+                token = token or self.api.store.login('web:' + secrets.token_hex(16))
+                secure = '; Secure' if scheme(env) == 'https' else ''
                 cookie = f'{COOKIE}={token}; Path=/captae; HttpOnly; SameSite=Strict; Max-Age=86400{secure}'
                 return self.respond(start, 200, {'ok': True}, [('Set-Cookie', cookie)])
             if not token:
@@ -135,6 +142,7 @@ class WebApplication:
             target = '/v1/' + path.removeprefix('/captae/api/')
             if target == '/v1/session':
                 raise Failure('not_found', 404)
+            if self.api.store.billing.enabled() and target != '/v1/config': require_secure(env)
             forwarded = {**env, 'PATH_INFO': target, 'HTTP_AUTHORIZATION': 'Bearer ' + token}
             archive = re.fullmatch(r'/v1/jobs/([0-9a-f]{32})/archive', target)
             if archive and method == 'GET':

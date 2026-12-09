@@ -1,0 +1,23 @@
+[Unit]
+Description=Reconcile pending Captae WeChat payment orders
+After=network-online.target
+ConditionPathExists=/etc/captae/payments.env
+
+[Service]
+Type=oneshot
+User=captae
+Group=captae
+WorkingDirectory=/opt/captae/current/api
+Environment=CAPTAE_API_DATA=/var/lib/captae
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/captae/wechat.env
+EnvironmentFile=/etc/captae/payments.env
+ExecStart=/opt/captae/venv/bin/python wechat_pay.py
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/captae
+MemoryMax=128M
+TimeoutStartSec=240

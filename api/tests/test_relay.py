@@ -137,4 +137,5 @@ class Delegation(unittest.TestCase):
             trusted = Store(Path(tmp), delegation_key=key)
             self.assertEqual(trusted.owner("Bearer " + token), "alice")
             normal = trusted.login("bob")
-            self.assertEqual(trusted.owner("Bearer " + normal), "bob")
+            with self.assertRaises(Failure):
+                trusted.owner("Bearer " + normal)

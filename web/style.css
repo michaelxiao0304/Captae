@@ -9,3 +9,23 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%;scrollbar-gutter:stable
 /* Stack before the sidebar makes the media column too narrow. */
 @media(max-width:960px){.workspace{grid-template-columns:minmax(0,1fr)}.history{position:static;max-height:none;overflow:visible}}
 @media(hover:hover) and (pointer:fine){button:not(:disabled):hover,.download:hover{filter:brightness(.94)}.media-choice:not([aria-checked=true]):hover{border-color:#b9b9be}.job:not(.active):hover{background:#f7f7f8}}
+
+/* Shared form controls retain readable touch targets on phones and desktops. */
+input { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; font-size: 16px; padding: 12px 14px; border: 1px solid #dedee2; border-radius: 12px; background: #fff; color: #171717; }
+input:focus-visible { outline: 2px solid #007aff; outline-offset: 2px; }
+.token-field { margin-top: 16px; }
+.token-field label, .token-field small { display: block; margin: 8px 0; }
+.admin-main { max-width: 880px; }
+.admin-main > h1 { font-size: clamp(26px, 5vw, 40px); }
+.admin-main .panel { margin-bottom: 20px; padding: 24px; }
+.admin-form { display: grid; gap: 12px; }
+.admin-form[hidden], #console[hidden] { display: none; }
+.admin-form button { justify-self: start; }
+.admin-form p { margin: 0; }
+.admin-form h2 { margin: 0 0 8px; }
+.admin-item { border-top: 1px solid #e5e5e8; padding: 16px 0; overflow-wrap: anywhere; }
+.admin-item p { margin: 8px 0; }
+#issued-tokens { margin-top: 8px; width: 100%; box-sizing: border-box; }
+#billing-confirm button { margin: 12px 8px 0 0; }
+
+@media(max-width:600px) { .admin-main .panel { padding: 18px; } .admin-form .section-head { align-items: flex-start; } }

@@ -1,14 +1,21 @@
 <view class="page">
   <text class="title">{{l.title}}</text>
+  <text class="muted">{{authenticated ? l.loggedIn : l.loggingIn}}</text>
+  <text wx:if="{{authenticated}}" class="muted">{{charging ? l.fee : l.free}}</text>
   <view class="panel">
     <textarea maxlength="4096" value="{{text}}" bindinput="input" placeholder="{{l.placeholder}}" />
-    <button class="primary" disabled="{{busy || !text}}" bindtap="submit">{{l.resolve}}</button>
+    <button class="primary" disabled="{{busy || !authenticated || !text}}" bindtap="submit">{{l.resolve}}</button>
   </view>
   <view wx:if="{{error || syncError}}" class="error" role="alert">{{error || syncError}}</view>
   <button wx:if="{{denied}}" open-type="openSetting">{{l.settings}}</button>
   <view wx:if="{{current}}" class="panel">
     <text class="heading">{{current.title || current.label}}</text>
     <text class="muted">{{failure || current.label}}</text>
+    <view wx:if="{{current.state === 'payment_required'}}">
+      <text class="muted">{{l.paymentInfo}}</text>
+      <button class="primary" disabled="{{busy}}" bindtap="pay">{{l.pay}}</button>
+      <button class="link" disabled="{{busy}}" bindtap="checkPayment">{{l.checkPayment}}</button>
+    </view>
     <block wx:if="{{current.state === 'select'}}">
       <picker wx:if="{{entries.length}}" mode="selector" value="{{entry}}" range="{{entries}}" range-key="label" bindchange="chooseEntry">
         <view class="row"><text>{{l.entry}}</text><text>{{entries[entry].label}} ›</text></view>
