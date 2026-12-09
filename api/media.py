@@ -4,7 +4,7 @@ import json
 import re
 from html.parser import HTMLParser
 from urllib.error import HTTPError
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
@@ -112,7 +112,15 @@ def gallery_media(records, post):
         if url in seen:
             continue
         seen.add(url)
-        kind = "video" if meta.get("extension") in ("mp4", "webm", "m3u8", "mov") else "image"
+        parsed = urlsplit(url)
+        extension = str(meta.get('extension') or parse_qs(parsed.query).get('format', [''])[0]
+                        or parsed.path.rsplit('.', 1)[-1].split(':')[0]).lower()
+        if extension in ('mp4', 'webm', 'm3u8', 'mov', 'm4v', 'mkv', 'avi', 'flv', 'mpeg', 'mpg', 'ts'):
+            kind = 'video'
+        elif extension in ('jpg', 'jpeg', 'png', 'apng', 'gif', 'webp', 'avif', 'heif', 'heic', 'bmp', 'tiff', 'tif'):
+            kind = 'image'
+        else:
+            continue
         out.append(asset(kind, safe_remote(url, CDNS[site(post)]), meta.get('thumbnail') if kind == 'video' else None))
     return out
 

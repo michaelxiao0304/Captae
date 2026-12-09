@@ -8,7 +8,7 @@ const states = { probe_queued: t('等待读取'), probing: t('正在读取帖子
 const errors = { need_login: t('来源平台要求登录，暂时无法获取这条内容。'),
   need_verify: t('来源平台要求验证，请稍后重试。'), blocked: t('来源平台拒绝了请求，请尝试其他公开链接。'),
   unsupported: t('暂时无法解析这个链接，可能受来源平台限制。'), unavailable: t('帖子已失效或不可访问。'),
-  invalid_link: t('请粘贴完整的分享链接。'), no_media: t('没有找到可下载的图片或视频。'),
+  invalid_link: t('请粘贴完整的分享链接。'), no_media: t('未发现可下载的图片、动图或视频，请尝试其他链接。'),
   too_large: t('素材超过 48 项或 190 MiB 上限。'), rate_limited: t('请求过于频繁，请稍后重试。'),
   busy: t('服务繁忙，请稍后重试。'), timeout: t('处理超时，请重试。'), network: t('网络连接失败，请重试。'),
   not_found: t('任务已过期，请重新读取链接。'), unauthorized: t('会话已过期，请刷新页面。'),
@@ -19,6 +19,14 @@ let jobs = [], currentId = '', rendered = '', timer, session, requestId, syncing
 const mobile = isMobile(navigator), selections = new Map()
 let preparing = false, closeSheet = () => {}
 function message(error) { return errors[error.message || error] || t('操作未完成，请稍后重试。') }
+function displayJob(job) {
+  if (!job) return job
+  const items = job.state === 'select' ? job.entries : job.state === 'ready' ? job.files : null
+  if (['select', 'ready'].includes(job.state) && !items?.some(item => ['image', 'video'].includes(item.kind))) {
+    return { ...job, state: 'failed', error: 'no_media', entries: [], qualities: [], files: [] }
+  }
+  return job
+}
 function showError(error) { $('error').textContent = error ? message(error) : ''; $('error').hidden = !error }
 function element(tag, text, className) {
   const node = document.createElement(tag)
@@ -58,9 +66,9 @@ async function api(method, path, data) {
 function history() {
   $('history').replaceChildren()
   if (!jobs.length) { $('history').append(element('p', t('暂无任务，粘贴链接开始。'), 'muted')); return }
-  for (const job of jobs) {
+  for (const job of jobs.map(displayJob)) {
     const button = element('button', '', 'job' + (job.id === currentId ? ' active' : ''))
-    button.append(element('span', job.title || t('新任务'), 'job-title'), element('span', states[job.state], 'job-state'))
+    button.append(element('span', job.title || t('新任务'), 'job-title'), element('span', job.error === 'no_media' ? message(job.error) : states[job.state], 'job-state'))
     button.onclick = () => { currentId = job.id; history(); render() }
     $('history').append(button)
   }
@@ -179,7 +187,7 @@ function saveOnPhone(job, index, file) {
   }
 }
 function render() {
-  const job = jobs.find(job => job.id === currentId) || jobs[0]
+  const job = displayJob(jobs.find(job => job.id === currentId) || jobs[0])
   currentId = job ? job.id : ''
   const key = JSON.stringify(job || null)
   if (key === rendered) return
@@ -194,7 +202,7 @@ function render() {
   root.append(element('h2', job.title || t('新任务')))
   root.append(element('div', job.error ? message(job.error) : states[job.state], 'status' + (job.error ? ' fail' : '')))
   if (job.state === 'select') {
-    const entries = job.entries?.length ? job.entries : [{ n: 0, kind: 'video' }]
+    const entries = job.entries.filter(e => ['image', 'video'].includes(e.kind))
     const selected = selections.get(job.id) ?? (job.album ? 0 : entries[0].n)
     const group = element('div', '', 'selection'); group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', t('选择内容'))
     group.onkeydown = event => {
@@ -236,6 +244,7 @@ function render() {
     if (job.files.length > 1) root.append(downloadLink(job, 'archive', t('整组下载 ZIP')))
     const files = element('div', '', 'files')
     job.files.forEach((file, index) => {
+      if (!['image', 'video'].includes(file.kind)) return
       const card = element('article', '', 'file')
       const kind = file.mime === 'image/gif' ? t('动图') : file.kind === 'video' ? t('视频') : t('图片')
       const entry = (job.entries || []).find(e => e.n === file.entry) || { kind: file.kind, n: index + 1 }
@@ -248,7 +257,7 @@ function render() {
     })
     root.append(files)
   }
-  if (job.state === 'failed') root.append(element('p', t('可以粘贴其他链接重试，或稍后重新读取。'), 'muted'))
+  if (job.state === 'failed' && job.error !== 'no_media') root.append(element('p', t('可以粘贴其他链接重试，或稍后重新读取。'), 'muted'))
 }
 async function refresh() {
   clearTimeout(timer)

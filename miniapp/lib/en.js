@@ -27,7 +27,7 @@ module.exports = {
   "来源平台要求验证": "The platform requires verification",
   "内容受 DRM 保护": "This content is DRM protected",
   "暂时不支持这个分享链接": "This share link is not supported",
-  "这条帖子没有可下载的图片或视频": "No downloadable images or videos in this post",
+  "未发现可下载的图片、动图或视频，请尝试其他链接。": "No downloadable photos, animations or videos found. Try another link.",
   "请粘贴完整的分享链接": "Paste the full share link",
   "暂时无法保存这种媒体格式": "This media format cannot be saved",
   "素材超过大小或数量上限": "This post exceeds the file size or item limit",

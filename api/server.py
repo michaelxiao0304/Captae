@@ -116,8 +116,10 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             row = self.get(db, job, owner)
             choices = json.loads(row["choices"])
-            allowed = [e["n"] for e in choices.get("entries", [])]
-            if not allowed or choices.get("album"):
+            allowed = [e["n"] for e in choices.get("entries", []) if e.get('kind') in ('image', 'video')]
+            if not allowed:
+                raise Failure('no_media')
+            if choices.get("album"):
                 allowed.append(0)
             if type(entry) is not int or entry not in allowed or quality not in ["", *[q["label"] for q in choices.get("qualities", [])]]:
                 raise Failure("bad_selection")

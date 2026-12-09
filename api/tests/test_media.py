@@ -37,6 +37,12 @@ class Album(unittest.TestCase):
         media = gallery_media(records, "https://x.com/example/status/42")
         self.assertEqual([m["kind"] for m in media], ["image", "video"])
 
+    def test_gallery_does_not_treat_audio_or_documents_as_photos(self):
+        records = [[3, 'https://pbs.twimg.com/item.' + ext, {'extension': ext}]
+                   for ext in ('mp3', 'pdf', 'html', 'gif', 'jpg', 'mp4')]
+        media = gallery_media(records, 'https://x.com/demo/status/42')
+        self.assertEqual([m['kind'] for m in media], ['image', 'image', 'video'])
+
     def test_bili_dynamic_and_xhs(self):
         data = {"modules": {"module_dynamic": {"major": {"draw": {"items": [{"src": "https://i0.hdslb.com/test.jpg"}]}}}}}
         self.assertEqual(bili_media(data)[0]["kind"], "image")

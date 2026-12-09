@@ -78,6 +78,61 @@ class Flow(unittest.TestCase):
                 source_url(url)
         self.assertIn("xsec_token=ab%2B", source_url("分享 https://www.xiaohongshu.com/explore/" + "a"*24 + "?xsec_token=ab%2B。"))
 
+    def test_empty_text_audio_and_cover_only_results_never_offer_downloads(self):
+        for index, info in enumerate(({}, {'title': 'text', 'media': [], 'entries': []},
+                {'title': 'audio', 'audio': 1000, 'duration': 12},
+                {'title': 'cover only', 'thumbnail': 'https://i0.hdslb.com/cover.jpg'},
+                {'media': [{'kind': 'audio', 'url': 'https://i0.hdslb.com/audio.mp3'}]},
+                {'choose': True, 'entries': []})):
+            with self.subTest(info=info):
+                job = self.call('POST', '/jobs', {'text': 'https://x.com/demo/status/123',
+                    'requestId': 'empty-result-' + str(index)}, self.alice)[1]
+                engine = Mock(); engine.probe.return_value = info
+                with patch('worker.make_previews') as previews:
+                    Worker(self.store, engine).step()
+                result = self.call('GET', '/jobs/' + job['id'], token=self.alice)[1]
+                self.assertEqual((result['state'], result['error']), ('failed', 'no_media'))
+                self.assertFalse(result.get('entries'))
+                self.assertFalse(result['files'])
+                self.assertNotEqual(self.call('POST', '/jobs/' + job['id'] + '/download', {}, self.alice)[0], 202)
+                previews.assert_not_called()
+                engine.download.assert_not_called()
+
+    def test_video_without_a_thumbnail_and_gif_are_still_downloadable(self):
+        for index, info in enumerate(({'height': 720, 'qualities': [{'label': '720p'}]},
+                {'_previews': {0: {'kind': 'video', 'url': 'https://video.twimg.com/v.mp4'}}},
+                {'_preview_file': '/fixture/sample.mp4'},
+                {'media': [{'kind': 'audio', 'url': 'https://pbs.twimg.com/a.mp3'},
+                           {'kind': 'image', 'url': 'https://pbs.twimg.com/p.gif'}]},
+                {'media': [{'kind': 'image', 'url': 'https://pbs.twimg.com/p.gif'}]})):
+            with self.subTest(info=info):
+                job = self.call('POST', '/jobs', {'text': 'https://x.com/demo/status/123',
+                    'requestId': 'present-result-' + str(index)}, self.alice)[1]
+                engine = Mock(); engine.probe.return_value = info
+                with patch('worker.make_previews') as previews:
+                    Worker(self.store, engine).step()
+                result = self.call('GET', '/jobs/' + job['id'], token=self.alice)[1]
+                self.assertEqual(result['state'], 'select')
+                self.assertEqual(len(result['entries']), 1)
+                self.assertNotIn('preview', result['entries'][0])
+                self.assertTrue(all(m['kind'] in ('image', 'video') for m in previews.call_args.args[0]['media']))
+
+    def test_an_old_empty_selection_cannot_be_queued_for_download(self):
+        job = self.create()[1]
+        for entries in ([], [{'n': 1, 'kind': 'audio'}]):
+            self.store.update(job['id'], state='select', choices=json.dumps({'entries': entries, 'album': True}))
+            status, body = self.call('POST', '/jobs/' + job['id'] + '/download', {}, self.alice)
+            self.assertEqual((status, body.get('error')), (400, 'no_media'))
+
+    def test_an_empty_download_does_not_become_ready(self):
+        job = self.create()[1]
+        self.store.update(job['id'], state='download_queued', media=json.dumps([
+            {'kind': 'image', 'url': 'https://i0.hdslb.com/p.gif'}]))
+        engine = Mock(); engine.album.return_value = []
+        Worker(self.store, engine).step()
+        result = self.call('GET', '/jobs/' + job['id'], token=self.alice)[1]
+        self.assertEqual((result['state'], result['error']), ('failed', 'no_media'))
+
     def test_low_disk_rejects_work_without_starting_download_tools(self):
         job = self.create()[1]
         engine = Mock()

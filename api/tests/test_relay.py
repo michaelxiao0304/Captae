@@ -61,7 +61,7 @@ class Routing(unittest.TestCase):
         local = self.create("https://www.bilibili.com/video/BV17x411w7KC", "domestic-1234")[1]
         self.assertEqual(self.create("https://www.bilibili.com/video/BV17x411w7KC")[1]["id"], remote["id"])
         engine = unittest.mock.Mock()
-        engine.probe.return_value = {"title": "local"}
+        engine.probe.return_value = {"title": "local", "height": 720}
         Worker(self.store, engine).step()
         self.assertEqual(call(self.app, "GET", "/jobs/" + local["id"], token=self.alice)[1]["state"], "select")
         self.assertEqual(call(self.app, "GET", "/jobs/" + remote["id"], token=self.alice)[1]["state"], "probe_queued")
@@ -91,6 +91,16 @@ class Routing(unittest.TestCase):
         RelayWorker(self.store, client).step()
         self.assertEqual(call(self.app, "GET", "/jobs", token=self.alice)[0], 200)
         self.assertEqual(call(self.app, "GET", "/jobs/" + remote["id"], token=self.alice)[1]["error"], "network")
+
+
+    def test_remote_no_media_remains_no_media_at_the_gateway(self):
+        remote = self.create('https://x.com/demo/status/123')[1]
+        client = unittest.mock.Mock()
+        client.create.return_value = {'id': 'b' * 32, 'state': 'failed', 'error': 'no_media'}
+        RelayWorker(self.store, client).step()
+        job = call(self.app, 'GET', '/jobs/' + remote['id'], token=self.alice)[1]
+        self.assertEqual((job['state'], job['error']), ('failed', 'no_media'))
+        self.assertFalse(job.get('entries'))
 
 
 class Delegation(unittest.TestCase):

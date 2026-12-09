@@ -19,7 +19,7 @@ function stateName(state) {
 function message(code) {
   const names = {
     need_login: t('来源平台要求登录'), need_verify: t('来源平台要求验证'), drm: t('内容受 DRM 保护'),
-    unsupported: t('暂时不支持这个分享链接'), no_media: t('这条帖子没有可下载的图片或视频'),
+    unsupported: t('暂时不支持这个分享链接'), no_media: t('未发现可下载的图片、动图或视频，请尝试其他链接。'),
     invalid_link: t('请粘贴完整的分享链接'), unsupported_media: t('暂时无法保存这种媒体格式'),
     too_large: t('素材超过大小或数量上限'), rate_limited: t('请求过于频繁，请稍后再试'),
     missing_server: t('请先配置服务端地址'), login_failed: t('微信登录失败，请重试'),
@@ -37,6 +37,13 @@ function message(code) {
   return names[code] || t('操作未完成，请稍后重试')
 }
 const pending = ['probe_queued', 'probing', 'download_queued', 'downloading']
+function displayJob(job) {
+  const items = job.state === 'select' ? job.entries : job.state === 'ready' ? job.files : null
+  if (['select', 'ready'].includes(job.state) && !(items || []).some(item => ['image', 'video'].includes(item.kind))) {
+    return { ...job, state: 'failed', error: 'no_media', entries: [], qualities: [], files: [] }
+  }
+  return job
+}
 
 Page({
   data: { text: '', jobs: [], current: null, entries: [], qualities: [], entry: 0, quality: 0,
@@ -57,13 +64,14 @@ Page({
     this.render(this.data.jobs)
   },
   render(jobs) {
-    const list = jobs.map(j => ({ ...j, label: stateName(j.state) }))
+    const list = jobs.map(displayJob).map(j => ({ ...j, label: j.error === 'no_media' ? message(j.error) : stateName(j.state) }))
     const current = list.find(j => j.id === this.currentId) || list[0] || null
     const entries = []
     const qualities = [{ label: this.data.l.best, value: '' }]
-    if (current) {
+    if (current && current.state === 'select') {
       if (current.album) entries.push({ n: 0, label: this.data.l.all })
       for (const e of current.entries || []) {
+        if (!['image', 'video'].includes(e.kind)) continue
         const type = e.kind === 'image' ? this.data.l.image : this.data.l.video
         entries.push({ n: e.n, label: e.title || (type + ' ' + e.n) })
       }
@@ -100,7 +108,7 @@ Page({
     await this.action('/jobs', { text: this.data.text, requestId: this.pendingRequest }, true)
   },
   async prepare() {
-    if (!this.data.current || this.data.busy) return
+    if (this.data.current?.state !== 'select' || !this.data.entries.length || this.data.busy) return
     const choice = this.data.entries[this.data.entry]
     await this.action('/jobs/' + this.currentId + '/download',
       { entry: choice ? choice.n : 0, quality: this.data.qualities[this.data.quality].value }, false)
@@ -118,7 +126,7 @@ Page({
   },
   async save() {
     const job = this.data.current
-    if (!job || this.data.saving) return
+    if (!job || job.state !== 'ready' || !job.files?.length || this.data.saving) return
     this.setData({ saving: this.data.l.saving, error: '', denied: false, saved: false })
     try {
       if (wx.requirePrivacyAuthorize) await new Promise((success, fail) => wx.requirePrivacyAuthorize({ success, fail }))
@@ -126,6 +134,7 @@ Page({
       this.savedIndices = this.savedIndices || {}
       const done = this.savedIndices[job.id] || (this.savedIndices[job.id] = {})
       for (let i = 0; i < job.files.length; i++) {
+        if (!['image', 'video'].includes(job.files[i].kind)) continue
         if (done[i]) continue
         this.setData({ saving: this.data.l.saving + ' ' + (i + 1) + '/' + job.files.length })
         await this.api.save(job.id, i, job.files[i].kind)

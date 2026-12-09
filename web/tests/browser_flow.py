@@ -83,6 +83,19 @@ async def main():
             await page.route('**/api/jobs', lambda route: route.abort('internetdisconnected'))
             await page.get_by_role('button',name='刷新',exact=True).click()
             await page.get_by_text('网络连接失败，请重试。',exact=True).wait_for(timeout=5000)
+            # Old/incomplete responses cannot fabricate a video or offer an empty download.
+            empty_page = await browser.new_page(locale='zh-CN')
+            fixture = {}
+            await empty_page.route('**/captae/api/**',lambda route: route.fulfill(
+                status=200,content_type='application/json',body=json.dumps({'jobs':[fixture]})))
+            for fixture in ({'id':'empty','state':'select','entries':[],'album':True},
+                            {'id':'empty','state':'ready','files':[]},
+                            {'id':'empty','state':'select','entries':[{'n':1,'kind':'audio'}]},
+                            {'id':'empty','state':'failed','error':'no_media'}):
+                await empty_page.goto('http://127.0.0.1:8791/captae/')
+                await empty_page.locator('#result').get_by_text('未发现可下载的图片、动图或视频，请尝试其他链接。',exact=True).wait_for(timeout=5000)
+                assert await empty_page.locator('#result .media-choice, #result .file, #result button, #result a, #result select').count() == 0
+            await empty_page.close()
             # Phone layout and saving: test the UI with iPhone and Android user agents.
             for device, agent in [('ios', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile Safari/604.1'), ('android', 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36')]:
                 context = await browser.new_context(locale='zh-CN', user_agent=agent, viewport={'width':390,'height':844}, is_mobile=True, has_touch=True)

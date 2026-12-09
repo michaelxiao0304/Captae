@@ -25,7 +25,7 @@ export default {
   "暂时无法解析这个链接，可能受来源平台限制。": "Cannot read this link. The source may restrict access.",
   "帖子已失效或不可访问。": "This post is no longer available or cannot be accessed.",
   "请粘贴完整的分享链接。": "Paste the complete share link.",
-  "没有找到可下载的图片或视频。": "No downloadable images or videos found.",
+  "未发现可下载的图片、动图或视频，请尝试其他链接。": "No downloadable photos, animations or videos found. Try another link.",
   "素材超过 48 项或 190 MiB 上限。": "This exceeds the limit of 48 items or 190 MiB.",
   "请求过于频繁，请稍后重试。": "Too many requests. Try again later.",
   "服务繁忙，请稍后重试。": "The service is busy. Try again later.",

@@ -374,19 +374,25 @@ class Worker:
                 url = resolve_short(job["url"])
                 info = self.engine.probe(url, directory)
                 entries = [{"n": e["n"], "title": e["title"], "kind": "video",
-                            "thumbnail": e.get('thumbnail') or e.get('thumb')} for e in info.get("entries", [])]
+                            "thumbnail": e.get('thumbnail') or e.get('thumb')} for e in info.get("entries", [])
+                           if e.get('kind', 'video') == 'video']
                 qualities = [{"label": q["label"], "bytes": q.get("bytes")} for q in info.get("qualities", [])
                              if re.fullmatch(r"[0-9]{2,5}p", q["label"])]
-                media = info.get("media", [])
+                media = [m for m in info.get("media", []) if m.get('kind') in ('image', 'video') and m.get('url')]
                 if media:
                     entries = [{"n": n, "kind": m["kind"]} for n, m in enumerate(media, 1)]
                 if info.get("isLive") or (info.get("choose") and not entries):
                     raise Failure("live" if info.get("isLive") else "no_media")
                 if not entries:
+                    # A title, thumbnail or duration alone does not establish a video.
+                    video = (qualities or info.get('height') or info.get('_preview_file') or
+                             any(p.get('kind') == 'video' and p.get('url') for p in info.get('_previews', {}).values()))
+                    if not video:
+                        raise Failure('no_media')
                     entries = [{"n": 0, "kind": "video"}]
                 if len(entries) > 48:
                     raise Failure('too_large')
-                make_previews(info, entries, url, directory, run_command)
+                make_previews({**info, 'media': media}, entries, url, directory, run_command)
                 self.store.update(job["id"], state="select", url=url, title=info.get("title") or urlsplit(url).hostname,
                                   choices=json.dumps({"entries": entries, "qualities": qualities, "album": bool(media)}),
                                   media=json.dumps(media))
@@ -397,6 +403,8 @@ class Worker:
                 else:
                     self.engine.download(job["url"], directory, job["entry"], job["quality"])
                     files = [{"name": "video.mp4", "kind": "video", "mime": "video/mp4"}]
+                if not files or any(f.get('kind') not in ('image', 'video') for f in files):
+                    raise Failure('no_media')
                 selected = [e['n'] for e in json.loads(job['choices']).get('entries', [])
                             if not job['entry'] or e['n'] == job['entry']]
                 for file, n in zip(files, selected):
