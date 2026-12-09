@@ -34,3 +34,7 @@ uv run --with playwright python web/tests/browser_flow.py
 本次尺寸与名称调整先通过新增布局断言复现 768 像素窗口的侧栏挤压，再调整断点、宽屏上限与键盘焦点。完整浏览器回归通过，已查看 1440 像素电脑与手机截图；另外验证英文标题在 320 像素下无横向溢出、小程序初始标题及 `onLoad` 设置的中英文导航标题。13 项 Node 测试、JS 语法、i18n、TypeScript 和演示构建通过。仅前端变更，未重复执行无改动的下载引擎回归。
 
 无媒体结果回归：先复现空解析自动补视频、音频/文档被当成图片、空文件任务进入 ready 等问题，再修正。API 覆盖空结果、仅标题/封面/音频、空列表、旧空任务拒绝下载、AWS 的 `no_media` 保留、GIF 与无缩略图视频不被误拒；网页和小程序验证空结果只显示明确提示，不出现素材选择或下载/保存入口。最终本机与两台服务器各 49 项 Python 测试（48 通过，1 项原有真实 CLI 开关未启用而跳过）、14 项 Node 测试、完整浏览器回归、i18n、JS 语法、TypeScript 和演示构建通过。另用 AWS 独立目录的真实引擎读取 X `jack/status/20`，确认为 `failed/no_media`、无下载条目。
+
+收费回归新增 `web/tests/billing_flow.py`：先以 `CAPTAE_BILLING_FIXTURE=1` 启动原回环 fixture（仅此隔离服务使用测试密码 `fixture-admin`），再执行 `uv run --with playwright python web/tests/billing_flow.py`。不能与 `browser_flow.py` 共用一个 fixture 并行运行，因为收费开关是全局状态；顺序运行，测试结束恢复关闭。覆盖管理登录、生成/绑定/消费 token、空结果不消费、重复使用拒绝、收费关闭、退出失效及 390/768/1440 布局。真实生产初始密码不在 fixture 内；fixture 不支持任何生产付款放行。
+
+本次三处 Python 各 80 项（79 通过、1 项原有可选测试跳过）；Node 16 项、免费浏览器完整流程及收费浏览器流程均通过。支付仅用本地测试密钥和加密回调验证验签/解密/金额/身份/幂等，真实微信商户支付待开通后验收。公网样例、部署、文件与原站点校验见 `api/deploy/OPERATIONS.md`。

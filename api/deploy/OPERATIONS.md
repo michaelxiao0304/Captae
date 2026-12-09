@@ -214,3 +214,17 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 1. 核实 `techsync.cn` 的网站备案已接入阿里云，而不只是域名注册/实名认证或其他接入商的备案。阿里云给出了 [已备案仍被阻断的排查说明](https://help.aliyun.com/zh/icp-filing/basic-icp-service/support/web-site-suddenly-appeared-for-the-record-to-block-or-hang-and-so-on-and-so-forth)。阻断解除后重新验收公网 HTTPS 和证书自动续期。
 2. 同一组 `WECHAT_APP_ID`、`WECHAT_APP_SECRET` 已配置到两台服务器，此前已在 AWS 通过官方接口校验。重新编译小程序，验证经阿里云的真实微信登录；后续如重置 AppSecret，按上文同时更新两台配置。未向公网启用模拟登录。
 3. 微信公众平台中，将 `https://techsync.cn` 同时加入 request 与 downloadFile 合法域名。开发者工具重新编译，随后使用体验版测试真机登录、图片与视频保存。
+
+## 收费控制台与 token（billing-9f3a7f7）
+
+- 两端当前发布：`/opt/captae/releases/billing-9f3a7f7`，源码提交 `9f3a7f7`。61 个已跟踪发布文件逐个 SHA-256 校验后切换 `current`；服务 active，检查时 NRestarts=0。收费初始值并经管理接口复核为 `false`，金额 50 分，微信支付未配置。
+- 阿里云新增独立 `/etc/captae/billing.env`（root:root 0600，只有管理员加盐密码哈希）和 `/etc/systemd/system/captae-api.service.d/billing.conf`（可选加载 billing/payment 环境文件）。用户名 `admin`，初始密码按维护者指定配置，未写入仓库或日志。没有创建商户密钥、没有模拟付款或实际扣款。
+- 原 Captae 虚拟环境增加 cryptography 51.0.1 / cffi 2.1.1 / pycparser 3.12；阿里云没有 pip/ensurepip，使用 AWS 从 PyPI 下载的官方 wheel 离线安装到该虚拟环境，没有安装系统 Python 包。gallery-dl、yt-dlp、FFmpeg、Captae CLI 保持原版本。
+- 新代码关闭 AWS 直接 `/v1/session`（实测 403），原 bearer 身份也被拒绝；阿里云委托访问正常。B 站/小红书继续阿里云本地，X/Instagram/Threads 继续 AWS。
+- 本机和两端服务器各运行 80 项 Python 检查，79 通过、1 项原有真实 CLI opt-in 跳过；包括真实回环双服务收费路径。16 项 Node 检查、独立运行的收费与免费浏览器回归、i18n、TypeScript 和演示构建通过。微信真实支付未测试，商户待开通。
+- 公网实测 8 个任务：B 站视频、小红书 9 图和台球视频、Threads 18 图、X 视频、Instagram Reel、B 站 GIF 都成功解析且预览可访问；X `jack/status/20` 返回 `no_media`。B 站 GIF 实际文件 3,996,983 字节，Threads 首图 1,833,100 字节，下载任务 ready 且 Range 0–1023 返回 206。使用的链接见此前样例清单。本次 8 个阿里任务和对应 4 个 AWS 委托任务及测试媒体精确清理，未触及其他用户任务。
+- 管理台通过本机 SSH 隧道实测：初始账号登录、读到收费关闭/支付未配置、生成 1 个测试 token 并立即撤销、退出后 401。控制台留有该条标注 `Deployment verification (revoked)` 的审计记录，没有删除账本。公开 HTTP 管理接口返回 403 `https_required`，前端也在发密码前阻止公网 HTTP；网页仍 200，原 IP 首页仍 302。
+- 已建立临时本机管理入口 `http://127.0.0.1:8792/captae/admin/`。隧道失效后按 `api/BILLING.md` 的 SSH 命令重建。域名 `https://techsync.cn/captae/` 当前公网 TLS 连接仍失败，不能把当前发布当作域名接入或微信支付上线完成。
+- 对账 timer 模板已随代码提供，商户未开通时**尚未启用**。启用真实收款前必须配置商户/回调、启用对账、核实类目和 iOS 支付方式，并完成真机验收及退款流程。
+- 两端 `/opt/captae/rollback/billing-9f3a7f7/previous-release` 保存上一发布目录；`jobs-before-billing.sqlite3` 是停服务后用 SQLite backup API 生成的 0600 一致性备份。表结构为增量新增，未删除原数据。当前收费从未开启，可以回退到 `no-media-5bafb22`；**开启收费后不可裸退旧鉴权代码或恢复旧账本覆盖新交易**，须保留收费校验并前向修复。
+- 阿里云原 5 个文件哈希与部署前完全一致：default、secretchat-http.conf、secretchat-https.conf、ip.crt、ip.key。未修改 Nginx、原应用或证书。
