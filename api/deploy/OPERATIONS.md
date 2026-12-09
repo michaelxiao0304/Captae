@@ -49,7 +49,7 @@ AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 
 
 ## 双机服务与维护
 
-两台服务器当前共用代码 `/opt/captae/releases/web-mobile-20261210-v2/api`，静态页面在同版本的 `web/`，`/opt/captae/current` 指向该版本；此前的版本保留供回滚。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
+阿里云当前版本为 `/opt/captae/releases/web-responsive-bd3e223`，AWS 为 `/opt/captae/releases/web-mobile-20261210-v2`；各自 `/opt/captae/current` 指向对应版本，API 源码相同，网页静态文件在版本的 `web/` 目录。此前版本保留供回滚。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
 
 | 配置 | 阿里云 | AWS |
 | --- | --- | --- |
@@ -189,6 +189,14 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 - 通过公网入口提交真实链接，读取阶段小红书图文获得 9 张缩略图、Threads 获得 18 张；B 站 `BV17x411w7KC?p=2`、小红书 `Au1tvQAYH80`、X `historyinmemes/status/1790637656616943991`、Instagram `Chunk8-jurw` 均获得视频首帧。六类样例均在服务端完成正式下载，文件接口返回正确 MIME、总长度和 `206 bytes 0-1023`；Instagram 首帧补充部署后再次通过完整链路。此轮按已记录 ID 清理阿里云 7 个、AWS 4 个验收任务及对应文件、测试会话，保留其他用户数据。
 
 回滚：`/opt/captae/rollback/web-mobile-20261210-v2/previous-release` 指向本次首轮版本，首轮的 `/opt/captae/rollback/web-mobile-20261210/previous-release` 指向此前 `sources-20261208`。需要撤销全部手机适配时，等待任务结束，将 `current` 恢复为后者，再重启两台 Captae 服务；不回滚数据库、不删除用户任务、不改 Nginx 或原应用。旧任务没有预览时需重新读取分享链接，才会生成新缩略图。
+
+## 网页尺寸兼容与「多媒体助手」名称
+
+1. 复现 768 像素窗口的素材区被侧栏挤压，改为 960 像素以内上下布局、宽屏居中限宽 1200 像素；保留手机双列缩略图和触控尺寸，增加桌面悬停反馈、单选组 Tab/方向键、画质焦点与 Esc 返回，弹层关闭按钮在滚动时保持可达。
+2. 网页标签页与页眉、小程序默认导航和页面名称统一为「多媒体助手」，英文为 `Multimedia Assistant`。小程序移除重复的页面导航标题，运行时跟随界面语言；未改 AppID、开发工具配置、API 或下载逻辑。
+3. 完整 Chrome 测试覆盖 320–1920 像素、手机横屏、鼠标/键盘与原保存流程，查看了桌面和手机截图。13 项 Node 测试、i18n、JS 语法、TypeScript、演示构建通过；额外核对小程序中英文导航标题和英文窄屏。未安装 WebKit 测试引擎，不宣称 Safari 真机验收。
+4. 代码 `bd3e223` 上传到阿里云独立版本 `web-responsive-bd3e223`；激活前逐文件核对哈希、确认 API 源码与旧版一致且无进行中任务，仅重启 `captae-api`。公网页面及三份改动静态资源与本地哈希一致，标题与多尺寸布局验证通过；该公网 UI 验证拦截业务请求，未产生生产任务/会话。原站点与证书五项哈希不变，三个 Captae 服务均 active、无异常重启。AWS 无网页入口，此次未变更。
+5. 回滚只需将阿里云 `current` 恢复到 `/opt/captae/rollback/web-responsive-bd3e223/previous-release` 记录的路径，再重启 `captae-api`；不调整 Nginx、环境或数据库。小程序改名在重新编译后生效，此次没有上传或发布新小程序版本。
 
 ## 维护者后续配置
 
