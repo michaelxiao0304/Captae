@@ -49,7 +49,7 @@ AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 
 
 ## 双机服务与维护
 
-两台服务器当前共用代码 `/opt/captae/releases/sources-20261208/api`，静态页面在同版本的 `web/`，`/opt/captae/current` 指向该版本；此前的 `web-20261208` 和 `routing-20261202` 保留供回滚。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
+两台服务器当前共用代码 `/opt/captae/releases/web-mobile-20261210-v2/api`，静态页面在同版本的 `web/`，`/opt/captae/current` 指向该版本；此前的版本保留供回滚。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
 
 | 配置 | 阿里云 | AWS |
 | --- | --- | --- |
@@ -169,6 +169,26 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 | X `historyinmemes/status/1790637656616943991` | MP4 1,406,440 字节，728 × 720，H.264 + AAC |
 
 这些结果证明上述公开样例通过，不代表会员、私密、已删除内容或所有清晰度均可获取。小程序真机保存、备案及正式 HTTPS 的待办仍见上线清单。
+
+## 网页手机适配、素材预览与保存
+
+当前代码版本 `2bee820`，两台服务器均使用 `/opt/captae/releases/web-mobile-20261210-v2`。沿用 `/captae/` 入口与既有平台分流，小程序接口保持兼容。
+
+变更及复用范围：
+
+1. `web/` 改为读取后展示缩略图选择，视频在点击下载时才选择画质；增加手机安全区、紧凑布局、触控按钮和保存弹层，未新增 UI 库或运行依赖。
+2. `api/worker.py`、`media.py`、`bilibili.py` 传递解析器已有的私有预览信息；新增 `previews.py`，复用 FFmpeg 抽帧与原 CLI 的 `--sample`。图片与首帧仅生成临时 JPEG，不改变原素材下载格式。预览失败会回退封面或提示不可预览，不中止正式下载。
+3. `server.py`、`relay.py`、`browser.py` 增加归属鉴权后的预览读取；新增 `files.py` 支持单段 Range，海外文件继续由 AWS 经阿里云流式回传。ZIP 内部请求去掉 Range，避免把部分文件放入压缩包。原 Rust、CLI 二进制、下载器版本、Nginx、systemd 配置、密钥和证书均未修改。
+4. 手机可信 HTTPS 且支持文件分享时，准备当前单个文件后由用户再次点击调起系统菜单。HTTP IP 提供原图长按、原生视频打开及普通下载入口。网页不能强制保存到相册，分享完成只提示用户确认结果；PC 沿用浏览器默认下载位置。真实手机系统相册行为尚待用户在 iOS/安卓上确认。
+
+验证和部署：
+
+- 先编写预览、Range、移动保存行为的失败测试，再实现功能。本机与两台服务器各运行 43 项 Python 回归：42 项通过，1 项原有真实 CLI 测试因未开启开关而跳过。真实 CLI 另在 AWS 独立临时目录成功取到 Instagram 样片并抽出首帧。13 项 Node 测试、JS 语法、i18n、TypeScript、演示构建和完整 Chrome 浏览器回归均通过。
+- 浏览器回归覆盖 320/375/390/430 像素视口、图片/GIF/视频缩略图、下载时选择画质、ZIP、手机保存弹层和 Range 视频 metadata。系统分享使用注入适配器验证调用时序及取消，不能替代真实 iOS/安卓相册验收；详见 `web/TESTING.md`。
+- 新代码先上传独立版本目录，核对文件哈希、运行测试并确认无进行中任务，再切换 `current`。只重启 Captae 服务，两台服务均 active、`NRestarts=0`。阿里云原首页仍返回 302，`/captae/` 返回 200；原 IP 站点、secretchat 两个片段和 IP 证书/私钥共五项 SHA-256 与本次变更前一致。
+- 通过公网入口提交真实链接，读取阶段小红书图文获得 9 张缩略图、Threads 获得 18 张；B 站 `BV17x411w7KC?p=2`、小红书 `Au1tvQAYH80`、X `historyinmemes/status/1790637656616943991`、Instagram `Chunk8-jurw` 均获得视频首帧。六类样例均在服务端完成正式下载，文件接口返回正确 MIME、总长度和 `206 bytes 0-1023`；Instagram 首帧补充部署后再次通过完整链路。此轮按已记录 ID 清理阿里云 7 个、AWS 4 个验收任务及对应文件、测试会话，保留其他用户数据。
+
+回滚：`/opt/captae/rollback/web-mobile-20261210-v2/previous-release` 指向本次首轮版本，首轮的 `/opt/captae/rollback/web-mobile-20261210/previous-release` 指向此前 `sources-20261208`。需要撤销全部手机适配时，等待任务结束，将 `current` 恢复为后者，再重启两台 Captae 服务；不回滚数据库、不删除用户任务、不改 Nginx 或原应用。旧任务没有预览时需重新读取分享链接，才会生成新缩略图。
 
 ## 维护者后续配置
 
