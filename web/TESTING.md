@@ -23,7 +23,7 @@ uv run --with playwright python web/tests/browser_flow.py
 
 非 macOS 或 Chrome 不在默认路径时用 `CHROME_BIN` 指定浏览器可执行文件。脚本使用独立无界面浏览器，不读取用户的浏览器登录状态。测试结束后 Ctrl-C 停止素材服务，临时数据目录随之删除。
 
-覆盖：读取后即出现图片/GIF/视频首帧缩略图，选择前不显示清晰度，点击下载后弹出画质选择；整组 ZIP 解包、GIF 原始帧与音视频轨、320/375/390/430/768/844/1024/1440/1920 像素视口及输入框字号、刷新保留会话、旧轮询结果与新任务并发、断网提示。宽屏核对任务侧栏并排，960 像素以内上下排列；验证方向键切换、素材组单个 Tab 停靠点、画质框初始焦点、Esc 关闭及焦点返回，以及手机横屏弹窗不超出屏幕。网页标题和页眉检查为「多媒体助手」。Python 测试额外覆盖跨用户缩略图/文件/ZIP 隔离、国内与 AWS 预览转发、Range 部分读取、同源限制、原微信接口鉴权及真实 GIF 字节保留。
+覆盖：读取后即出现图片/GIF/视频首帧缩略图，选择前不显示清晰度，点击下载后弹出画质选择；整组 ZIP 解包、GIF 原始帧与音视频轨、320/375/390/430/768/844/1024/1440/1920 像素视口及输入框字号、刷新保留会话、旧轮询结果与新任务并发、断网提示。宽屏核对任务侧栏并排，960 像素以内上下排列；验证方向键移动焦点、空格切换勾选、画质框初始焦点、Esc 关闭及焦点返回，以及手机横屏弹窗不超出屏幕。网页标题和页眉检查为「多媒体助手」。Python 测试额外覆盖跨用户缩略图/文件/ZIP 隔离、国内与 AWS 预览转发、Range 部分读取、同源限制、原微信接口鉴权及真实 GIF 字节保留。
 
 使用 Chrome 的 iPhone/Android UA 与移动视口验证保存弹层、HTTP/无分享能力时的原图及视频打开入口、原生视频 metadata 读取；对系统分享 API 注入测试适配器，验证准备文件后的二次点击以及取消不误报成功。该注入不能证明真实 iOS/安卓系统的相册菜单或最终落盘行为；这些需在真机上手动确认。截图输出到 `/tmp/captae-ios-gallery.png`、`/tmp/captae-android-gallery.png` 和对应 `*-save.png`。
 
@@ -38,3 +38,7 @@ uv run --with playwright python web/tests/browser_flow.py
 收费回归新增 `web/tests/billing_flow.py`：先以 `CAPTAE_BILLING_FIXTURE=1` 启动原回环 fixture（仅此隔离服务使用测试密码 `fixture-admin`），再执行 `uv run --with playwright python web/tests/billing_flow.py`。不能与 `browser_flow.py` 共用一个 fixture 并行运行，因为收费开关是全局状态；顺序运行，测试结束恢复关闭。覆盖管理登录、生成/绑定/消费 token、空结果不消费、重复使用拒绝、收费关闭、退出失效及 390/768/1440 布局。真实生产初始密码不在 fixture 内；fixture 不支持任何生产付款放行。
 
 本次三处 Python 各 80 项（79 通过、1 项原有可选测试跳过）；Node 16 项、免费浏览器完整流程及收费浏览器流程均通过。支付仅用本地测试密钥和加密回调验证验签/解密/金额/身份/幂等，真实微信商户支付待开通后验收。公网样例、部署、文件与原站点校验见 `api/deploy/OPERATIONS.md`。
+
+缩略图多选与原位保存回归：另顺序执行 `uv run --with playwright python web/tests/selection_flow.py`。验证取消/多选、下载第 1 和 3 项后再下载第 2 项、稳定的文件索引、已下载项不能再选择但可以重复保存、ZIP 仅含已完成项、刷新恢复及手机图片/视频保存界面。保存图片 DOM 引用并统计预览请求，断言选择和下载完成都不会重新挂载或请求缩略图。截图为 `/tmp/captae-batch-desktop.png` 和 `/tmp/captae-batch-mobile.png`。
+
+此轮本机及两台服务器各 87 项 Python（86 通过，1 项原有可选真实 CLI 测试跳过）；17 项 Node、上述三个浏览器流程、i18n、JS 语法、TypeScript 和演示构建通过。国内/海外真实分批下载记录见 `api/deploy/OPERATIONS.md`，不能以浏览器模拟结果宣称真机相册落盘已验收。

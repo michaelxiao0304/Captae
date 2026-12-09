@@ -228,3 +228,11 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 - 对账 timer 模板已随代码提供，商户未开通时**尚未启用**。启用真实收款前必须配置商户/回调、启用对账、核实类目和 iOS 支付方式，并完成真机验收及退款流程。
 - 两端 `/opt/captae/rollback/billing-9f3a7f7/previous-release` 保存上一发布目录；`jobs-before-billing.sqlite3` 是停服务后用 SQLite backup API 生成的 0600 一致性备份。表结构为增量新增，未删除原数据。当前收费从未开启，可以回退到 `no-media-5bafb22`；**开启收费后不可裸退旧鉴权代码或恢复旧账本覆盖新交易**，须保留收费校验并前向修复。
 - 阿里云原 5 个文件哈希与部署前完全一致：default、secretchat-http.conf、secretchat-https.conf、ip.crt、ip.key。未修改 Nginx、原应用或证书。
+
+## 缩略图多选与分批下载（batches-d3535a1）
+
+- 两端发布目录 `/opt/captae/releases/batches-d3535a1`，源码 `d3535a1db8fa772d7153ff716ad96ed22a992e79`。66 个已跟踪文件逐个 SHA-256 校验；各自在隔离目录完成 87 项 Python 检查（86 通过，1 项原有 opt-in 跳过）。确认无活动任务后先切换 AWS，再切换阿里云。
+- 仅切换 Captae 代码并重启自身 API/worker/relay。新增 jobs 的 `download_entries` / `download_errors` 字段；小程序旧 `entry` 参数保持兼容。现有引擎、依赖版本、凭据、计费开关和站点配置未修改。最终服务 active，NRestarts=0；公网前端五个改动资产与本机源码逐字节一致。原首页仍 302，原五个配置/证书哈希一致；AWS HTTPS 独立登录仍 403。
+- 公网小红书 `https://xhslink.cn/o/6viyRBxisPX`（9 图，阿里云本地）和 Threads `https://www.threads.com/share/BBpup13JAV`（18 图，经 AWS）：两者先下 `[1,3]`，再下 `[2]`，最终文件顺序均为 `1.jpg, 3.jpg, 2.jpg`。第二批进行中第一张仍可 Range 下载，前后字节一致；原缩略图字节不变；重复提交已完成三项保持 ready 且不产生新文件。ZIP 完整性校验通过，包含上述三项。
+- 实测保持生产收费关闭，未发起支付或消费 token。精确清理 3 个阿里云测试任务（包含一次测试脚本传错画质的解析任务）及对应 1 个 AWS 委托任务、文件与测试会话；未清理用户任务、账本或管理员审计。测试脚本已改用接口约定的空字符串表示自动清晰度。
+- 启动后用接口、资源和 systemd 状态检查可用性；服务没有 `/health` 公共健康端点，其 401 不作为故障。两端 `/opt/captae/rollback/batches-d3535a1/previous-release` 指向 `billing-9f3a7f7`，停服务时用 SQLite backup API 生成 `jobs-before-batches.sqlite3`（0600）。需要回退时先等待任务完成，只恢复代码指向，不恢复旧数据库覆盖新交易；旧版不支持继续分批选择，但保留收费校验。
