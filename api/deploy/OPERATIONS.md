@@ -49,7 +49,7 @@ AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 
 
 ## 双机服务与维护
 
-阿里云当前版本为 `/opt/captae/releases/web-responsive-bd3e223`，AWS 为 `/opt/captae/releases/web-mobile-20261210-v2`；各自 `/opt/captae/current` 指向对应版本，API 源码相同，网页静态文件在版本的 `web/` 目录。此前版本保留供回滚。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
+两台服务器当前版本均为 `/opt/captae/releases/no-media-5bafb22`，`/opt/captae/current` 指向该版本，网页静态文件在版本的 `web/` 目录。此前版本保留供回滚。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
 
 | 配置 | 阿里云 | AWS |
 | --- | --- | --- |
@@ -197,6 +197,15 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 3. 完整 Chrome 测试覆盖 320–1920 像素、手机横屏、鼠标/键盘与原保存流程，查看了桌面和手机截图。13 项 Node 测试、i18n、JS 语法、TypeScript、演示构建通过；额外核对小程序中英文导航标题和英文窄屏。未安装 WebKit 测试引擎，不宣称 Safari 真机验收。
 4. 代码 `bd3e223` 上传到阿里云独立版本 `web-responsive-bd3e223`；激活前逐文件核对哈希、确认 API 源码与旧版一致且无进行中任务，仅重启 `captae-api`。公网页面及三份改动静态资源与本地哈希一致，标题与多尺寸布局验证通过；该公网 UI 验证拦截业务请求，未产生生产任务/会话。原站点与证书五项哈希不变，三个 Captae 服务均 active、无异常重启。AWS 无网页入口，此次未变更。
 5. 回滚只需将阿里云 `current` 恢复到 `/opt/captae/rollback/web-responsive-bd3e223/previous-release` 记录的路径，再重启 `captae-api`；不调整 Nginx、环境或数据库。小程序改名在重新编译后生效，此次没有上传或发布新小程序版本。
+
+## 无图片或视频时的处理
+
+1. 先用失败测试复现：空解析结果自动补为单视频、音频/文档 URL 被当成图片、空文件列表仍标为 ready，以及旧空任务可继续排入下载队列。`worker.py` 改为要求视频证据或明确的图片/视频素材；`media.py` 按媒体扩展名（含 URL 的格式参数）区分图片和视频，其他文件不按图片处理；`server.py` 拒绝空/非图片视频选择。未修改 Rust、CLI 或外部下载器。
+2. 网页和小程序都将空 select/ready 结果显示为 `no_media`，去掉虚构的视频卡片、素材选择与下载/保存按钮；小程序的准备/保存方法也拒绝非对应状态。统一提示「未发现可下载的图片、动图或视频，请尝试其他链接。」。正常视频缺少缩略图、GIF/静态图片以及混合素材不被误拒，网络/登录等具体错误仍保留。
+3. 本机与两台服务器各运行 49 项 Python 回归，48 通过、1 项原真实 CLI 开关测试跳过；14 项 Node、完整 Chrome、i18n、JS 语法、TypeScript 与演示构建通过。新增网页测试直接断言空结果没有素材卡片、选择框或下载链接；小程序验证空状态不发起下载或保存。AWS 独立临时目录运行真实引擎确认 X `jack/status/20` 返回 `failed/no_media`，没有下载条目。
+4. 候选版本先校验哈希并通过回归，确认没有进行中任务后先更新 AWS、再更新阿里云，只切换 Captae 版本并重启自身服务。两端 `REVISION` 为 `5bafb2235ee224b74f2cce27112d70353716ea33`，均 active、无异常重启；Nginx、systemd 配置、证书及凭据未改动。
+5. 公网读取八条样例：纯文字 X 返回 `no_media` 且无条目/文件；B 站第二分 P、B 站 GIF 所在动态、小红书图文和视频、X 视频、Instagram Reel、Threads 图集均能正常选择素材并取得预览。此次实网验证针对读取阶段，未重复进行完整文件下载；正式下载流程由本地回归及此前实测覆盖。公网前端文件哈希与本次源码一致。按已记录 ID 清理阿里云 8 个、AWS 4 个测试任务及其文件、测试会话，其他用户数据保留。
+6. 回滚路径在两端 `/opt/captae/rollback/no-media-5bafb22/previous-release`，分别记录各自上一版本。等待任务完成后恢复 `current` 并重启 Captae 服务即可，不回滚数据库或原站点。小程序代码已更新，需重新编译或发布新版本后生效。
 
 ## 维护者后续配置
 
