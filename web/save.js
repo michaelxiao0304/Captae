@@ -22,16 +22,32 @@ export function imageFiles(job, entries) {
     .filter(({ file }) => file.kind === 'image' && (!entries || entries.includes(file.entry)))
 }
 
-export function imageArchiveUrl(job, images) {
-  return './api/jobs/' + job.id + '/archive?images=' + images.map(({ file }) => file.entry).join(',')
+export function imageFileUrl(job, image) {
+  return './api/jobs/' + job.id + '/files/' + image.index
 }
 
-// Keep mobile memory bounded. Larger originals remain available in the server ZIP.
+export function imageDownloadLink(job, image) {
+  const link = document.createElement('a')
+  link.href = imageFileUrl(job, image)
+  link.download = 'captae-' + job.id.slice(0, 8) + '-' + image.file.name
+  return link
+}
+
+// Native downloads keep files separate and avoid buffering every image in browser memory.
+// This starts requests; the browser may ask to allow multiple downloads. It cannot confirm disk writes.
+export function downloadImages(job, images) {
+  for (const image of images) {
+    const link = imageDownloadLink(job, image)
+    document.body.append(link); link.click(); link.remove()
+  }
+}
+
+// Keep mobile sharing memory bounded. Larger originals can still be downloaded individually.
 export async function loadImageFiles(job, images, { signal, progress = () => {}, fetcher = fetch, maxBytes = 64 * 1024 * 1024 } = {}) {
   const files = []
   let bytes = 0
   for (const { file, index } of images) {
-    const response = await fetcher('./api/jobs/' + job.id + '/files/' + index + '?inline=1', { credentials: 'same-origin', signal })
+    const response = await fetcher(imageFileUrl(job, { index }) + '?inline=1', { credentials: 'same-origin', signal })
     if (!response.ok || response.headers.get('Content-Type')?.split(';')[0] !== file.mime) throw new Error('network')
     if (bytes + Number(response.headers.get('Content-Length') || 0) > maxBytes) {
       await response.body?.cancel(); throw new Error('too_large')

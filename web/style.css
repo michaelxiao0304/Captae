@@ -37,3 +37,5 @@ input:focus-visible { outline: 2px solid #007aff; outline-offset: 2px; }
 .media-choice[data-state=pending] { opacity: 1; cursor: progress; }
 .media-choice .selected-mark { top: 8px; bottom: auto; width: 24px; height: 24px; border-radius: 50%; background: white; text-align: center; line-height: 24px; }
 .selection .actions { align-items: center; }
+.image-file-list summary { cursor: pointer; padding: 12px 0; min-height: 44px; }
+.image-file-links { display: grid; gap: 8px; }

@@ -1,5 +1,6 @@
 """Real local media, simulated system sharing: batch originals without changing video flow."""
-import asyncio, io, os, zipfile
+import asyncio, os
+from pathlib import Path
 from playwright.async_api import async_playwright
 
 BASE = os.environ.get('CAPTAE_IMAGE_TEST_BASE', 'http://127.0.0.1:8791')
@@ -13,9 +14,21 @@ async def select(page, entries):
     for n in entries: await page.locator(f'.media-choice[data-entry="{n}"]').click()
     await page.get_by_role('button', name='下载所选素材', exact=False).click()
 
+async def downloads(page, trigger, count):
+    queue = asyncio.Queue()
+    page.on('download', queue.put_nowait)
+    try:
+        await trigger()
+        result = await asyncio.wait_for(asyncio.gather(*(queue.get() for _ in range(count))), 15)
+        for item in result: assert await item.failure() is None
+        # Parallel browser downloads may arrive out of order (notably in WebKit).
+        return sorted(result, key=lambda item: item.suggested_filename)
+    finally: page.remove_listener('download', queue.put_nowait)
+
 async def main():
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True, executable_path=os.environ.get('CHROME_BIN', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'))
+        browser = await p.webkit.launch(headless=True) if os.environ.get('CAPTAE_TEST_BROWSER') == 'webkit' else await p.chromium.launch(
+            headless=True, executable_path=os.environ.get('CHROME_BIN', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'))
         try:
             context = await browser.new_context(locale='zh-CN', viewport={'width':390,'height':844}, is_mobile=True, has_touch=True,
                 user_agent='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile Safari/604.1')
@@ -28,6 +41,7 @@ async def main():
             await page.goto(BASE+'/captae/'); await read(page, 321)
             await select(page, [1,2])
             await page.get_by_role('heading',name='批量保存图片',exact=True).wait_for(timeout=15000)
+            assert await page.locator('a[href*="/archive"]').count()==0, 'Batch saving must never offer a ZIP'
             share=page.get_by_role('button',name='打开系统保存菜单',exact=True)
             await share.wait_for(timeout=10000)
             assert await page.evaluate('window.shares.length')==0, 'No automatic system share without a user gesture'
@@ -36,11 +50,9 @@ async def main():
             await page.get_by_text('已交给系统，请在相册中确认保存结果。',exact=True).wait_for()
             shared=await page.evaluate('async()=>Promise.all(window.shares.at(-1).map(async f=>({type:f.type,bytes:[...new Uint8Array(await f.arrayBuffer())]})))')
             assert [f['type'] for f in shared]==['image/jpeg','image/gif']
-            href=await page.get_by_role('link',name='下载本次图片 ZIP',exact=True).get_attribute('href')
-            response=await context.request.get(BASE+'/captae/'+href.removeprefix('./'))
-            with zipfile.ZipFile(io.BytesIO(await response.body())) as archive:
-                assert archive.namelist()==['1.jpg','2.gif']
-                for name, file in zip(archive.namelist(), shared): assert archive.read(name)==bytes(file['bytes'])
+            image_downloads=await downloads(page,lambda:page.get_by_role('button',name='批量下载到文件（2）',exact=True).click(),2)
+            assert [Path(d.suggested_filename).suffix for d in image_downloads]==['.jpg','.gif']
+            for download,file in zip(image_downloads,shared): assert Path(await download.path()).read_bytes()==bytes(file['bytes'])
             await page.get_by_role('button',name='关闭',exact=True).click()
             await page.get_by_role('button',name='刷新',exact=True).click()
             assert not await page.locator('dialog').evaluate('(d)=>d.open'), 'Polling must not reopen a completed batch'
@@ -63,26 +75,27 @@ async def main():
             await page.get_by_role('button',name='关闭',exact=True).click()
             await page.reload();await page.locator('.media-choice[data-state="ready"]').first.wait_for()
             assert not await page.locator('dialog').evaluate('(d)=>d.open'), 'Reload must not repeat saving'
-            # HTTP/unsupported sharing offers an images-only ZIP, not a false saved-to-album claim.
+            # HTTP/unsupported sharing sends separate originals, never an archive or a video.
             await page.evaluate("Object.defineProperty(navigator,'share',{configurable:true,value:undefined})")
-            await read(page,323);await select(page,[2,3]);await page.get_by_role('button',name='开始下载',exact=True).click()
+            await read(page,323);await select(page,[1,2,3]);await page.get_by_role('button',name='开始下载',exact=True).click()
             await page.get_by_role('heading',name='批量保存图片',exact=True).wait_for(timeout=15000)
             assert await share.count()==0
-            async with page.expect_download() as event: await page.get_by_role('link',name='下载本次图片 ZIP',exact=True).click()
-            download=await event.value
-            with zipfile.ZipFile(await download.path()) as archive: assert archive.namelist()==['2.gif']
+            image_downloads=await downloads(page,lambda:page.get_by_role('button',name='批量下载到文件（2）',exact=True).click(),2)
+            assert sorted(Path(d.suggested_filename).suffix for d in image_downloads)==['.gif','.jpg']
+            for download in image_downloads: assert not Path(await download.path()).read_bytes().startswith(b'PK\x03\x04')
+            await page.locator('details summary').click()
+            assert await page.locator('.image-file-link').count()==2
             assert not await page.evaluate('document.documentElement.scrollWidth>innerWidth')
             await page.screenshot(path='/tmp/captae-batch-image-save.png')
             assert not errors,errors
-            # Desktop automatically downloads one image archive to the browser's default destination.
+            # Desktop automatically downloads separate original files to its default destination.
             desktop=await browser.new_page(locale='zh-CN',viewport={'width':1440,'height':900})
             await desktop.goto(BASE+'/captae/');await read(desktop,324)
-            async with desktop.expect_download() as event: await select(desktop,[1,2])
-            download=await event.value
-            with zipfile.ZipFile(await download.path()) as archive:
-                assert archive.namelist()==['1.jpg','2.gif']
-                assert archive.read('2.gif')==bytes(shared[1]['bytes'])
-            print('PASS: original image/GIF bytes, mixed selection excludes videos, later batches exclude earlier images, one system share, cancel/retry, unchanged video flow, ZIP fallback, no repeat on poll/reload, automatic desktop image archive')
+            image_downloads=await downloads(desktop,lambda:select(desktop,[1,2]),2)
+            for download,file in zip(image_downloads,shared): assert Path(await download.path()).read_bytes()==bytes(file['bytes'])
+            await desktop.get_by_role('button',name='批量保存图片（2）',exact=True).click()
+            await desktop.get_by_role('button',name='批量下载到文件（2）',exact=True).wait_for()
+            print('PASS: separate original JPEG/GIF downloads, no ZIP or video in batches, mixed/later selections, system share cancel/retry, unchanged video flow, HTTP fallback, no repeat on poll/reload, desktop multi-file downloads and retry links')
         finally: await browser.close()
 
 asyncio.run(main())

@@ -1,5 +1,5 @@
 import { t, translatePage } from './i18n.js'
-import { isMobile, canShareFiles, shareFile, imageFiles, imageArchiveUrl } from './save.js'
+import { isMobile, canShareFiles, shareFile, imageFiles, downloadImages } from './save.js'
 import { createGallery } from './gallery.js'
 import { showImageBatch } from './images.js'
 translatePage()
@@ -79,7 +79,7 @@ function history() {
 }
 function downloadLink(job, index, title) {
   const link = element('a', title, 'download')
-  link.href = './api/jobs/' + job.id + (index === 'archive' ? '/archive' : '/files/' + index)
+  link.href = './api/jobs/' + job.id + '/files/' + index
   link.download = ''
   return link
 }
@@ -198,26 +198,21 @@ function saveDownloaded(job, index, file) {
   const link = downloadLink(job, index, t('下载文件'))
   document.body.append(link); link.click(); link.remove()
 }
-function saveImages(job, entries) {
+function saveImages(job, entries, automatic = false) {
   const images = imageFiles(job, entries)
   if (!images.length) return
-  if (mobile) {
-    const body = sheet(t('批量保存图片'))
-    if (entries && images.length < entries.length)
-      body.append(element('p', t('部分图片下载失败，可在缩略图中重新选择失败项。'), 'muted'))
-    closeSheet = showImageBatch(body, job, images)
-    return
-  }
-  const link = images.length === 1 ? downloadLink(job, images[0].index, t('下载文件')) : element('a')
-  if (images.length > 1) { link.href = imageArchiveUrl(job, images); link.download = '' }
-  document.body.append(link); link.click(); link.remove()
+  if (!mobile && automatic) return downloadImages(job, images)
+  const body = sheet(t('批量保存图片'))
+  if (entries && images.length < entries.length)
+    body.append(element('p', t('部分图片下载失败，可在缩略图中重新选择失败项。'), 'muted'))
+  closeSheet = showImageBatch(body, job, images, { allowShare: mobile })
 }
 function offerImageSaves() {
   for (const [id, entries] of imageSaves) {
     const job = jobs.find(j => j.id === id)
     if (job && pending.has(job.state)) continue
     imageSaves.delete(id) // One completion action; polling and reopening the page cannot repeat it.
-    if (job && id === currentId && !document.hidden && !$('sheet').open) saveImages(job, entries)
+    if (job && id === currentId && !document.hidden && !$('sheet').open) saveImages(job, entries, true)
   }
 }
 function render() {
@@ -229,7 +224,7 @@ function render() {
     if (!job) {
       const empty = element('div', '', 'empty')
       empty.append(element('div', '↓', 'empty-icon'), element('div', t('文件会出现在这里')),
-        element('small', t('选择素材后，即可下载单个文件或整组打包。')))
+        element('small', t('选择素材后，即可保存图片或视频。')))
       root.append(empty); return
     }
     view.title = element('h2'); view.status = element('div', '', 'status')
@@ -246,8 +241,7 @@ function render() {
       view.content.replaceChildren()
       if (!selections.has(job.id)) selections.set(job.id, new Set())
       view.gallery = createGallery({ root: view.content, preview, selected: selections.get(job.id),
-        onDownload: chooseDownload, onSave: saveDownloaded, onSaveImages: saveImages,
-        archiveLink: () => downloadLink(job, 'archive', t('打包已下载素材 ZIP')) })
+        onDownload: chooseDownload, onSave: saveDownloaded, onSaveImages: saveImages })
     }
     view.gallery.update(job, preparing)
   } else {

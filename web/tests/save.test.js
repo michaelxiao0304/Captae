@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isMobile, canShareFiles, shareFile, imageFiles, imageArchiveUrl, loadImageFiles } from '../save.js'
+import { isMobile, canShareFiles, shareFile, imageFiles, imageFileUrl, loadImageFiles } from '../save.js'
 
 test('mobile saving includes iPad desktop mode without treating a touch PC as a phone', () => {
   assert.equal(isMobile({ userAgent: 'iPhone' }), true)
@@ -42,7 +42,7 @@ test('batch loading uses original file indexes, excludes videos and prior batche
     { entry: 2, kind: 'image', name: '2.gif', mime: 'image/gif' }] }
   const images = imageFiles(job, [2,3])
   assert.deepEqual(images.map(i => i.index), [2])
-  assert.equal(imageArchiveUrl(job, images), './api/jobs/test/archive?images=2')
+  assert.equal(imageFileUrl(job, images[0]), './api/jobs/test/files/2')
   const source = new Uint8Array([71,73,70,56,57,97,0,255]), progress = []
   const files = await loadImageFiles(job, images, { progress: (...values) => progress.push(values), fetcher: async (url, options) => {
     assert.equal(url, './api/jobs/test/files/2?inline=1'); assert.equal(options.credentials, 'same-origin')

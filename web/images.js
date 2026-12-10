@@ -1,8 +1,8 @@
 import { t } from './i18n.js'
-import { canShareFiles, shareFile, loadImageFiles, imageArchiveUrl } from './save.js'
+import { canShareFiles, shareFile, loadImageFiles, imageDownloadLink, downloadImages } from './save.js'
 
 // One user confirmation for all prepared originals. Never claim Photos was written by the browser.
-export function showImageBatch(body, job, images) {
+export function showImageBatch(body, job, images, { allowShare = true } = {}) {
   function node(tag, text, className) {
     const result = document.createElement(tag)
     result.textContent = text
@@ -11,15 +11,32 @@ export function showImageBatch(body, job, images) {
   }
   const hint = node('p', t('已准备 {n} 张图片，使用来源平台提供的原图。', { n: images.length }), 'save-hint')
   const status = node('p', '', 'muted'); status.setAttribute('role', 'status')
-  const actions = node('div', '', 'actions')
-  const archive = node('a', t('下载本次图片 ZIP'), 'download secondary')
-  archive.href = imageArchiveUrl(job, images); archive.download = ''
-  actions.append(archive); body.append(hint, status, actions)
-  const fallback = () => { status.textContent = t('当前浏览器无法批量保存到相册。可下载图片包，解压后保存。') }
-  if (!window.isSecureContext || !navigator.share || !navigator.canShare) { fallback(); return () => {} }
+  const download = node('button', t('批量下载到文件（{n}）', { n: images.length }))
+  const downloadStatus = node('p', '', 'muted'); downloadStatus.setAttribute('role', 'status')
+  const help = node('p', t('若浏览器询问，请允许下载多个文件。数量不足时可重试，或展开单张链接补下。'), 'muted')
+  const details = node('details', '', 'image-file-list')
+  const links = node('div', '', 'image-file-links')
+  for (const image of images) {
+    const link = imageDownloadLink(job, image)
+    link.className = 'download secondary image-file-link'
+    link.textContent = t('下载 {name}', { name: image.file.name }); links.append(link)
+  }
+  details.append(node('summary', t('查看单张下载链接（{n}）', { n: images.length })), links)
+  download.onclick = () => {
+    downloadImages(job, images)
+    downloadStatus.textContent = t('已向浏览器发起 {n} 个文件下载，请在下载记录中确认。', { n: images.length })
+  }
+  body.append(hint, status, download, help, downloadStatus, details)
+  const fallback = () => {
+    download.className = ''
+    status.textContent = allowShare ? t('当前页面无法直接批量写入相册，可将原图分别下载到文件。')
+      : t('图片将分别保存为独立文件，保留原格式。')
+  }
+  if (!allowShare || !window.isSecureContext || !navigator.share || !navigator.canShare) { fallback(); return () => {} }
 
   const button = node('button', t('正在准备系统分享…'))
-  body.insertBefore(button, actions)
+  download.className = 'secondary'
+  body.insertBefore(button, download)
   let active = true, files = [], controller, timeout
   async function load() {
     controller?.abort(); controller = new AbortController(); files = []
@@ -36,10 +53,10 @@ export function showImageBatch(body, job, images) {
     } catch (error) {
       if (!active) return
       if (error.message === 'too_large') {
-        button.remove(); status.textContent = t('图片较大，请使用图片包保存，原图不会被压缩。')
+        button.remove(); download.className = ''; status.textContent = t('图片较大，请批量下载到文件，原图不会被压缩。')
       } else {
         button.textContent = t('重新准备图片'); button.disabled = false
-        status.textContent = t('图片准备失败，可重试或下载图片包。')
+        status.textContent = t('图片准备失败，可重试或批量下载到文件。')
       }
     } finally { clearTimeout(timeout) }
   }
@@ -52,7 +69,7 @@ export function showImageBatch(body, job, images) {
       if (active) status.textContent = result === 'shared'
         ? t('已交给系统，请在相册中确认保存结果。') : t('已取消，可再次打开系统菜单。')
     } catch {
-      if (active) status.textContent = t('系统保存不可用，可重试或下载图片包。')
+      if (active) status.textContent = t('系统保存不可用，可重试或批量下载到文件。')
     } finally { if (active) button.disabled = false }
   }
   load()

@@ -1,7 +1,7 @@
 import { t } from './i18n.js'
 
 // Cards stay mounted for the lifetime of the current task. Selecting only updates attributes/text.
-export function createGallery({ root, preview, selected, onDownload, onSave, onSaveImages, archiveLink }) {
+export function createGallery({ root, preview, selected, onDownload, onSave, onSaveImages }) {
   const cards = new Map()
   let current, busy = false
   function node(tag, text, className) {
@@ -18,10 +18,9 @@ export function createGallery({ root, preview, selected, onDownload, onSave, onS
   const download = node('button', '', '')
   download.dataset.prepare = '1'
   download.onclick = () => onDownload(current, [...cards.keys()].filter(n => selected.has(n)))
-  const archive = archiveLink()
   const saveImages = node('button', '', 'secondary')
   saveImages.onclick = () => onSaveImages(current)
-  actions.append(download, saveImages, archive)
+  actions.append(download, saveImages)
   group.append(hint, grid, actions, node('p', t('已下载表示文件已准备好，点击缩略图保存到手机或电脑。'), 'muted'))
   root.append(group)
   group.onkeydown = event => {
@@ -70,7 +69,6 @@ export function createGallery({ root, preview, selected, onDownload, onSave, onS
     }
     download.textContent = t('下载所选素材（{n}）', { n: selected.size })
     download.disabled = preparing || !selected.size || ['download_queued', 'downloading'].includes(job.state)
-    archive.hidden = (job.files || []).length < 2
     const images = (job.files || []).filter(f => f.kind === 'image').length
     saveImages.hidden = !images
     saveImages.disabled = preparing || ['download_queued', 'downloading'].includes(job.state)

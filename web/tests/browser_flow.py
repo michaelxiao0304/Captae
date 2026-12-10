@@ -1,5 +1,5 @@
 """Run with the loopback fixture server: uv run --with playwright python web/tests/browser_flow.py."""
-import asyncio, json, os, subprocess, tempfile, zipfile
+import asyncio, json, os, subprocess, tempfile
 from pathlib import Path
 from playwright.async_api import async_playwright
 
@@ -47,15 +47,12 @@ async def main():
             await page.screenshot(path='/tmp/captae-desktop-gallery.png',full_page=True)
             await page.get_by_role('button',name='下载所选素材',exact=False).click(timeout=10000)
             await page.get_by_role('button',name='开始下载',exact=True).click()
-            await page.get_by_role('link',name='打包已下载素材 ZIP').wait_for(timeout=10000)
-            async with page.expect_download() as event:
-                await page.get_by_role('link',name='打包已下载素材 ZIP').click()
-            download=await event.value
+            await page.locator('.media-choice[data-state="ready"]').nth(2).wait_for(timeout=10000)
+            assert await page.locator('a[href*="/archive"]').count()==0
             with tempfile.TemporaryDirectory() as tmp:
-                path=Path(tmp)/'files.zip';await download.save_as(path)
-                with zipfile.ZipFile(path) as bundle:
-                    assert bundle.namelist()==['1.jpg','2.gif','3.mp4'] and bundle.testzip() is None
-                    bundle.extractall(tmp)
+                for entry, name in [(2,'2.gif'), (3,'3.mp4')]:
+                    async with page.expect_download() as event: await page.locator(f'.media-choice[data-entry="{entry}"]').click()
+                    await (await event.value).save_as(Path(tmp)/name)
                 def streams(name):
                     result = subprocess.check_output(['ffprobe', '-v', 'error', '-count_frames',
                         '-show_entries', 'stream=codec_name,nb_read_frames', '-of', 'json', str(Path(tmp)/name)])
@@ -64,7 +61,7 @@ async def main():
                 assert {s['codec_name'] for s in streams('3.mp4')} == {'h264', 'aac'}
             await page.set_viewport_size({'width':390,'height':844})
             assert not await page.evaluate('document.documentElement.scrollWidth > innerWidth')
-            await page.reload();await page.get_by_role('link',name='打包已下载素材 ZIP').wait_for(timeout=10000)
+            await page.reload();await page.locator('.media-choice[data-state="ready"]').nth(2).wait_for(timeout=10000)
             # Hold an old task-list response while a new task is created.
             captured,release=asyncio.Event(),asyncio.Event()
             async def stale_list(route):
@@ -82,7 +79,7 @@ async def main():
             for box in await page.get_by_role('checkbox').all(): await box.click()
             await page.get_by_role('button',name='下载所选素材',exact=False).click(timeout=10000)
             await page.get_by_role('button',name='开始下载',exact=True).click()
-            await page.locator(f'a[href*="{created["id"]}/archive"]').wait_for(timeout=10000)
+            await page.locator(f'.media-choice[data-state="ready"] img[src*="{created["id"]}/previews/"]').nth(2).wait_for(timeout=10000)
             await page.unroute('**/api/jobs')
             await page.route('**/api/jobs', lambda route: route.abort('internetdisconnected'))
             await page.get_by_role('button',name='刷新',exact=True).click()
@@ -145,7 +142,7 @@ async def main():
                 await phone.screenshot(path='/tmp/captae-'+device+'-save.png', full_page=True)
                 await context.close()
             assert not errors,errors
-            print('PASS: titles, 320–1920px layouts, desktop keyboard and dialog focus, phone landscape, thumbnails, ZIP/GIF/video, mobile saving UI, share cancellation, Range playback, reload, stale polling, offline error')
+            print('PASS: titles, 320–1920px layouts, desktop keyboard and dialog focus, phone landscape, thumbnails, original GIF/video downloads, mobile saving UI, share cancellation, Range playback, reload, stale polling, offline error')
         finally: await browser.close()
 
 asyncio.run(main())

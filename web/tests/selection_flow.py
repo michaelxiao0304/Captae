@@ -1,5 +1,5 @@
 """Regression for stable thumbnails, multi-selection and cumulative in-place downloads."""
-import asyncio, os, tempfile, zipfile
+import asyncio, os
 from pathlib import Path
 from playwright.async_api import async_playwright
 
@@ -40,13 +40,16 @@ async def main():
             await page.locator('.media-choice[data-entry="2"][data-state="ready"]').wait_for(timeout=10000)
             assert await page.locator('.media-choice[data-state="ready"]').count()==3
             assert await page.get_by_role('button',name='下载所选素材',exact=False).is_disabled()
-            async with page.expect_download() as event: await page.get_by_role('link',name='打包已下载素材 ZIP',exact=True).click()
-            download=await event.value
-            with tempfile.TemporaryDirectory() as temp:
-                path=Path(temp)/'media.zip'; await download.save_as(path)
-                with zipfile.ZipFile(path) as archive:
-                    assert archive.namelist()==['1.jpg','3.mp4','2.gif']
-                    assert archive.read('2.gif')[:6] in (b'GIF87a',b'GIF89a')
+            assert await page.locator('a[href*="/archive"]').count()==0
+            await page.get_by_role('button',name='批量保存图片（2）',exact=True).click()
+            queue=asyncio.Queue();page.on('download',queue.put_nowait)
+            await page.get_by_role('button',name='批量下载到文件（2）',exact=True).click()
+            files=await asyncio.wait_for(asyncio.gather(queue.get(),queue.get()),10)
+            page.remove_listener('download',queue.put_nowait)
+            files.sort(key=lambda item:item.suggested_filename)
+            assert [Path(d.suggested_filename).suffix for d in files]==['.jpg','.gif']
+            assert Path(await files[1].path()).read_bytes()[:6] in (b'GIF87a',b'GIF89a')
+            await page.get_by_role('button',name='关闭',exact=True).click()
             await page.screenshot(path='/tmp/captae-batch-desktop.png',full_page=True)
             await page.reload(); await page.locator('.media-choice[data-state="ready"]').first.wait_for()
             assert await page.locator('.media-choice[data-state="ready"]').count()==3
@@ -66,6 +69,6 @@ async def main():
             assert await mobile.get_by_role('link',name='打开视频',exact=True).count()==1
             assert not errors,errors
             await phone.close()
-            print('PASS: multi-select, no thumbnail remount/refetch, in-place receipts, second batch, repeat save, ZIP, reload, mobile image/video saving')
+            print('PASS: multi-select, no thumbnail remount/refetch, in-place receipts, second batch, repeat save, separate file downloads, reload, mobile image/video saving')
         finally: await browser.close()
 asyncio.run(main())
