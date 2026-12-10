@@ -24,11 +24,34 @@ class Album(unittest.TestCase):
              "https://www.threads.com/@photo/post/AbCdEf"),
             ("https://xhslink.cn/o/Example12", "https://www.xiaohongshu.com/discovery/item/" + "1"*24 + "?xsec_token=a%2Bb&share_id=tracking",
              "https://www.xiaohongshu.com/discovery/item/" + "1"*24 + "?xsec_token=a%2Bb"),
+            ("https://www.instagram.com/share/BCRKn5JQBB", "/p/DgfZXNkk2hG/?jplx=tracking",
+             "https://www.instagram.com/p/DgfZXNkk2hG"),
+            ("https://www.instagram.com/share/BAYhzVMHOH", "/p/DghnW-fDZ2Z/?img_index=2&gwpx=tracking",
+             "https://www.instagram.com/p/DghnW-fDZ2Z"),
         ]:
             with self.subTest(share=share), patch("worker.build_opener") as opener:
                 opener.return_value.open.side_effect = HTTPError(share, 302, "", {"Location": location}, io.BytesIO())
                 self.assertEqual(resolve_short(source_url("分享 " + share)), expected)
                 self.assertEqual(opener.return_value.open.call_args.args[0].full_url, share)
+
+    def test_instagram_share_host_redirect_does_not_loop(self):
+        bare = "https://instagram.com/share/BCRKn5JQBB"
+        canonical = "https://www.instagram.com/share/BCRKn5JQBB"
+        post = "https://www.instagram.com/p/DgfZXNkk2hG"
+        def redirect(request, **kwargs):
+            target = canonical if request.full_url == bare else post
+            raise HTTPError(request.full_url, 302, "", {"Location": target}, io.BytesIO())
+        with patch("worker.build_opener") as opener:
+            opener.return_value.open.side_effect = redirect
+            self.assertEqual(resolve_short(bare), post)
+            self.assertEqual([c.args[0].full_url for c in opener.return_value.open.call_args_list], [bare, canonical])
+
+    def test_instagram_share_forms_keep_canonical_host(self):
+        for path in ("/share/AbCd12", "/share/p/AbCd12", "/share/reel/AbCd12"):
+            for host in ("instagram.com", "www.instagram.com"):
+                with self.subTest(host=host, path=path):
+                    self.assertEqual(source_url('https://' + host + path + '/?tracking=1'),
+                                     'https://www.instagram.com' + path)
 
     def test_gallery_mixed_and_replies(self):
         records = [[2, {}], [3, "https://pbs.twimg.com/media/first?format=jpg", {"extension": "jpg", "tweet_id": 42}],

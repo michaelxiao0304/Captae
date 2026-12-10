@@ -53,7 +53,7 @@ def source_url(text):
     if host == "bilibili.com" and re.fullmatch(r"/dynamic/[0-9]+", path):
         path = path.replace("/dynamic/", "/opus/")
     if host in SHORT and re.fullmatch(SHORT[host], path):
-        share_host = "www.threads.com" if host == "threads.com" else host
+        share_host = "www." + host if host in ("threads.com", "instagram.com") else host
         return urlunsplit(("https", share_host, path, "", ""))
     if host not in POSTS or not re.fullmatch(POSTS[host], path):
         raise Failure("unsupported")
