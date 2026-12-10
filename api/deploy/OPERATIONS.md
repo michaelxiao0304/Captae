@@ -261,3 +261,10 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 - 已验证 9 张原图与视频原始封面地址可访问；公网网页显示 9 张预览、下载两张 PNG、手机尺寸保存弹层、Range、ZIP 均通过。首图交付字节与无中央水印的 1440×3168 原图完全一致。详细证据与限制见 `api/XHS-IMAGE-LOG.md`。
 - 两端服务 active、NRestarts=0；收费保持关闭。Nginx、环境、证书与原站点未改，阿里云原五项配置/证书哈希不变。已精确清理一个本地测试任务及会话、远程隔离对比图片，没有产生 AWS 委托任务或改动用户任务。
 - 两端 `/opt/captae/rollback/xhs-original-ade8ddb/previous-release` 均记录此前 `instagram-share-5a71453`；等待任务结束后只切回代码并重启自身服务，不用旧数据库覆盖新任务/交易。旧任务需重新读取分享链接才能使用原图。
+
+## 读取链接保持页面位置（web-scroll-de374e4）
+
+- 删除 `web/app.js` 提交成功后针对手机执行的 `result.scrollIntoView`。先复现滚动偏移，再验证首次/连续读取的 iPhone、Android 与电脑视口位置完全不变。完整浏览器流程、5 项网页 Node 测试、JS 语法、TypeScript 和演示构建通过；过程见 `web/TESTING.md`。
+- 阿里云发布 `/opt/captae/releases/web-scroll-de374e4`，源码 `de374e41639ff3de21adce70ad16c62828deb6cc`。69 个发布文件核对哈希，逐个确认 API Python 文件与此前一致，确认无进行中任务后切换，仅重启 `captae-api`。AWS、worker、relay、环境、Nginx、证书及原站点未改。
+- 公网 `app.js` 返回 200、`Cache-Control: no-cache`，SHA-256 `6ff2336c4dc181361faa1fbd5dcfff4e09f5ab5fe7908d75f5ac04896393b114` 与源码一致。真实公网静态页面上再次验证 3 种视口、首次及连续读取，输入卡片和滚动位置均稳定；此次浏览器检查拦截所有业务 API 请求，仅验证页面行为，没有创建生产任务或会话。阿里云三个服务 active、NRestarts=0，原五项配置/证书哈希不变。
+- 本机 fixture 已正常停止并自动清理临时数据。回滚路径 `/opt/captae/rollback/web-scroll-de374e4/previous-release` 指向 `xhs-original-ade8ddb`；恢复链接后重启 `captae-api` 即可，不更改数据库。用户刷新网页即加载新行为。

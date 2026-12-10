@@ -14,6 +14,8 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 
 ## 微信小程序分支（2026-12-02 — 12-03）
 
+网页读取链接后现保持当前页面位置，不再主动滚动到新任务，分享链接输入卡片仍位于结果上方。只删除 `web/app.js` 中的手机端 `scrollIntoView`；阿里云网页发布 `web-scroll-de374e4`，AWS 保持 `xhs-original-ade8ddb`，API 源码一致。首次/连续读取在手机与电脑视口的本地和公网页面检查通过，详见 `web/TESTING.md` 与 `api/deploy/OPERATIONS.md`。
+
 小红书图片中央水印修复：移动分享页的 H5 大图本身带平台水印，现根据页面公布的 `fileId` 优先取得原始图片，保留 PNG/GIF 等原始格式；预览后备图仅用于缩略图。两端发布 `xhs-original-ade8ddb`，本机与服务器各 95 项后端回归通过（1 项原有 opt-in 跳过），公开 9 图样例和视频封面验证正常；网页实际下载的首图与 1440×3168 无中央水印 PNG 原图哈希完全一致。旧任务需重新读取链接。未改 Rust/CLI、客户端接口、收费或 Nginx；详见 `api/XHS-IMAGE-LOG.md`。
 
 Instagram 分享短链现统一保留 www，修复 `/share/` 在裸域与 www 间反复规范化导致的跳转循环。用户两条短链在 AWS 分别解析出 5 图和 11 图/4 视频，普通 `/p/` 保持兼容；两端发布 `instagram-share-5a71453`。复用原引擎与鉴权，过程见 `api/INSTAGRAM-LOG.md`。
