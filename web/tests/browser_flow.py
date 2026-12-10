@@ -122,6 +122,9 @@ async def main():
                 await phone.get_by_role('button',name='开始下载').click()
                 await phone.set_viewport_size({'width':390,'height':844})
                 await phone.locator('.media-choice[data-state=ready]').nth(2).wait_for(timeout=10000)
+                # The selected images now offer one batch-save action; video controls stay separate.
+                await phone.get_by_role('heading',name='批量保存图片',exact=True).wait_for()
+                await phone.get_by_role('button',name='关闭',exact=True).click()
                 # Loopback is secure. Simulate a supported system share target and its cancellation.
                 await phone.evaluate("Object.defineProperty(navigator, 'canShare', {configurable:true,value:()=>true}); Object.defineProperty(navigator,'share',{configurable:true,value:(data)=>{window.sharedName=data.files[0].name;return Promise.reject(new DOMException('cancel','AbortError'))}})")
                 await phone.locator('.media-choice[data-state=ready]').first.click()

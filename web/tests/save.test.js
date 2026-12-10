@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isMobile, canShareFiles, shareFile } from '../save.js'
+import { isMobile, canShareFiles, shareFile, imageFiles, imageArchiveUrl, loadImageFiles } from '../save.js'
 
 test('mobile saving includes iPad desktop mode without treating a touch PC as a phone', () => {
   assert.equal(isMobile({ userAgent: 'iPhone' }), true)
@@ -23,4 +23,45 @@ test('sharing is invoked inside the click activation, cancellation is not a succ
   const result = shareFile({ share(data) { called = true; assert.deepEqual(data, { files: [file] }); return Promise.reject(new DOMException('cancel', 'AbortError')) } }, file)
   assert.equal(called, true)
   assert.equal(await result, 'cancelled')
+})
+
+test('one share action carries every original image and checks support for the complete batch', async () => {
+  const files = [new File(['png'], '1.png', { type: 'image/png' }), new File(['GIF89a'], '2.gif', { type: 'image/gif' })]
+  const nav = { canShare(data) { assert.deepEqual(data.files, files); return true },
+    share(data) { assert.deepEqual(data.files, files); return Promise.resolve() } }
+  assert.equal(canShareFiles(nav, true, files), true)
+  assert.equal(canShareFiles(nav, false, files), false)
+  assert.equal(canShareFiles(nav, true, []), false)
+  assert.equal(await shareFile(nav, files), 'shared')
+})
+
+test('batch loading uses original file indexes, excludes videos and prior batches, and preserves GIF bytes', async () => {
+  const job = { id: 'test', files: [
+    { entry: 1, kind: 'image', name: '1.png', mime: 'image/png' },
+    { entry: 3, kind: 'video', name: '3.mp4', mime: 'video/mp4' },
+    { entry: 2, kind: 'image', name: '2.gif', mime: 'image/gif' }] }
+  const images = imageFiles(job, [2,3])
+  assert.deepEqual(images.map(i => i.index), [2])
+  assert.equal(imageArchiveUrl(job, images), './api/jobs/test/archive?images=2')
+  const source = new Uint8Array([71,73,70,56,57,97,0,255]), progress = []
+  const files = await loadImageFiles(job, images, { progress: (...values) => progress.push(values), fetcher: async (url, options) => {
+    assert.equal(url, './api/jobs/test/files/2?inline=1'); assert.equal(options.credentials, 'same-origin')
+    return new Response(source, { headers: { 'Content-Type': 'image/gif' } })
+  } })
+  assert.deepEqual(new Uint8Array(await files[0].arrayBuffer()), source)
+  assert.equal(files[0].type, 'image/gif')
+  assert.deepEqual(progress, [[1,1]])
+})
+
+test('batch loading refuses oversized, failed or non-image responses without silently omitting a file', async () => {
+  const job={id:'test'}, images=[{index:0,file:{kind:'image',mime:'image/png',name:'1.png'}}]
+  for (const response of [new Response('image', { headers:{'Content-Type':'image/png','Content-Length':'99'} }),
+    new Response('image', { headers:{'Content-Type':'image/png'} })]) {
+    await assert.rejects(loadImageFiles(job,images,{maxBytes:4,fetcher:async()=>response}), /too_large/)
+  }
+  for (const response of [new Response('expired',{status:404}), new Response('<html>',{headers:{'Content-Type':'text/html'}})]) {
+    await assert.rejects(loadImageFiles(job,images,{fetcher:async()=>response}), /network/)
+  }
+  const controller = new AbortController();controller.abort()
+  await assert.rejects(loadImageFiles(job,images,{signal:controller.signal,fetcher:async()=>new Response('image',{headers:{'Content-Type':'image/png'}})}), {name:'AbortError'})
 })

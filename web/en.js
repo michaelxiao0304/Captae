@@ -147,5 +147,17 @@ export default {
   "已选择": "Selected",
   "点击选择": "Click to select",
   "下载所选素材（{n}）": "Download selected ({n})",
-  "打包已下载素材 ZIP": "Download prepared files as ZIP"
+  "打包已下载素材 ZIP": "Download prepared files as ZIP",
+  "批量保存图片": "Save images together",
+  "批量保存图片（{n}）": "Save images together ({n})",
+  "下载本次图片 ZIP": "Download these images as ZIP",
+  "已准备 {n} 张图片，使用来源平台提供的原图。": "{n} images are ready, using originals provided by the source.",
+  "当前浏览器无法批量保存到相册。可下载图片包，解压后保存。": "This browser cannot save images to Photos as a batch. Download the image archive, extract it, then save the images.",
+  "正在准备原图（{done}/{n}）…": "Preparing original images ({done}/{n})…",
+  "一次提交全部图片，在系统菜单中确认保存；可用的保存位置由手机系统提供。": "Send all images together and confirm saving in the system menu. Available save locations depend on your phone.",
+  "图片较大，请使用图片包保存，原图不会被压缩。": "These images are large. Download the image archive to keep the originals without recompression.",
+  "重新准备图片": "Prepare images again",
+  "图片准备失败，可重试或下载图片包。": "Image preparation failed. Try again or download the image archive.",
+  "系统保存不可用，可重试或下载图片包。": "System saving is unavailable. Try again or download the image archive.",
+  "部分图片下载失败，可在缩略图中重新选择失败项。": "Some images could not be downloaded. Select the failed thumbnails to try again."
 }

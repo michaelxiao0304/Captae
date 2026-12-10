@@ -75,6 +75,32 @@ class BrowserFlow(unittest.TestCase):
             self.assertEqual(bundle.read('2.mp4'), b'2.mp4' * 20)
         self.assertEqual(self.call('GET', path + '/archive', cookie=bob)[0], 404)
 
+    def test_image_archive_preserves_original_bytes_and_selects_only_this_batch(self):
+        alice, bob = self.session(), self.session()
+        _, _, body = self.call('POST', '/captae/api/jobs', {'text': 'https://x.com/demo/status/123', 'requestId': 'images-archive'}, alice)
+        job = json.loads(body); directory = self.store.root / job['id']; directory.mkdir()
+        files = [{'entry': n, 'name': name, 'kind': kind, 'mime': mime} for n, name, kind, mime in
+                 [(1, '1.png', 'image', 'image/png'), (3, '3.mp4', 'video', 'video/mp4'), (2, '2.gif', 'image', 'image/gif')]]
+        for file in files: (directory / file['name']).write_bytes(file['name'].encode() * 20)
+        self.store.update(job['id'], state='ready', files=json.dumps(files))
+        path = '/captae/api/jobs/' + job['id'] + '/archive'
+        status, _, payload = self.call('GET', path, cookie=alice, QUERY_STRING='images=2')
+        self.assertEqual(status, 200)
+        with zipfile.ZipFile(io.BytesIO(payload)) as bundle:
+            self.assertEqual(bundle.namelist(), ['2.gif'])
+            self.assertEqual(bundle.read('2.gif'), b'2.gif' * 20)
+        status, _, payload = self.call('GET', path, cookie=alice, QUERY_STRING='images=1,2')
+        with zipfile.ZipFile(io.BytesIO(payload)) as bundle: self.assertEqual(bundle.namelist(), ['1.png', '2.gif'])
+        self.assertEqual(self.call('GET', path, cookie=bob, QUERY_STRING='images=1,2')[0], 404)
+        self.assertEqual(self.call('GET', path, QUERY_STRING='images=1,2')[0], 401)
+        for query in ('images=3', 'images=99', 'images=1,99', 'images=1,1', 'images=', 'images=1&images=2',
+                      'images=../1', 'images=true', 'other=1', 'images=1&other=2'):
+            self.assertEqual(self.call('GET', path, cookie=alice, QUERY_STRING=query)[0], 400, query)
+        self.store.update(job['id'], charge='token', granted=0)
+        self.assertEqual(self.call('GET', path, cookie=alice, QUERY_STRING='images=1,2', **{'wsgi.url_scheme':'https'})[0], 404)
+        self.store.update(job['id'], granted=1)
+        self.assertEqual(self.call('GET', path, cookie=alice, QUERY_STRING='images=1,2', **{'wsgi.url_scheme':'https'})[0], 200)
+
     def test_cross_origin_and_unknown_hosts_rejected(self):
         self.assertEqual(self.call('POST', '/captae/api/session', HTTP_ORIGIN='https://other.test')[0], 403)
         self.assertEqual(self.call('POST', '/captae/api/session', HTTP_X_CAPTAE_REQUEST='')[0], 403)

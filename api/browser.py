@@ -6,7 +6,7 @@ import zipfile
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from worker import Failure
 from admin import Admin
@@ -19,6 +19,7 @@ ASSETS = {'admin/': ('admin.html', 'text/html; charset=utf-8'),
           'app.js': ('app.js', 'text/javascript; charset=utf-8'),
           'gallery.js': ('gallery.js', 'text/javascript; charset=utf-8'),
           'save.js': ('save.js', 'text/javascript; charset=utf-8'),
+          'images.js': ('images.js', 'text/javascript; charset=utf-8'),
           'i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'),
           'en.js': ('en.js', 'text/javascript; charset=utf-8'),
           'style.css': ('style.css', 'text/css; charset=utf-8'),
@@ -77,11 +78,25 @@ class WebApplication:
         _, item = self.api.route(job_env)
         if not item['files']:
             raise Failure('not_found', 404)
+        files = list(enumerate(item['files']))
+        query = env.get('QUERY_STRING', '')
+        if query:
+            try:
+                params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+                values = params['images'][0]
+                if set(params) != {'images'} or not re.fullmatch(r'[0-9]{1,3}(?:,[0-9]{1,3}){0,47}', values):
+                    raise ValueError()
+                entries = [int(value) for value in values.split(',')]
+                files = [(i, f) for i, f in files if f.get('kind') == 'image' and f.get('entry') in entries]
+                if len(set(entries)) != len(entries) or len(files) != len(entries):
+                    raise ValueError()
+            except (KeyError, ValueError):
+                raise Failure('bad_selection') from None
 
         def generate():
             output = ZipBuffer()
             with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_STORED) as bundle:
-                for index, file in enumerate(item['files']):
+                for index, file in files:
                     file_env = {**job_env, 'PATH_INFO': job_env['PATH_INFO'] + '/files/' + str(index)}
                     file_env.pop('HTTP_RANGE', None)  # A ZIP must always contain complete files.
                     # Reuse the same ownership check and local/remote file implementation.

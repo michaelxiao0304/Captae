@@ -1,5 +1,7 @@
 # 浏览器下载页验证
 
+图片批量保存另运行 `uv run --with playwright python web/tests/image_save_flow.py`（复用下文回环 fixture）。覆盖原图/GIF 字节、混合选择不含视频、本次批次过滤、一次系统分享、取消/重试、刷新不重复、图片 ZIP 后备与电脑自动图片包。完整记录和浏览器相册限制见 [IMAGE-SAVE-LOG.md](IMAGE-SAVE-LOG.md)。
+
 当前测试入口：`http://101.132.60.65/captae/`。该页面复用 `api/`，没有新增前端运行依赖或构建步骤；静态资源由浏览器适配层的固定白名单提供，不能读取服务器文件路径。
 
 ## 自动验证

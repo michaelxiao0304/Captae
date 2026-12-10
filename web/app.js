@@ -1,6 +1,7 @@
 import { t, translatePage } from './i18n.js'
-import { isMobile, canShareFiles, shareFile } from './save.js'
+import { isMobile, canShareFiles, shareFile, imageFiles, imageArchiveUrl } from './save.js'
 import { createGallery } from './gallery.js'
+import { showImageBatch } from './images.js'
 translatePage()
 const $ = id => document.getElementById(id)
 const pending = new Set(['probe_queued', 'probing', 'download_queued', 'downloading'])
@@ -19,6 +20,7 @@ const errors = { token_required: t('请填写提供方发放的单次 token。')
   live: t('暂不支持正在直播的内容。'), geo: t('内容有地区限制。'), drm: t('内容受 DRM 保护。') }
 let jobs = [], currentId = '', view = null, timer, session, requestId, syncing = false, revision = 0, resync = false
 const mobile = isMobile(navigator), selections = new Map()
+const imageSaves = new Map()
 let preparing = false, closeSheet = () => {}
 function message(error) { return errors[error.message || error] || t('操作未完成，请稍后重试。') }
 function displayJob(job) {
@@ -99,6 +101,8 @@ async function prepare(job, entries, quality) {
   document.querySelectorAll('[data-prepare]').forEach(button => { button.disabled = true })
   try {
     const updated = await api('POST', '/jobs/' + job.id + '/download', { entries, quality })
+    const images = (job.entries || []).filter(e => e.kind === 'image' && entries.includes(e.n)).map(e => e.n)
+    if (images.length) imageSaves.set(job.id, images)
     revision++
     jobs = jobs.map(j => j.id === updated.id ? updated : j)
     $('sheet').close(); render(); await refresh()
@@ -194,6 +198,28 @@ function saveDownloaded(job, index, file) {
   const link = downloadLink(job, index, t('下载文件'))
   document.body.append(link); link.click(); link.remove()
 }
+function saveImages(job, entries) {
+  const images = imageFiles(job, entries)
+  if (!images.length) return
+  if (mobile) {
+    const body = sheet(t('批量保存图片'))
+    if (entries && images.length < entries.length)
+      body.append(element('p', t('部分图片下载失败，可在缩略图中重新选择失败项。'), 'muted'))
+    closeSheet = showImageBatch(body, job, images)
+    return
+  }
+  const link = images.length === 1 ? downloadLink(job, images[0].index, t('下载文件')) : element('a')
+  if (images.length > 1) { link.href = imageArchiveUrl(job, images); link.download = '' }
+  document.body.append(link); link.click(); link.remove()
+}
+function offerImageSaves() {
+  for (const [id, entries] of imageSaves) {
+    const job = jobs.find(j => j.id === id)
+    if (job && pending.has(job.state)) continue
+    imageSaves.delete(id) // One completion action; polling and reopening the page cannot repeat it.
+    if (job && id === currentId && !document.hidden && !$('sheet').open) saveImages(job, entries)
+  }
+}
 function render() {
   const job = displayJob(jobs.find(item => item.id === currentId) || jobs[0])
   currentId = job ? job.id : ''
@@ -220,7 +246,7 @@ function render() {
       view.content.replaceChildren()
       if (!selections.has(job.id)) selections.set(job.id, new Set())
       view.gallery = createGallery({ root: view.content, preview, selected: selections.get(job.id),
-        onDownload: chooseDownload, onSave: saveDownloaded,
+        onDownload: chooseDownload, onSave: saveDownloaded, onSaveImages: saveImages,
         archiveLink: () => downloadLink(job, 'archive', t('打包已下载素材 ZIP')) })
     }
     view.gallery.update(job, preparing)
@@ -244,7 +270,7 @@ async function refresh() {
     if (version !== revision) { resync = true; return }
     if (result.billing) { $('token-field').hidden = !result.billing.enabled; $('access-token').required = result.billing.enabled }
     jobs = result.jobs
-    render(); history(); showError(null)
+    render(); history(); showError(null); offerImageSaves()
     if (jobs.some(j => pending.has(j.state))) delay = 1800
   } catch (error) { showError(error); delay = 6000 }
   finally {
