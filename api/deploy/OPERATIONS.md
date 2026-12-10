@@ -284,3 +284,11 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 - Chrome 与 WebKit 实际下载 JPEG/GIF 并核对原始字节；完整浏览器流程与分批选择通过，8 项网页 Node、JS 语法、i18n、TypeScript、演示构建通过。独立测试服务已停止并清理临时数据。详见 `web/IMAGE-SAVE-LOG.md`。
 - 阿里云三个 Captae 服务 active、NRestarts=0，原五项 Nginx/证书哈希不变。回滚路径 `/opt/captae/rollback/image-files-bc350ac/previous-release` 指向 `image-save-4be9943`；等待任务完成后恢复链接并重启 `captae-api`，不覆盖数据库。
 - 公网 HTTP 实测既有小红书 9 图笔记的前两图，一次点击实际得到两个独立 PNG（5,976,114 / 5,312,562 字节），首图与已验证原图哈希一致。五个前端模块与源码相同，无 ZIP 入口，刷新不重复弹出，页面无脚本错误，收费未开启。已精确清理一个测试任务、文件与独立测试会话；没有 AWS 委托任务。
+
+## iPhone 顺序下载（ios-download-cbc30a6）
+
+- 用户真机一次批量操作只得到一张，确认先采用逐次点击下载下一张的方案。前端识别 iPhone/iPad（含桌面 UA），每次点击只发起一个文件，提供上一张重试和全部独立链接；不依赖同一点击自动触发多个下载。HTTPS 多文件系统分享、视频交互及 Android/电脑原行为保留。
+- 阿里云发布 `/opt/captae/releases/ios-download-cbc30a6`，源码 `cbc30a6585afaff6b82139197c2c398e85013782`，73 个文件核对哈希，API Python 逐个确认与上一版本一致。无进行中任务后切换，仅重启 `captae-api`；AWS 保持 `image-save-4be9943`。三个 Captae 服务 active、NRestarts=0，原五项配置/证书哈希不变，没有修改 Nginx、账户、依赖或收费设置。
+- Chrome/WebKit 顺序下载、原图/GIF 字节、单张重试、视频、HTTPS 分享及刷新通过；完整浏览器、分批选择、8 项 Node、JS 语法、i18n、TypeScript、演示构建通过。Playwright WebKit 不等同于 iPhone Safari 完整应用；真机系统确认待用户复验。
+- 6 条 Instagram/X 用例逐条经公网解析，5 个公开帖子实际下载并解码通过，X 受限帖无媒体/文件；详细结果在 `api/tests/LIVE-SOURCES.md`。候选手机视口逐条验证保存界面；发布后正式资源与源码相同，三图顺序下载、重试、刷新再次通过。收费保持关闭。
+- 精确清理 6 个阿里云及 6 个 AWS 测试任务、媒体与独立会话，保留用户任务。回滚目录 `/opt/captae/rollback/ios-download-cbc30a6/previous-release` 指向 `image-files-bc350ac`；等待任务完成后恢复链接并重启 API，不覆盖数据库。
