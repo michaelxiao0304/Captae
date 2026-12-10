@@ -42,3 +42,5 @@ uv run --with playwright python web/tests/browser_flow.py
 缩略图多选与原位保存回归：另顺序执行 `uv run --with playwright python web/tests/selection_flow.py`。验证取消/多选、下载第 1 和 3 项后再下载第 2 项、稳定的文件索引、已下载项不能再选择但可以重复保存、ZIP 仅含已完成项、刷新恢复及手机图片/视频保存界面。保存图片 DOM 引用并统计预览请求，断言选择和下载完成都不会重新挂载或请求缩略图。截图为 `/tmp/captae-batch-desktop.png` 和 `/tmp/captae-batch-mobile.png`。
 
 此轮本机及两台服务器各 87 项 Python（86 通过，1 项原有可选真实 CLI 测试跳过）；17 项 Node、上述三个浏览器流程、i18n、JS 语法、TypeScript 和演示构建通过。国内/海外真实分批下载记录见 `api/deploy/OPERATIONS.md`，不能以浏览器模拟结果宣称真机相册落盘已验收。
+
+读取链接保持位置：手机提交后原本调用 `result.scrollIntoView`，会把页面移到任务卡片。先在隔离 Chrome 中复现提交后滚动值从 0 变为 38，再删除这一行。验证 iPhone 390×844、Android 320×740、电脑 1440×900，首次读取停留 0、再次读取停留 100；输入卡片的屏幕坐标前后完全一致，结果仍显示在其下方。使用原有回环 fixture 和临时浏览器测量脚本，不创建生产下载任务。现有完整浏览器流程、5 项网页 Node 测试、JS 语法、TypeScript 与演示构建通过；只改网页滚动行为，未改 API、下载、收费、小程序或文案。部署与公网静态资源复验见 `api/deploy/OPERATIONS.md`。

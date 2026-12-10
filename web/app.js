@@ -266,7 +266,6 @@ $('share-form').addEventListener('submit', async event => {
     revision++
     currentId = job.id; requestId = null; jobs = [job, ...jobs.filter(j => j.id !== job.id)]
     render(); history(); await refresh()
-    if (mobile) $('result').scrollIntoView({ block: 'start' })
   } catch (error) { showError(error) }
   finally { $('read').disabled = false }
 })
