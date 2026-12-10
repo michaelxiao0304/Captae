@@ -268,3 +268,11 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 - 阿里云发布 `/opt/captae/releases/web-scroll-de374e4`，源码 `de374e41639ff3de21adce70ad16c62828deb6cc`。69 个发布文件核对哈希，逐个确认 API Python 文件与此前一致，确认无进行中任务后切换，仅重启 `captae-api`。AWS、worker、relay、环境、Nginx、证书及原站点未改。
 - 公网 `app.js` 返回 200、`Cache-Control: no-cache`，SHA-256 `6ff2336c4dc181361faa1fbd5dcfff4e09f5ab5fe7908d75f5ac04896393b114` 与源码一致。真实公网静态页面上再次验证 3 种视口、首次及连续读取，输入卡片和滚动位置均稳定；此次浏览器检查拦截所有业务 API 请求，仅验证页面行为，没有创建生产任务或会话。阿里云三个服务 active、NRestarts=0，原五项配置/证书哈希不变。
 - 本机 fixture 已正常停止并自动清理临时数据。回滚路径 `/opt/captae/rollback/web-scroll-de374e4/previous-release` 指向 `xhs-original-ade8ddb`；恢复链接后重启 `captae-api` 即可，不更改数据库。用户刷新网页即加载新行为。
+
+## 图片批量保存（image-save-4be9943）
+
+- 两端发布 `/opt/captae/releases/image-save-4be9943`，源码 `4be9943829c6ca47e30a4bc95d17ca865cd2d90d`。72 个文件逐项核对；本机与两端各 98 项 Python（97 通过、1 跳过），8 项网页 Node、原浏览器流程/分批选择/图片批量保存、i18n、语法、TypeScript、演示构建通过。先检查无活动任务，备份数据库后切换自身服务。
+- 网页下载完成后按本次选择自动提供图片保存；视频交互不变。新增静态模块 `images.js`，原 ZIP 路由支持严格的 `images=条目编号` 过滤，仍执行所有者/收费/文件权限检查；没有改源站解析、Rust、CLI、worker 或小程序，也没有新增依赖。
+- 公网原小红书 9 图链接选前两图，HTTP 下自动批量弹层、图片专用 ZIP、PNG 原图哈希和刷新不重复均通过；五个前端模块与本地字节相同，收费未开启。公网测试不代表系统相册验收；HTTPS 文件分享和手机系统确认限制详见 `web/IMAGE-SAVE-LOG.md`。
+- 两端 active、NRestarts=0。阿里云原五项配置/证书哈希不变，未调整 Nginx、账号、环境或其他应用。已精确清理一个阿里云测试任务和对应文件/会话，没有 AWS 委托测试任务。
+- 两端 `/opt/captae/rollback/image-save-4be9943/previous-release` 保存此前版本：阿里云 `web-scroll-de374e4`、AWS `xhs-original-ade8ddb`。回退仅恢复代码和重启 Captae，不恢复旧账本覆盖新交易。
