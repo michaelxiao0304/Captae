@@ -276,3 +276,11 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 - 公网原小红书 9 图链接选前两图，HTTP 下自动批量弹层、图片专用 ZIP、PNG 原图哈希和刷新不重复均通过；五个前端模块与本地字节相同，收费未开启。公网测试不代表系统相册验收；HTTPS 文件分享和手机系统确认限制详见 `web/IMAGE-SAVE-LOG.md`。
 - 两端 active、NRestarts=0。阿里云原五项配置/证书哈希不变，未调整 Nginx、账号、环境或其他应用。已精确清理一个阿里云测试任务和对应文件/会话，没有 AWS 委托测试任务。
 - 两端 `/opt/captae/rollback/image-save-4be9943/previous-release` 保存此前版本：阿里云 `web-scroll-de374e4`、AWS `xhs-original-ade8ddb`。回退仅恢复代码和重启 Captae，不恢复旧账本覆盖新交易。
+
+## 图片独立文件批量下载（image-files-bc350ac）
+
+- 阿里云发布 `/opt/captae/releases/image-files-bc350ac`，源码 `bc350acf616baadebb761a8cf991d17e11fda239`。72 个文件逐项校验哈希，逐个确认 API Python 与上一版完全相同；无进行中任务时切换，只重启 `captae-api`。AWS 保持 `image-save-4be9943`，下载分流和接口不变。
+- HTTP 网页批量图片改为独立原文件下载，移除网页 ZIP 入口；HTTPS 系统分享保留，视频交互保留。浏览器可能要求多文件下载许可，可展开单张链接补下。没有修改数据库结构、Rust、CLI、小程序、依赖、收费配置或其他应用。
+- Chrome 与 WebKit 实际下载 JPEG/GIF 并核对原始字节；完整浏览器流程与分批选择通过，8 项网页 Node、JS 语法、i18n、TypeScript、演示构建通过。独立测试服务已停止并清理临时数据。详见 `web/IMAGE-SAVE-LOG.md`。
+- 阿里云三个 Captae 服务 active、NRestarts=0，原五项 Nginx/证书哈希不变。回滚路径 `/opt/captae/rollback/image-files-bc350ac/previous-release` 指向 `image-save-4be9943`；等待任务完成后恢复链接并重启 `captae-api`，不覆盖数据库。
+- 公网 HTTP 实测既有小红书 9 图笔记的前两图，一次点击实际得到两个独立 PNG（5,976,114 / 5,312,562 字节），首图与已验证原图哈希一致。五个前端模块与源码相同，无 ZIP 入口，刷新不重复弹出，页面无脚本错误，收费未开启。已精确清理一个测试任务、文件与独立测试会话；没有 AWS 委托任务。
