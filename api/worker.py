@@ -204,7 +204,7 @@ class Engine:
             result = self.cli_json("probe", url, directory)
             if album and not result.get('entries'):
                 result['_previews'] = {0: album[0]}
-            elif not result.get('entries') and not result.get('isLive'):
+            if not result.get('entries') and not result.get('isLive') and (not album or platform == 'tiktok.com'):
                 # Reuse the existing CLI's bounded sample path for extractors which
                 # expose a cover but no direct media URL (notably Instagram).
                 sample_dir = directory / 'preview-sample'
@@ -231,7 +231,11 @@ class Engine:
     def download(self, url, directory, entry, quality):
         output = directory / "out"
         output.mkdir(exist_ok=True)
-        flags = ["--out", str(output), "--format", "MP4"]
+        # TikTok's HD variants can be H.265. Preserve the selected resolution
+        # instead of the CLI's MP4 preference for a lower H.264 variant; the
+        # existing compatible_video step produces phone-safe MP4 afterwards.
+        format_name = "保持原格式" if site(url) == 'tiktok.com' else "MP4"
+        flags = ["--out", str(output), "--format", format_name]
         if entry:
             flags.extend(["--items", str(entry)])
         if quality:

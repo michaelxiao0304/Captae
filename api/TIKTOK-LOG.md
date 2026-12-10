@@ -7,6 +7,7 @@
 - 用户样例 `https://vt.tiktok.com/ZSGNEXrxn/` 在 AWS 展开为 `https://www.tiktok.com/@realmadrid/video/7717461159133203734`。现有 Captae CLI 已能解析 16 秒视频、1080p/720p/576p 选项，并下载 MP4；原阻挡点是 API 的来源白名单未包含 TikTok。
 - `worker.py` 增加 TikTok 视频/图集地址和 vt/vm/www 的短链形式。每次跳转继续经过原白名单校验，拒绝任意外站、内网地址、主页和直播。阿里云在联网之前按原有分流逻辑把任务交给 AWS，短链展开也在 AWS，不增加客户端接口或客户端来源直连。
 - 视频复用 Captae CLI → yt-dlp、原有画质选择、FFmpeg 手机兼容处理与首帧预览。图集复用已安装的 gallery-dl、原有图片下载/格式处理/预览；关闭 TikTok 背景音乐与封面提取，避免它们被当作帖子素材。
+- 实测发现原 CLI 的 MP4 偏好会优先取 H.264（此帖只有 576×1024），即使所选 1080p 的 H.265 存在。TikTok 调用改为原格式下载，再交给既有 `compatible_video` 转成 H.264/AAC；不修改 CLI/Rust 或其他平台策略。视频预览优先复用原 CLI 的受限样片生成首帧，失败仍可使用现有封面后备。
 - `media.py` 增加 TikTok CDN 白名单，按精确帖子 ID 过滤 gallery 元数据，不接受关联帖或缺失 ID 的素材。原 48 项、190 MiB 上限、文件归属、预览鉴权、token 与小程序付款门禁继续使用。
 - 网页平台行和小程序说明加入 TikTok；各端继续使用原 API、选择和保存逻辑。未改 Rust、CLI、下载器版本、Nginx、微信登录、收费配置或客户端服务地址。
 
