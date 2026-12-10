@@ -12,6 +12,7 @@ import type { Job, Modal } from './types'
 export function App() {
   const state = useSyncExternalStore(model.subscribe, model.snapshot)
   const [text, setText] = useState(''), [token, setToken] = useState('')
+  const shareInput = useRef<HTMLInputElement>(null)
   const [selections, setSelections] = useState<Record<string, number[]>>({})
   const [modal, setModalState] = useState<(Modal & { instance: number }) | null>(null)
   const modalSequence = useRef(0)
@@ -66,9 +67,14 @@ export function App() {
       if (mobile) (document.activeElement as HTMLElement)?.blur()
       void model.read(text, token).catch(() => {})
     }}>
-      <TextField id="share" label={t('分享链接')} value={text} onValueChange={value => { setText(value); model.resetRequest() }}
-        clearLabel={t('清空分享链接')} placeholder={t('粘贴链接，或包含链接的完整分享文案')}
-        maxLength={4096} required inputMode="url" autoCapitalize="off" spellCheck={false} />
+      <div className="share-input-row">
+        <TextField ref={shareInput} id="share" label={t('分享链接')} value={text} onValueChange={value => { setText(value); model.resetRequest() }}
+          clearable={false} placeholder={t('粘贴链接，或包含链接的完整分享文案')}
+          maxLength={4096} required inputMode="url" autoCapitalize="off" spellCheck={false} />
+        <Button type="button" aria-label={t('清空分享链接')} disabled={!text} onClick={() => {
+          setText(''); model.resetRequest(); shareInput.current?.focus({ preventScroll: true })
+        }}>{t('清空')}</Button>
+      </div>
       {state.billing.enabled && <div id="token-field" className="form-field">
         <TextField id="access-token" label={t('单次 token')} type="password" value={token} required autoComplete="off" maxLength={100}
           onValueChange={value => { setToken(value); model.resetRequest() }} />
