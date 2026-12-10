@@ -12,7 +12,9 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 - 命令行 `captae`：浏览器插件的 Native Messaging 宿主、AI 助手用的 MCP 服务器，以及 probe / download / update / engine / status 等命令。
 - `skills/captae/SKILL.md`：写给 AI 助手的工具说明。
 
-## 微信小程序分支（2026-12-02 — 12-03）
+## 微信小程序与网页分支（2026-12-02 — 12-11）
+
+2026-12-11：网页下载页与控制台按用户指定的 Liquid Glass skill 重构为 React 19 + Tailwind v4，官方组件原样保留并锁定版本。源码现位于 `web/src/`，旧 `web/app.js` 等已删除；`npm run build --prefix web` 生成并提交 `web/dist/`，服务端不需要 Node。阿里云发布 `glass-9d2ff23`，AWS 程序不变；API 仅调整 `browser.py` 静态资源映射与样式 CSP，下载/转发/收费仍复用原能力。Chrome/WebKit、控制台 token、6 条真实 IG/X 用例及公网部署复验完成，原 Nginx/证书配置未改，两台机器的本轮测试任务已精确清理。构建与组件约束见 `web/DEVELOPMENT.md`，完整改动、验证边界见 `web/LIQUID-GLASS-LOG.md`。以下为历史改动记录。
 
 用户报告 iPhone 批量文件下载只保存一张，并确认先采用顺序下载。网页现按 iPhone/iPad 每次点击发起一张原图，在同一按钮继续下一张，支持上一张和所有单张链接重试，不把请求数当作保存成功；HTTPS 多文件系统分享和视频流程保留。阿里云发布 `ios-download-cbc30a6`，AWS 版本不变；Chrome/WebKit 本地流程、6 条 Instagram/X 公网用例及发布后三图顺序保存已复测，真机系统确认仍需复验，详见 `web/IMAGE-SAVE-LOG.md`。
 

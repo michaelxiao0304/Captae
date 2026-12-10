@@ -58,4 +58,3 @@ ub-mode 的 crapper、dryer、mutator 工具在本会话不可用；使用既有
 - 阿里云原 default 站点、secretchat HTTP/HTTPS 片段、IP 证书及私钥共 5 项指纹与部署前一致，没有改动现有 Nginx、证书、原应用或生产收费状态。
 - 按任务 ID、请求 ID、会话归属和免费状态逐条核对后，分别清理阿里云与 AWS 本轮 6 个测试任务及媒体；删除本机测试会话凭据，停止两套 fixture 并自动删除其临时数据库。
 - 保留用户原有 `miniapp/project.config.json` 改动及 `.archify/`，未纳入本次提交。
-
