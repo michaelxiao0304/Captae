@@ -307,3 +307,13 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 阿里云切换至 `/opt/captae/releases/clear-cb7fd0a`，分享输入框旁提供常驻「清空」文字按钮，48px 点击高度，清空后恢复输入焦点。仅网页源代码与构建调整，全部 API 模块逐字不变，AWS 程序不变；激活前核对 127 文件哈希与无进行中任务，只重启 `captae-api`，API/worker/relay 均 active。回滚记录 `/opt/captae/rollback/clear-cb7fd0a/previous-release` 指向 `glass-9d2ff23`。
 
 Chrome/WebKit 手机和电脑尺寸、既有 glass 流程、构建/词表/源码哈希检查通过；6 条 IG/X 真链重新解析和抽样下载，5 条成功、X-02 保持受限无素材。候选网页保存及正式网页清空复验通过，公网页面/JS/CSS 与构建哈希相同。管理页 200、原首页 302，原 Nginx/证书的 5 项指纹与收费状态未变化。两端本轮各 6 个测试任务、媒体和会话已精确清理，详情见上述网页改版记录。
+
+## 2026-12-11：TikTok 视频与图集
+
+两端当前发布 `/opt/captae/releases/tiktok-cc633f7`（代码 `98b0a1d`、`cc633f7`），各 129 个文件逐项核验哈希。TikTok 的视频/图集和 vt/vm/www 短链交给原 AWS 分流，阿里云不向 TikTok 直接发起请求。API 只扩展来源/CDN、图集原帖匹配及 TikTok 高清视频的原格式下载/既有手机兼容转换调用；复用现有 CLI、yt-dlp、gallery-dl 和 FFmpeg。网页与小程序共用原接口，平台说明加入 TikTok，没有新增服务器依赖或修改 Rust/CLI。
+
+本机、AWS、阿里云各 103 项 Python 检查（102 通过、1 既有可选测试跳过）；21 项客户端检查、构建、i18n 与浏览器回归通过。用户短链通过正式阿里云网页/API → AWS 得到 1080×1920 H.264/AAC MP4，另一个 5 图样例完成全部预览、首尾原图和正式网页顺序保存/重试。既有 6 条 IG/X 用例复验：5 条正常下载，受限 X-02 保持无素材/下载入口。小程序代码完成，按用户要求由其在 IDE 检查，未做真实登录或系统相册验收。详细结果见 [TikTok 记录](../TIKTOK-LOG.md)。
+
+确认无活动任务后依次切换 AWS、阿里云，仅重启自身 API/worker/relay，最终全部 active。公网 HTML/JS/CSS 与构建一致，管理页 200；两端所有 Nginx 文件内容哈希前后一致，原站点、环境、证书与收费设置未改。已精确清理两端各 8 个测试任务、测试媒体和会话，以及未激活候选与临时上传包。
+
+回滚记录 `/opt/captae/rollback/tiktok-cc633f7/previous-release` 分别指向阿里云 `clear-cb7fd0a`、AWS `image-save-4be9943`。等待任务完成后恢复代码链接并重启自身服务即可；无数据库结构改动，不恢复旧数据库覆盖新交易。

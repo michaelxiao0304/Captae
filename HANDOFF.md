@@ -14,6 +14,8 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 
 ## 微信小程序与网页分支（2026-12-02 — 12-11）
 
+2026-12-11 TikTok 接入：网页和小程序已支持视频、图集及 vt/vm/www 短链，全部由 AWS 展开、解析和下载，继续经阿里云交付。两端当前发布 `tiktok-cc633f7`；用户短链实际得到 1080×1920 H.264/AAC，另一个 5 图用例的缩略图和首尾图片下载通过，正式网页手机尺寸的保存/播放已验证。103 项后端测试（102 通过、1 原有跳过）、21 项客户端测试及 6 条 IG/X 回归完成。小程序代码完成，用户明确自行在 IDE 验收，未做模拟器/真机验收。未改 Rust/CLI、引擎版本、收费或原站点配置；具体改动、测试与回滚见 `api/TIKTOK-LOG.md`。以下发布名为历史记录。
+
 2026-12-11 后续：分享输入框的小叉号改为常驻「清空」文字按钮，手机/电脑均可一键清空并回到输入焦点。阿里云当前发布 `clear-cb7fd0a`，全部 API 和 AWS 程序不变；Chrome/WebKit、6 条 IG/X 真链和公网复验完成。详见 `web/LIQUID-GLASS-LOG.md` 最后一节。
 
 2026-12-11：网页下载页与控制台按用户指定的 Liquid Glass skill 重构为 React 19 + Tailwind v4，官方组件原样保留并锁定版本。源码现位于 `web/src/`，旧 `web/app.js` 等已删除；`npm run build --prefix web` 生成并提交 `web/dist/`，服务端不需要 Node。阿里云发布 `glass-9d2ff23`，AWS 程序不变；API 仅调整 `browser.py` 静态资源映射与样式 CSP，下载/转发/收费仍复用原能力。Chrome/WebKit、控制台 token、6 条真实 IG/X 用例及公网部署复验完成，原 Nginx/证书配置未改，两台机器的本轮测试任务已精确清理。构建与组件约束见 `web/DEVELOPMENT.md`，完整改动、验证边界见 `web/LIQUID-GLASS-LOG.md`。以下为历史改动记录。
