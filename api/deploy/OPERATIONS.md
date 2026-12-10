@@ -292,3 +292,12 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 - Chrome/WebKit 顺序下载、原图/GIF 字节、单张重试、视频、HTTPS 分享及刷新通过；完整浏览器、分批选择、8 项 Node、JS 语法、i18n、TypeScript、演示构建通过。Playwright WebKit 不等同于 iPhone Safari 完整应用；真机系统确认待用户复验。
 - 6 条 Instagram/X 用例逐条经公网解析，5 个公开帖子实际下载并解码通过，X 受限帖无媒体/文件；详细结果在 `api/tests/LIVE-SOURCES.md`。候选手机视口逐条验证保存界面；发布后正式资源与源码相同，三图顺序下载、重试、刷新再次通过。收费保持关闭。
 - 精确清理 6 个阿里云及 6 个 AWS 测试任务、媒体与独立会话，保留用户任务。回滚目录 `/opt/captae/rollback/ios-download-cbc30a6/previous-release` 指向 `image-files-bc350ac`；等待任务完成后恢复链接并重启 API，不覆盖数据库。
+
+
+## 2026-12-11：Liquid Glass 网页改版
+
+发布代码 `9d2ff23`，阿里云 `/opt/captae/releases/glass-9d2ff23`。下载页和控制台改为 React 19 + 官方 Liquid Glass 组件；`web/dist/` 随提交部署，服务器不安装 Node。唯一 API 运行代码变化是 `browser.py` 的固定构建资源映射与组件所需样式 CSP；业务 API、下载引擎、收费、转发均复用原实现。
+
+候选目录 Linux 98 项 Python 回归（97 通过，1 项既有可选真实 CLI 测试未开启），激活前验证 127 个文件哈希、其他 API 模块与旧版本完全相同、无进行中任务。保留旧发布回滚，只重启 API；API/worker/relay 均 active。公网下载页、管理页和 JS/CSS 均 200，字节哈希与提交构建一致；IP 原首页仍 302，原 5 项站点/片段/证书指纹未变化。
+
+本机 Chrome/WebKit、控制台 token 流程和 6 条真实 IG/X 用例均已按预期复验（5 条正常解析与实际下载，X-02 受限且无下载控件）。线上 UI 再次验证原图独立保存与视频入口。之后核对归属并删除 Ali/AWS 各 6 个本轮测试任务及测试媒体，未改生产收费设置。详细组件来源、改动范围和验证边界见 [网页改版记录](../../web/LIQUID-GLASS-LOG.md)，构建流程见 [网页开发](../../web/DEVELOPMENT.md)。

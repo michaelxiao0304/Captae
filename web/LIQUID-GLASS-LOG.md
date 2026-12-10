@@ -48,4 +48,14 @@ ub-mode 的 crapper、dryer、mutator 工具在本会话不可用；使用既有
 - 控制台在单独 8792 fixture（临时数据库）通过登录、收费确认开关、生成 2 个 token、首次绑定、无素材释放、有素材消费、重复使用拒绝、关闭收费和退出。390/768/1440 布局通过；生产收费设置未改变。
 - 已人工查看 PC、手机、深色、真实图片顺序保存、管理控制台截图。测试并非真实手机系统相册验收。
 
-部署和精确测试数据清理结果在完成后补记。
+## 部署与公网复验
+
+- 代码提交 `9d2ff23`，发布目录 `/opt/captae/releases/glass-9d2ff23`；已推送 `codex/wechat-miniapp`。
+- 阿里云候选目录 Linux Python 98 项，97 通过、1 项既有真实 CLI 可选测试跳过。激活前核对 127 个文件哈希，确认除 `api/browser.py` 外所有 API 运行模块与旧发布逐字一致，并检查无正在处理的任务。
+- 原子切换 `current`，只重启 `captae-api`；API、worker、relay 均 active，旧发布保留以供回滚。AWS 未变更程序或配置。
+- 公网 `/captae/`、`/captae/admin/`、`app.js`、`style.css` 均 200，与提交构建的 SHA-256 完全相同；安全响应头正确。原 IP 首页仍为 302。
+- 在已部署页面重新打开上表全部 6 个真实任务，验证 IG 图片逐次独立下载、末项重试、IG/X 视频 metadata 和受限 X 无素材。此次未拦截或替换线上静态资源。
+- 阿里云原 default 站点、secretchat HTTP/HTTPS 片段、IP 证书及私钥共 5 项指纹与部署前一致，没有改动现有 Nginx、证书、原应用或生产收费状态。
+- 按任务 ID、请求 ID、会话归属和免费状态逐条核对后，分别清理阿里云与 AWS 本轮 6 个测试任务及媒体；删除本机测试会话凭据，停止两套 fixture 并自动删除其临时数据库。
+- 保留用户原有 `miniapp/project.config.json` 改动及 `.archify/`，未纳入本次提交。
+
