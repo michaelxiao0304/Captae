@@ -1,5 +1,6 @@
 <view class="page">
   <text class="title">{{l.title}}</text>
+  <text class="muted">{{l.platforms}}</text>
   <text class="muted">{{authenticated ? l.loggedIn : l.loggingIn}}</text>
   <text wx:if="{{authenticated}}" class="muted">{{charging ? l.fee : l.free}}</text>
   <view class="panel">

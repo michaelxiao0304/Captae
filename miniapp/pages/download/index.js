@@ -7,6 +7,7 @@ function labels() {
     fee: t('确认有素材后需支付 ¥0.50，与是否下载无关；无素材不收费。'),
     free: t('当前免费使用'), paymentInfo: t('已发现可下载内容，支付后展示素材。'),
     title: t('多媒体助手'), placeholder: t('粘贴帖子分享链接或整段分享文案'),
+    platforms: t('支持 B 站、X、Instagram、小红书、Threads 和 TikTok'),
     resolve: t('读取链接'), jobs: t('最近的任务'), get: t('准备文件'), save: t('保存到相册'),
     all: t('全部素材'), best: t('最高可用'), image: t('图片'), video: t('视频'),
     entry: t('选择内容'), quality: t('清晰度'), retry: t('重试'), settings: t('打开相册权限设置'),

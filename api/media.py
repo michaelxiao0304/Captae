@@ -18,6 +18,7 @@ CDNS = {
     "x.com": ("twimg.com",),
     "instagram.com": ("cdninstagram.com", "fbcdn.net"),
     "threads.com": ("cdninstagram.com", "fbcdn.net"),
+    "tiktok.com": ("tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktok.com", "tiktokv.com"),
     "bilibili.com": ("hdslb.com", "biliimg.com", "bilivideo.com", "bilivideo.cn"),
     "xiaohongshu.com": ("xhscdn.com", "rednotecdn.com", "xhscdn.net"),
 }
@@ -106,6 +107,8 @@ def gallery_media(records, post):
         if site(post) == "x.com" and str(meta.get("tweet_id", ref[ref.index("status") + 1])) != ref[ref.index("status") + 1]:
             continue
         if site(post) == "instagram.com" and meta.get("post_shortcode", ref[-1]) != ref[-1]:
+            continue
+        if site(post) == "tiktok.com" and str(meta.get("id", "")) != ref[-1]:
             continue
         if url.startswith("ytdl:"):
             url = url[5:]

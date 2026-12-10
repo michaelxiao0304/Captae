@@ -57,7 +57,7 @@ python api/server.py local
 | --- | --- |
 | B 站，包括 `b23.tv` 短链、移动站和动态链接 | 阿里云本机 Captae CLI / 下载工具 |
 | 小红书，包括 `xhslink.com`、`xhslink.cn` 短链 | 阿里云本机 Captae CLI / 下载工具 |
-| X、Instagram、Threads | 经校验证书的 HTTPS 委托 AWS 下载；文件经阿里云流式返回 |
+| X、Instagram、Threads、TikTok | 经校验证书的 HTTPS 委托 AWS 下载（含短链展开）；文件经阿里云流式返回 |
 
 小程序 API 的路径、任务 ID 格式和响应字段不变，不需要客户端判断平台或持有 AWS 地址。阿里云本地 worker 和 AWS relay 分别处理各自队列，AWS 不可用时本地队列仍可处理。海外媒体文件不在阿里云重复落盘。
 

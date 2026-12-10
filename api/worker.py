@@ -25,11 +25,13 @@ POSTS = {
     "x.com": r"/(?:[A-Za-z0-9_]{1,15}|i/web)/status/[0-9]+(?:/(?:video|photo)/[1-4])?",
     "instagram.com": r"/(?:[A-Za-z0-9_.]+/)?(?:reel|reels|p|tv)/[A-Za-z0-9_-]+",
     "threads.com": r"/(?:@[A-Za-z0-9_.]+/post|t)/[A-Za-z0-9_-]+",
+    "tiktok.com": r"/@[A-Za-z0-9_.-]+/(?:video|photo)/[0-9]+",
     "xiaohongshu.com": r"/(?:explore|discovery/item|search_result|user/profile/[0-9a-fA-F]{24})/[0-9a-fA-F]{24}",
 }
 ALIASES = {"threads.net": "threads.com", "twitter.com": "x.com", "rednote.com": "xiaohongshu.com", "m.bilibili.com": "bilibili.com"}
 XHS_SHORT_PATH = r"/(?:[A-Za-z0-9]+/)?[A-Za-z0-9]+"
 SHORT = {"b23.tv": r"/[A-Za-z0-9]+", "xhslink.com": XHS_SHORT_PATH, "xhslink.cn": XHS_SHORT_PATH,
+         "vt.tiktok.com": r"/[A-Za-z0-9]+", "vm.tiktok.com": r"/[A-Za-z0-9]+", "tiktok.com": r"/t/[A-Za-z0-9]+",
          "threads.com": r"/share/[A-Za-z0-9_-]+", "instagram.com": r"/share/(?:reel/|p/)?[A-Za-z0-9_-]+"}
 
 
@@ -53,7 +55,7 @@ def source_url(text):
     if host == "bilibili.com" and re.fullmatch(r"/dynamic/[0-9]+", path):
         path = path.replace("/dynamic/", "/opus/")
     if host in SHORT and re.fullmatch(SHORT[host], path):
-        share_host = "www." + host if host in ("threads.com", "instagram.com") else host
+        share_host = "www." + host if host in ("threads.com", "instagram.com", "tiktok.com") else host
         return urlunsplit(("https", share_host, path, "", ""))
     if host not in POSTS or not re.fullmatch(POSTS[host], path):
         raise Failure("unsupported")
@@ -172,11 +174,12 @@ class Engine:
         platform = site(url)
         album = []
         detail_error = None
-        if platform in ("x.com", "instagram.com") or "/opus/" in url or "/read/cv" in url:
+        if platform in ("x.com", "instagram.com", "tiktok.com") or "/opus/" in url or "/read/cv" in url:
             try:
                 tool = os.environ.get("GALLERY_DL_BIN", "gallery-dl")
                 raw = run_command([tool, "--config-ignore", "--no-input", "--retries", "1", "--range", "1-49",
-                                   "-o", "extractor.twitter.retweets=false", "-o", "extractor.instagram.videos=merged", "-j", url],
+                                   "-o", "extractor.twitter.retweets=false", "-o", "extractor.instagram.videos=merged",
+                                   "-o", "extractor.tiktok.audio=false", "-o", "extractor.tiktok.covers=false", "-j", url],
                                   directory, {"PATH": os.environ["PATH"], "HOME": str(directory)}, 90, "unavailable")
                 album = gallery_media(json.loads(raw), url)
             except Failure as err:

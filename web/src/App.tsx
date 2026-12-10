@@ -60,7 +60,7 @@ export function App() {
     else setModal({ kind: 'quality', job, entries })
   }
   return <><Header /><main>
-    <section className="intro"><span className="eyebrow">Bilibili · X · Instagram · {t('小红书')} · Threads</span>
+    <section className="intro"><span className="eyebrow">Bilibili · X · Instagram · {t('小红书')} · Threads · TikTok</span>
       <h1>{t('让喜欢的内容，留在手边。')}</h1><p>{t('粘贴分享链接，下载图片、动图与视频。')}</p></section>
     <form id="share-form" className="panel composer" onSubmit={event => {
       event.preventDefault()

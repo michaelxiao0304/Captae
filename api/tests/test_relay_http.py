@@ -68,6 +68,7 @@ class RelayHTTP(unittest.TestCase):
                     for request, url, worker in [
                         ("local-request", "https://www.bilibili.com/opus/123456", domestic_worker),
                         ("foreign-request", "https://www.instagram.com/p/abcd", remote_worker),
+                        ("tiktok-request", "https://www.tiktok.com/@nasa/photo/7701866987609197837", remote_worker),
                     ]:
                         token = store.billing.issue(1, '')[0]['token'] if charged else ''
                         status, job = call(app, "POST", "/jobs", {"text": url, "requestId": request, 'accessToken': token}, alice)
@@ -90,8 +91,8 @@ class RelayHTTP(unittest.TestCase):
                         self.assertEqual([f['entry'] for f in call(app, 'GET', path, token=alice)[1]['files']], [1,3,2])
                         self.assertEqual(call(app, 'GET', path + '/files/2', token=alice), (200, b'\xff\xd8fixture-image'))
                         jobs.append(job["id"])
-                    self.assertEqual(len(call(app, "GET", "/jobs", token=alice)[1]["jobs"]), 2)
-                    self.assertEqual(len(origin_store.list_jobs(owner)), 1)
+                    self.assertEqual(len(call(app, "GET", "/jobs", token=alice)[1]["jobs"]), 3)
+                    self.assertEqual(len(origin_store.list_jobs(owner)), 2)
                     self.assertEqual(call(Application(origin_store, lambda code: code), 'POST', '/session', {'code': 'any'})[0], 403)
                     if charged:
                         self.assertTrue(all(t['state'] == 'used' for t in store.billing.tokens()))

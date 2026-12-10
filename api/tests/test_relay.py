@@ -50,6 +50,7 @@ class Routing(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertEqual(backend_for_url(source_url("分享 " + url)), "local")
         for url in ["https://x.com/alice/status/123", "https://instagram.com/p/abc",
+                    "https://vt.tiktok.com/ZSGNEXrxn/", "https://www.tiktok.com/@nasa/photo/7701866987609197837",
                     "https://www.threads.com/share/BBpup13JAV"]:
             self.assertEqual(backend_for_url(source_url(url)), "aws")
         for url in ["https://bilibili.com.evil.test/video/BV17x411w7KC", "https://xhslink.cn@evil.test/o/abc"]:
