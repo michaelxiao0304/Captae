@@ -131,21 +131,33 @@ def bili_media(item):
     return [asset("image", pic.get("src") or pic["url"]) for pic in pictures]
 
 
+def rednote_image_url(photo):
+    # H5_DTL / !h5_1080jpg adds a central platform watermark. The published
+    # fileId addresses the original asset without a lossy image transform.
+    file_id = photo.get('fileId')
+    if (isinstance(file_id, str) and 0 < len(file_id) <= 512
+            and re.fullmatch(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)*', file_id)):
+        return 'https://sns-img-qc.xhscdn.com/' + file_id
+    infos = photo.get('infoList') or []
+    return photo.get('urlDefault') or photo.get('url') or next((v['url'] for v in infos if v.get('url')), '')
+
+
 def rednote_media(note):
     if note.get("type") == "video":
         streams = note.get("video", {}).get("media", {}).get("stream", {})
         for variant in streams.get("h264") or []:
             if variant.get("masterUrl"):
                 photos = note.get('imageList') or [{}]
-                return [asset("video", variant["masterUrl"], photos[0].get('urlDefault') or photos[0].get('url'))]
+                return [asset("video", variant["masterUrl"], rednote_image_url(photos[0]))]
         return []
     out = []
     for photo in note.get("imageList", []):
         infos = photo.get("infoList") or []
-        url = photo.get("urlDefault") or photo.get("url") or next((v["url"] for v in infos if v.get("url")), "")
+        url = rednote_image_url(photo)
         if not url:
             raise Failure("unsupported_media")
-        out.append(asset("image", url))
+        thumbnail = next((v.get('url') for v in infos if v.get('imageScene') == 'H5_PRV' and v.get('url')), None)
+        out.append(asset("image", url, thumbnail))
         clips = (photo.get("stream") or {}).get("h264") or []
         if clips and clips[0].get("masterUrl"):
             out.append(asset("video", clips[0]["masterUrl"]))

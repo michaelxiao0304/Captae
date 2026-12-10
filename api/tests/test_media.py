@@ -78,6 +78,34 @@ class Album(unittest.TestCase):
             'draw': None, 'opus': {'pics': [{'url': 'https://i0.hdslb.com/animated.gif'}]}}}}}
         self.assertEqual(bili_media(item), [{'kind': 'image', 'url': 'https://i0.hdslb.com/animated.gif'}])
 
+    def test_xhs_prefers_original_asset_over_watermarked_h5_variant(self):
+        photo = {'fileId': 'notes_pre_post/1040g3k8_example',
+                 'urlDefault': 'https://sns-webpic.xhscdn.com/signed!h5_1080jpg',
+                 'infoList': [{'imageScene': 'H5_DTL', 'url': 'https://sns-webpic.xhscdn.com/detail'},
+                              {'imageScene': 'H5_PRV', 'url': 'https://sns-webpic.xhscdn.com/preview'}]}
+        self.assertEqual(rednote_media({'type': 'normal', 'imageList': [photo]}), [
+            {'kind': 'image', 'url': 'https://sns-img-qc.xhscdn.com/notes_pre_post/1040g3k8_example',
+             'thumbnail': 'https://sns-webpic.xhscdn.com/preview'}])
+
+    def test_xhs_original_preserves_animation_live_photo_and_video_cover(self):
+        photo = {'fileId': 'photos/animated.gif', 'url': 'https://sns-webpic.xhscdn.com/cover!h5_1080jpg',
+                 'livePhoto': True, 'stream': {'h264': [{'masterUrl': 'https://sns-video.xhscdn.com/live.mp4'}]}}
+        self.assertEqual(rednote_media({'type': 'normal', 'imageList': [photo]}), [
+            {'kind': 'image', 'url': 'https://sns-img-qc.xhscdn.com/photos/animated.gif'},
+            {'kind': 'video', 'url': 'https://sns-video.xhscdn.com/live.mp4'}])
+        video = {'type': 'video', 'imageList': [photo],
+                 'video': {'media': {'stream': {'h264': [{'masterUrl': 'https://sns-video.xhscdn.com/video.mp4'}]}}}}
+        self.assertEqual(rednote_media(video)[0]['thumbnail'], 'https://sns-img-qc.xhscdn.com/photos/animated.gif')
+
+    def test_xhs_invalid_or_absent_original_id_retains_source_url(self):
+        fallback = 'https://sns-webpic.xhscdn.com/provided.jpg'
+        for file_id in (None, '', 123, '../secret', 'a/../b', '/absolute', '//evil.test/x',
+                        'https://evil.test/x', 'a?process=1', 'a%2fb', 'a\\b', 'a'*513):
+            with self.subTest(file_id=file_id):
+                photo = {'fileId': file_id, 'url': fallback}
+                self.assertEqual(rednote_media({'type': 'normal', 'imageList': [photo]}),
+                                 [{'kind': 'image', 'url': fallback}])
+
     def test_threads_selects_only_matching_post(self):
         media = {"code": "match123", "carousel_media": [{"image_versions2": {"candidates": [{"url": "https://scontent.cdninstagram.com/1.jpg"}]}},
                                                         {"video_versions": [{"url": "https://scontent.cdninstagram.com/2.mp4"}]}]}
