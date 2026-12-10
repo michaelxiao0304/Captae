@@ -253,3 +253,11 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 - 两端服务 active、NRestarts=0，AWS 活跃 worker 哈希与源码一致。阿里云原五个配置及证书哈希不变，没有修改账号、SSH 配置、引擎或依赖。回滚目录 `/opt/captae/rollback/instagram-share-5a71453/` 保存上一版本 `instagram-baace5e` 与停服务后的 `jobs-before-instagram-share.sqlite3`（0600）；回退仅切代码，不恢复旧账本覆盖新交易。
 - 公网隔离 Chrome 完整读取两个原短链；第一条选第 1/5 项得到两张 JPEG（ZIP 内文件合计 2,232,397 字节），第二条选第 1/6 项得到 JPEG + MP4（合计 3,728,777 字节）。ZIP 的文件目录与 CRC 均通过，MP4 用 FFprobe 核实 H.264、6.533333 秒；用户直链对照仍返回 4 图，浏览器无页面错误，收费保持关闭。本次实测抽选下载，不宣称已下载混合帖全部 15 项。
 - 已精确清理本轮 3 个阿里云和对应 3 个 AWS 测试任务、文件及测试会话，删除隔离候选代码，未改用户任务与账本。旧失败任务不自动重试，重新提交短链即可使用修复。
+
+## 小红书原图（xhs-original-ade8ddb）
+
+- 两端发布 `/opt/captae/releases/xhs-original-ade8ddb`，源码 `ade8ddb3b71860df3ecbc2a1483666a1f87a167e`，69 个文件逐项校验；本机及两端各 95 项后端回归（94 通过、1 项旧 opt-in 跳过）。先 AWS 后阿里云更新，切换前确认无活动任务并备份数据库，仅重启 Captae 服务。
+- 原 H5 大图自带中央平台水印，现优先根据页面公布的 `fileId` 选择公开原图。只调整 `api/media.py` 的图片/封面地址选择，复用预览、下载、鉴权和收费流程，未改 Rust、CLI、依赖或前端接口。
+- 已验证 9 张原图与视频原始封面地址可访问；公网网页显示 9 张预览、下载两张 PNG、手机尺寸保存弹层、Range、ZIP 均通过。首图交付字节与无中央水印的 1440×3168 原图完全一致。详细证据与限制见 `api/XHS-IMAGE-LOG.md`。
+- 两端服务 active、NRestarts=0；收费保持关闭。Nginx、环境、证书与原站点未改，阿里云原五项配置/证书哈希不变。已精确清理一个本地测试任务及会话、远程隔离对比图片，没有产生 AWS 委托任务或改动用户任务。
+- 两端 `/opt/captae/rollback/xhs-original-ade8ddb/previous-release` 均记录此前 `instagram-share-5a71453`；等待任务结束后只切回代码并重启自身服务，不用旧数据库覆盖新任务/交易。旧任务需重新读取分享链接才能使用原图。
