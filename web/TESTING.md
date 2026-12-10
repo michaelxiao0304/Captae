@@ -4,6 +4,8 @@
 
 图片批量保存另运行 `uv run --with playwright python web/tests/image_save_flow.py`（复用下文回环 fixture）。覆盖原图/GIF 字节、混合选择不含视频、本次批次过滤、一次系统分享、取消/重试、刷新不重复、HTTP 独立文件批量下载与电脑自动下载，网页不再提供 ZIP。可设置 `CAPTAE_TEST_BROWSER=webkit` 验证 WebKit（需先用 Playwright 安装该测试浏览器）。完整记录和浏览器相册限制见 [IMAGE-SAVE-LOG.md](IMAGE-SAVE-LOG.md)。
 
+iPhone/iPad 文件保存现采用用户确认的顺序方式：每次点击只发起一张，按钮进入下一张，末项仍可重试；状态只统计请求，不报告已写入文件或相册。`image_save_flow.py` 逐次接收真实文件下载事件并校验字节，确认重试不推进队列；HTTPS 系统分享、视频与电脑批量行为仍分别验证。Playwright 的 WebKit 不是 iPhone Safari 完整应用，不能用其多文件事件结果推断真机批量下载限制已解除；真机系统确认仍需用户复验。
+
 当前测试入口：`http://101.132.60.65/captae/`。该页面复用 `api/`，没有新增前端运行依赖或构建步骤；静态资源由浏览器适配层的固定白名单提供，不能读取服务器文件路径。
 
 ## 自动验证

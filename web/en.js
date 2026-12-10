@@ -162,5 +162,10 @@ export default {
   "图片将分别保存为独立文件，保留原格式。": "Images are downloaded as separate files in their original formats.",
   "图片较大，请批量下载到文件，原图不会被压缩。": "These images are large. Download them as separate files without recompression.",
   "图片准备失败，可重试或批量下载到文件。": "Image preparation failed. Try again or download the separate files.",
-  "系统保存不可用，可重试或批量下载到文件。": "System saving is unavailable. Try again or download the separate files."
+  "系统保存不可用，可重试或批量下载到文件。": "System saving is unavailable. Try again or download the separate files.",
+  "本批下载请求已发起": "All downloads in this batch have been requested",
+  "下载第 {n} 张（共 {total} 张）": "Download image {n} of {total}",
+  "重新下载第 {n} 张": "Download image {n} again",
+  "已发起 {done}/{n} 张图片的下载请求，请在浏览器下载记录中确认。": "Requested {done} of {n} image downloads. Check your browser’s download list to confirm.",
+  "请依次点击下载每张图片，并确认浏览器提示。无需重新选择素材；取消或失败时可重新下载，或展开单张链接补下。": "Tap to download each image in order and confirm any browser prompt. No need to select images again. If cancelled or unsuccessful, retry or expand the individual links."
 }

@@ -1,6 +1,10 @@
-export function isMobile(nav) {
-  return /Android|iPhone|iPad|iPod/i.test(nav.userAgent || '') ||
+export function isAppleMobile(nav) {
+  return /iPhone|iPad|iPod/i.test(nav.userAgent || '') ||
     (/Macintosh/i.test(nav.userAgent || '') && nav.maxTouchPoints > 1)
+}
+
+export function isMobile(nav) {
+  return isAppleMobile(nav) || /Android/i.test(nav.userAgent || '')
 }
 
 export function canShareFiles(nav, secure, file) {

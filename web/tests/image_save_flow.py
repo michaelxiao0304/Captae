@@ -25,6 +25,26 @@ async def downloads(page, trigger, count):
         return sorted(result, key=lambda item: item.suggested_filename)
     finally: page.remove_listener('download', queue.put_nowait)
 
+async def individual_downloads(page, count):
+    seen = []
+    on_download = lambda item: seen.append(item)
+    page.on('download', on_download)
+    try:
+        for n in range(1, count + 1):
+            async with page.expect_download() as event:
+                await page.get_by_role('button', name=f'下载第 {n} 张（共 {count} 张）', exact=True).click(timeout=5000)
+            item = await event.value
+            assert await item.failure() is None
+            assert len(seen) == n, 'Each tap must request exactly one image'
+        assert await page.get_by_role('button',name='本批下载请求已发起',exact=True).is_disabled()
+        assert await page.get_by_role('button',name=f'批量下载到文件（{count}）',exact=True).count()==0
+        async with page.expect_download() as retry:
+            await page.get_by_role('link',name=f'重新下载第 {count} 张',exact=True).click()
+        assert Path(await (await retry.value).path()).read_bytes()==Path(await seen[count-1].path()).read_bytes()
+        assert await page.get_by_role('button',name='本批下载请求已发起',exact=True).is_disabled()
+        return sorted(seen[:count],key=lambda item:item.suggested_filename)
+    finally: page.remove_listener('download',on_download)
+
 async def main():
     async with async_playwright() as p:
         browser = await p.webkit.launch(headless=True) if os.environ.get('CAPTAE_TEST_BROWSER') == 'webkit' else await p.chromium.launch(
@@ -50,7 +70,7 @@ async def main():
             await page.get_by_text('已交给系统，请在相册中确认保存结果。',exact=True).wait_for()
             shared=await page.evaluate('async()=>Promise.all(window.shares.at(-1).map(async f=>({type:f.type,bytes:[...new Uint8Array(await f.arrayBuffer())]})))')
             assert [f['type'] for f in shared]==['image/jpeg','image/gif']
-            image_downloads=await downloads(page,lambda:page.get_by_role('button',name='批量下载到文件（2）',exact=True).click(),2)
+            image_downloads=await individual_downloads(page,2)
             assert [Path(d.suggested_filename).suffix for d in image_downloads]==['.jpg','.gif']
             for download,file in zip(image_downloads,shared): assert Path(await download.path()).read_bytes()==bytes(file['bytes'])
             await page.get_by_role('button',name='关闭',exact=True).click()
@@ -80,7 +100,7 @@ async def main():
             await read(page,323);await select(page,[1,2,3]);await page.get_by_role('button',name='开始下载',exact=True).click()
             await page.get_by_role('heading',name='批量保存图片',exact=True).wait_for(timeout=15000)
             assert await share.count()==0
-            image_downloads=await downloads(page,lambda:page.get_by_role('button',name='批量下载到文件（2）',exact=True).click(),2)
+            image_downloads=await individual_downloads(page,2)
             assert sorted(Path(d.suggested_filename).suffix for d in image_downloads)==['.gif','.jpg']
             for download in image_downloads: assert not Path(await download.path()).read_bytes().startswith(b'PK\x03\x04')
             await page.locator('details summary').click()
@@ -95,7 +115,7 @@ async def main():
             for download,file in zip(image_downloads,shared): assert Path(await download.path()).read_bytes()==bytes(file['bytes'])
             await desktop.get_by_role('button',name='批量保存图片（2）',exact=True).click()
             await desktop.get_by_role('button',name='批量下载到文件（2）',exact=True).wait_for()
-            print('PASS: separate original JPEG/GIF downloads, no ZIP or video in batches, mixed/later selections, system share cancel/retry, unchanged video flow, HTTP fallback, no repeat on poll/reload, desktop multi-file downloads and retry links')
+            print('PASS: iPhone one file per tap and retry, separate original JPEG/GIF downloads, no ZIP or video in batches, mixed/later selections, system share cancel/retry, unchanged video flow, HTTP fallback, no repeat on poll/reload, desktop multi-file downloads and retry links')
         finally: await browser.close()
 
 asyncio.run(main())

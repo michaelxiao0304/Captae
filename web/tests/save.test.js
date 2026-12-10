@@ -1,12 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isMobile, canShareFiles, shareFile, imageFiles, imageFileUrl, loadImageFiles } from '../save.js'
+import { isMobile, isAppleMobile, canShareFiles, shareFile, imageFiles, imageFileUrl, loadImageFiles } from '../save.js'
 
 test('mobile saving includes iPad desktop mode without treating a touch PC as a phone', () => {
   assert.equal(isMobile({ userAgent: 'iPhone' }), true)
   assert.equal(isMobile({ userAgent: 'Android' }), true)
   assert.equal(isMobile({ userAgent: 'Macintosh', maxTouchPoints: 5 }), true)
   assert.equal(isMobile({ userAgent: 'Windows NT', maxTouchPoints: 5 }), false)
+  for (const userAgent of ['iPhone', 'iPad', 'iPod']) assert.equal(isAppleMobile({ userAgent }), true)
+  assert.equal(isAppleMobile({ userAgent: 'Macintosh', maxTouchPoints: 5 }), true)
+  for (const userAgent of ['Android', 'Macintosh', 'Windows NT']) assert.equal(isAppleMobile({ userAgent }), false)
 })
 
 test('file sharing requires HTTPS and an actual supported File', () => {
