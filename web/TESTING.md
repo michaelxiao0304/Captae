@@ -1,5 +1,7 @@
 # 浏览器下载页验证
 
+每次功能改动验收及部署前，还需执行 [Instagram / X 真实链接回归](../api/tests/LIVE-SOURCES.md)：覆盖用户提供的 4 条 Instagram、2 条 X 分享链接，逐条记录结果。下面的本机 fixture 只验证交互，不能替代真实来源解析与下载；链接只有经源站确认失效后才能从常规回归中移除。
+
 图片批量保存另运行 `uv run --with playwright python web/tests/image_save_flow.py`（复用下文回环 fixture）。覆盖原图/GIF 字节、混合选择不含视频、本次批次过滤、一次系统分享、取消/重试、刷新不重复、HTTP 独立文件批量下载与电脑自动下载，网页不再提供 ZIP。可设置 `CAPTAE_TEST_BROWSER=webkit` 验证 WebKit（需先用 Playwright 安装该测试浏览器）。完整记录和浏览器相册限制见 [IMAGE-SAVE-LOG.md](IMAGE-SAVE-LOG.md)。
 
 当前测试入口：`http://101.132.60.65/captae/`。该页面复用 `api/`，没有新增前端运行依赖或构建步骤；静态资源由浏览器适配层的固定白名单提供，不能读取服务器文件路径。

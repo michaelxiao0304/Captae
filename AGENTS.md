@@ -5,6 +5,7 @@
 
 ## 测试和运行的规矩
 
+- 网页、小程序、API 每次功能改动验收及部署前，按 `api/tests/LIVE-SOURCES.md` 逐条复测仍有效的 Instagram / X 真实分享链接，记录解析、实际文件下载和受影响客户端结果；离线 fixture 不能替代实测。只有确认源站链接失效才能从常规用例移到退役记录，不能因网络、限流、登录限制或解析失败直接删除；未测/受阻须明确报告。纯文档整理无需重复联网测试。
 - 开发版桌面端要换标识编译（`TAURI_CONFIG='{"identifier":"app.captae.dev"}' cargo build -p captae-desktop`），并且一定设 `CAPTAE_HOME=<测试目录>` 再运行，
   不然会被交给正在用的 Captae、读写正式的数据、改浏览器里插件宿主的登记。原因和调试开关见 `docs/DESIGN.md` 第 11 节。
 - 测试数据目录的 `data/settings.json` 写 `"autoUpdate": false`；测「发给 AI」时设 `CAPTAE_TEST_NO_CLIPBOARD=1`，不要动系统剪贴板。

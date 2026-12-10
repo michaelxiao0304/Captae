@@ -120,3 +120,5 @@ node --test miniapp/tests/client.test.js
 ```
 
 `CAPTAE_TEST_HTTP=1` 需要本地真实 CLI、FFmpeg 和 Node；`CAPTAE_TEST_RELAY_HTTP=1` 使用两个 HTTP 服务、独立数据库和测试引擎验证分流、委托身份、任务选择、文件流与用户隔离，不代替真实平台下载验收。
+
+网页、小程序或 API 每次功能验收及部署前，另按 [Instagram / X 真实链接用例](tests/LIVE-SOURCES.md) 逐条验证当前有效的链接，包含正常图片/混合媒体/视频与访问受限样例。记录解析、实际文件下载、执行位置及失败原因；确认源站失效后才能退役用例。不能把限流、登录要求或解析故障当成链接失效而跳过。
