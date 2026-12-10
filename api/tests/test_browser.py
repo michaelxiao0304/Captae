@@ -140,8 +140,15 @@ class BrowserFlow(unittest.TestCase):
     def test_frontend_is_served_with_security_headers(self):
         status, headers, body = self.call('GET', '/captae/')
         self.assertEqual(status, 200)
-        self.assertIn(b'Captae', body)
+        self.assertIn('多媒体助手'.encode(), body)
+        self.assertIn(b'/captae/app.js', body)
         self.assertIn("frame-ancestors 'none'", headers['Content-Security-Policy'])
+        self.assertIn("script-src 'self';", headers['Content-Security-Policy'])
+        self.assertIn("style-src 'self' 'unsafe-inline';", headers['Content-Security-Policy'])
+        for path in ('app.js', 'style.css', 'admin/'):
+            self.assertEqual(self.call('GET', '/captae/' + path)[0], 200)
+        for path in ('src/main.tsx', 'package-lock.json', 'node_modules/react/index.js', '../api/server.py'):
+            self.assertEqual(self.call('GET', '/captae/' + path)[0], 404)
 
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'requires FFmpeg')

@@ -1,7 +1,7 @@
 """Run with the loopback fixture server: uv run --with playwright python web/tests/browser_flow.py."""
 import asyncio, json, os, subprocess, tempfile
 from pathlib import Path
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 
 async def main():
     async with async_playwright() as p:
@@ -10,7 +10,7 @@ async def main():
             page=await browser.new_page(locale='zh-CN',viewport={'width':1280,'height':950},accept_downloads=True)
             errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             await page.goto('http://127.0.0.1:8791/captae/')
-            await page.get_by_label('分享链接').fill('https://x.com/demo/status/123')
+            await page.get_by_label('分享链接', exact=True).fill('https://x.com/demo/status/123')
             await page.get_by_role('button',name='读取链接',exact=True).click()
             await page.locator('.media-choice img').first.wait_for(timeout=10000)
             assert await page.locator('.media-choice').count() == 3
@@ -26,23 +26,24 @@ async def main():
                     assert history['y'] >= result['y'] + result['height'], 'Narrow windows must stack history below media'
                 else:
                     assert history['x'] >= result['x'] + result['width'], 'Wide screens keep history alongside media'
-                assert (await page.locator('main').bounding_box())['width'] <= 1200
+                assert (await page.locator('main').bounding_box())['width'] <= 1280
             await page.set_viewport_size({'width':1440,'height':900})
             assert await page.title() == '多媒体助手'
             assert await page.locator('.brand').inner_text() == '多媒体助手'
             # Multi-selection uses checkboxes; arrows move focus without changing selection.
             await page.get_by_role('checkbox').first.focus()
             await page.keyboard.press('Space')
-            assert await page.locator('.media-choice').first.get_attribute('aria-checked') == 'true'
+            assert await page.get_by_role('checkbox').first.get_attribute('aria-checked') == 'true'
             await page.keyboard.press('ArrowRight')
             assert await page.get_by_role('checkbox').nth(1).evaluate('e=>e===document.activeElement')
             assert await page.get_by_role('checkbox',checked=True).count() == 1
             await page.keyboard.press('Space')
             await page.get_by_role('checkbox').nth(2).click()
             await page.get_by_role('button',name='下载所选素材',exact=False).click()
-            assert await page.get_by_label('清晰度',exact=True).evaluate('e=>e===document.activeElement')
+            await page.get_by_role('combobox',name='清晰度').wait_for()
+            assert await page.get_by_role('dialog').evaluate('e=>e.contains(document.activeElement)')
             await page.keyboard.press('Escape')
-            assert not await page.locator('dialog').evaluate('e=>e.open')
+            await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)
             assert await page.get_by_role('button',name='下载所选素材').evaluate('e=>e===document.activeElement')
             await page.screenshot(path='/tmp/captae-desktop-gallery.png',full_page=True)
             await page.get_by_role('button',name='下载所选素材',exact=False).click(timeout=10000)
@@ -70,7 +71,7 @@ async def main():
                 else: await route.continue_()
             await page.route('**/api/jobs',stale_list)
             await page.get_by_role('button',name='刷新',exact=True).click();await asyncio.wait_for(captured.wait(),5)
-            await page.get_by_label('分享链接').fill('https://x.com/demo/status/456')
+            await page.get_by_label('分享链接', exact=True).fill('https://x.com/demo/status/456')
             async with page.expect_response(lambda r:r.request.method=='POST' and r.url.endswith('/api/jobs')) as event:
                 await page.get_by_role('button',name='读取链接',exact=True).click()
             created=await (await event.value).json()
@@ -102,7 +103,7 @@ async def main():
                 context = await browser.new_context(locale='zh-CN', user_agent=agent, viewport={'width':390,'height':844}, is_mobile=True, has_touch=True)
                 phone = await context.new_page()
                 await phone.goto('http://127.0.0.1:8791/captae/')
-                await phone.get_by_label('分享链接').fill('https://x.com/demo/status/987')
+                await phone.get_by_label('分享链接', exact=True).fill('https://x.com/demo/status/987')
                 await phone.get_by_role('button',name='读取链接',exact=True).click()
                 await phone.locator('.media-choice img').first.wait_for(timeout=10000)
                 for width in (320, 375, 390, 430):
@@ -114,7 +115,7 @@ async def main():
                 await phone.set_viewport_size({'width':844,'height':390})
                 for box in await phone.get_by_role('checkbox').all(): await box.click()
                 await phone.get_by_role('button',name='下载所选素材').click()
-                bounds = await phone.locator('dialog').bounding_box()
+                bounds = await phone.get_by_role('dialog').bounding_box()
                 assert bounds['y'] >= 0 and bounds['y'] + bounds['height'] <= 390
                 await phone.get_by_role('button',name='开始下载').click()
                 await phone.set_viewport_size({'width':390,'height':844})
@@ -122,6 +123,7 @@ async def main():
                 # The selected images now offer one batch-save action; video controls stay separate.
                 await phone.get_by_role('heading',name='批量保存图片',exact=True).wait_for()
                 await phone.get_by_role('button',name='关闭',exact=True).click()
+                await expect(phone.locator('[data-slot="dialog-content"]')).to_have_count(0)
                 # Loopback is secure. Simulate a supported system share target and its cancellation.
                 await phone.evaluate("Object.defineProperty(navigator, 'canShare', {configurable:true,value:()=>true}); Object.defineProperty(navigator,'share',{configurable:true,value:(data)=>{window.sharedName=data.files[0].name;return Promise.reject(new DOMException('cancel','AbortError'))}})")
                 await phone.locator('.media-choice[data-state=ready]').first.click()
@@ -129,12 +131,13 @@ async def main():
                 await phone.get_by_text('已取消，可再次打开系统菜单。',exact=True).wait_for()
                 assert (await phone.evaluate('window.sharedName')).endswith('.jpg')
                 await phone.get_by_role('button',name='关闭',exact=True).click()
+                await expect(phone.locator('[data-slot="dialog-content"]')).to_have_count(0)
                 # HTTP/unsupported API fallback still exposes the original and native video player.
                 await phone.evaluate("Object.defineProperty(navigator,'share',{configurable:true,value:undefined})")
                 await phone.locator('.media-choice[data-state=ready]').nth(2).click()
-                await phone.locator('dialog video').wait_for()
+                await phone.get_by_role('dialog').locator('video').wait_for()
                 for _ in range(100):
-                    state = await phone.locator('dialog video').evaluate('(video)=>({ready:video.readyState,error:video.error && video.error.message})')
+                    state = await phone.get_by_role('dialog').locator('video').evaluate('(video)=>({ready:video.readyState,error:video.error && video.error.message})')
                     if state['ready'] >= 1: break
                     await asyncio.sleep(.1)
                 assert state['ready'] >= 1, state

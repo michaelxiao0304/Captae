@@ -1,40 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title data-i18n="多媒体助手">多媒体助手</title><link rel="icon" href="./logo.png"><link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js"></script>
-</head>
-<body>
-  <header><a class="brand" href="./"><img src="./logo.png" alt="" width="36" height="36"><span data-i18n="多媒体助手">多媒体助手</span></a><span data-i18n="网页下载">网页下载</span></header>
-  <main>
-    <section class="intro"><span class="eyebrow">Bilibili · X · Instagram · 小红书 · Threads</span>
-      <h1 data-i18n="让喜欢的内容，留在手边。">让喜欢的内容，留在手边。</h1>
-      <p data-i18n="粘贴分享链接，下载图片、动图与视频。">粘贴分享链接，下载图片、动图与视频。</p>
-    </section>
-    <form id="share-form" class="panel composer">
-      <label for="share" data-i18n="分享链接">分享链接</label>
-      <textarea id="share" maxlength="4096" rows="2" required inputmode="url" autocapitalize="off" spellcheck="false" data-placeholder="粘贴链接，或包含链接的完整分享文案" placeholder="粘贴链接，或包含链接的完整分享文案"></textarea>
-      <div id="token-field" class="token-field" hidden>
-        <label for="access-token" data-i18n="单次 token">单次 token</label>
-        <input id="access-token" type="password" autocomplete="off" spellcheck="false" maxlength="100">
-        <small data-i18n="请向提供方获取 token。首次提交绑定此浏览器；读取出素材即消耗，与是否下载无关，无素材不消耗。">请向提供方获取 token。首次提交绑定此浏览器；读取出素材即消耗，与是否下载无关，无素材不消耗。</small>
-      </div>
-      <div class="composer-bottom"><small data-i18n="可读取公开帖子，受限内容以平台返回结果为准。">可读取公开帖子，受限内容以平台返回结果为准。</small><button id="read" type="submit" data-i18n="读取链接">读取链接</button></div>
-    </form>
-    <div id="error" class="error" role="alert" hidden></div>
-    <div class="workspace">
-      <section class="panel result" data-aria-label="下载任务" aria-label="下载任务"><div id="result" aria-live="polite"></div></section>
-      <aside class="panel history"><div class="section-head"><h2 data-i18n="最近的任务">最近的任务</h2><button id="refresh" class="text-button" data-i18n="刷新">刷新</button></div><div id="history"></div></aside>
-    </div>
-    <footer><p data-i18n="文件保留约 1 小时，每个任务最多 48 项、合计 190 MiB。">文件保留约 1 小时，每个任务最多 48 项、合计 190 MiB。</p>
-      <p data-i18n="手机保存需要在系统菜单中确认，网页无法自动写入相册。">手机保存需要在系统菜单中确认，网页无法自动写入相册。</p>
-      <a href="https://github.com/michaelxiao0304/Captae/tree/codex/wechat-miniapp" target="_blank" rel="noopener" data-i18n="开源代码">开源代码</a> · AGPL-3.0-or-later
-    </footer>
-  </main>
-  <dialog id="sheet" aria-labelledby="sheet-title">
-    <div class="sheet-head"><h2 id="sheet-title"></h2><button id="close-sheet" type="button" class="secondary" data-i18n="关闭">关闭</button></div>
-    <div id="sheet-body"></div>
-  </dialog>
-</body>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>多媒体助手</title><link rel="icon" href="/captae/logo.png"></head>
+<body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
 </html>

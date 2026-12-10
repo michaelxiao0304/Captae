@@ -1,14 +1,16 @@
 """Real local media, simulated system sharing: batch originals without changing video flow."""
 import asyncio, os
 from pathlib import Path
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get('CAPTAE_IMAGE_TEST_BASE', 'http://127.0.0.1:8791')
 
 async def read(page, number):
-    await page.get_by_label('分享链接').fill('https://x.com/demo/status/' + str(number))
-    await page.get_by_role('button', name='读取链接', exact=True).click()
-    await page.wait_for_function('()=>document.querySelectorAll(".media-choice").length===3')
+    await page.get_by_label('分享链接', exact=True).fill('https://x.com/demo/status/' + str(number))
+    async with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/api/jobs')) as response:
+        await page.get_by_role('button', name='读取链接', exact=True).click()
+    created = await (await response.value).json()
+    await page.wait_for_function('(id)=>document.querySelector("#result").dataset.jobId===id && document.querySelectorAll(".media-choice").length===3', arg=created['id'])
 
 async def select(page, entries):
     for n in entries: await page.locator(f'.media-choice[data-entry="{n}"]').click()
@@ -74,15 +76,17 @@ async def main():
             assert [Path(d.suggested_filename).suffix for d in image_downloads]==['.jpg','.gif']
             for download,file in zip(image_downloads,shared): assert Path(await download.path()).read_bytes()==bytes(file['bytes'])
             await page.get_by_role('button',name='关闭',exact=True).click()
+            await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)
             await page.get_by_role('button',name='刷新',exact=True).click()
-            assert not await page.locator('dialog').evaluate('(d)=>d.open'), 'Polling must not reopen a completed batch'
+            await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)  # Polling must not reopen a completed batch.
             # Pure video still opens its quality selection, then its original save UI.
             await select(page,[3]);await page.get_by_role('heading',name='选择下载清晰度',exact=True).wait_for()
             await page.get_by_role('button',name='开始下载',exact=True).click()
             await page.locator('.media-choice[data-entry="3"][data-state="ready"]').wait_for(timeout=10000)
-            assert not await page.locator('dialog').evaluate('(d)=>d.open')
-            await page.locator('.media-choice[data-entry="3"]').click();await page.locator('dialog video').wait_for()
+            await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)
+            await page.locator('.media-choice[data-entry="3"]').click();await page.get_by_role('dialog').locator('video').wait_for()
             await page.get_by_role('button',name='关闭',exact=True).click()
+            await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)
             # A new mixed selection shares images only, and a later batch excludes prior images.
             await read(page,322);await select(page,[1,3])
             await page.get_by_role('heading',name='选择下载清晰度',exact=True).wait_for()
@@ -90,11 +94,13 @@ async def main():
             await share.wait_for(timeout=15000);await share.click()
             assert await page.evaluate('window.shares.at(-1).map(f=>f.type)')==['image/jpeg']
             await page.get_by_role('button',name='关闭',exact=True).click()
+            await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)
             await select(page,[2]);await share.wait_for(timeout=15000);await share.click()
             assert await page.evaluate('window.shares.at(-1).map(f=>f.type)')==['image/gif']
             await page.get_by_role('button',name='关闭',exact=True).click()
+            await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)
             await page.reload();await page.locator('.media-choice[data-state="ready"]').first.wait_for()
-            assert not await page.locator('dialog').evaluate('(d)=>d.open'), 'Reload must not repeat saving'
+            await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)  # Reload must not repeat saving.
             # HTTP/unsupported sharing sends separate originals, never an archive or a video.
             await page.evaluate("Object.defineProperty(navigator,'share',{configurable:true,value:undefined})")
             await read(page,323);await select(page,[1,2,3]);await page.get_by_role('button',name='开始下载',exact=True).click()
@@ -103,8 +109,8 @@ async def main():
             image_downloads=await individual_downloads(page,2)
             assert sorted(Path(d.suggested_filename).suffix for d in image_downloads)==['.gif','.jpg']
             for download in image_downloads: assert not Path(await download.path()).read_bytes().startswith(b'PK\x03\x04')
-            await page.locator('details summary').click()
-            assert await page.locator('.image-file-link').count()==2
+            await page.get_by_role('button',name='查看单张下载链接（2）',exact=True).click()
+            assert await page.locator('.image-file-links a').count()==2
             assert not await page.evaluate('document.documentElement.scrollWidth>innerWidth')
             await page.screenshot(path='/tmp/captae-batch-image-save.png')
             assert not errors,errors

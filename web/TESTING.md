@@ -6,7 +6,7 @@
 
 iPhone/iPad 文件保存现采用用户确认的顺序方式：每次点击只发起一张，按钮进入下一张，末项仍可重试；状态只统计请求，不报告已写入文件或相册。`image_save_flow.py` 逐次接收真实文件下载事件并校验字节，确认重试不推进队列；HTTPS 系统分享、视频与电脑批量行为仍分别验证。Playwright 的 WebKit 不是 iPhone Safari 完整应用，不能用其多文件事件结果推断真机批量下载限制已解除；真机系统确认仍需用户复验。
 
-当前测试入口：`http://101.132.60.65/captae/`。该页面复用 `api/`，没有新增前端运行依赖或构建步骤；静态资源由浏览器适配层的固定白名单提供，不能读取服务器文件路径。
+当前测试入口：`http://101.132.60.65/captae/`。该页面复用 `api/`，网页已迁移到 React 19 与官方 Liquid Glass 组件。测试前执行 `npm ci --prefix web && npm run build --prefix web`，服务端直接提供已提交的 `web/dist/` 构建文件，无 Node 运行依赖。静态资源采用固定白名单，不能读取服务器文件路径；详见 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
 ## 自动验证
 
@@ -25,6 +25,7 @@ python3 api/tests/serve_browser_fixture.py
 
 ```sh
 uv run --with playwright python web/tests/browser_flow.py
+uv run --with playwright python web/tests/glass_flow.py
 ```
 
 非 macOS 或 Chrome 不在默认路径时用 `CHROME_BIN` 指定浏览器可执行文件。脚本使用独立无界面浏览器，不读取用户的浏览器登录状态。测试结束后 Ctrl-C 停止素材服务，临时数据目录随之删除。
@@ -50,3 +51,5 @@ uv run --with playwright python web/tests/browser_flow.py
 此轮本机及两台服务器各 87 项 Python（86 通过，1 项原有可选真实 CLI 测试跳过）；17 项 Node、上述三个浏览器流程、i18n、JS 语法、TypeScript 和演示构建通过。国内/海外真实分批下载记录见 `api/deploy/OPERATIONS.md`，不能以浏览器模拟结果宣称真机相册落盘已验收。
 
 读取链接保持位置：手机提交后原本调用 `result.scrollIntoView`，会把页面移到任务卡片。先在隔离 Chrome 中复现提交后滚动值从 0 变为 38，再删除这一行。验证 iPhone 390×844、Android 320×740、电脑 1440×900，首次读取停留 0、再次读取停留 100；输入卡片的屏幕坐标前后完全一致，结果仍显示在其下方。使用原有回环 fixture 和临时浏览器测量脚本，不创建生产下载任务。现有完整浏览器流程、5 项网页 Node 测试、JS 语法、TypeScript 与演示构建通过；只改网页滚动行为，未改 API、下载、收费、小程序或文案。部署与公网静态资源复验见 `api/deploy/OPERATIONS.md`。
+
+Liquid Glass 改版保留原回归行为断言，选择器按 UI SDK 的 checkbox/switch/dialog 语义更新；复选框受控状态使用自动重试断言等待组件同步，不使用固定延时替代校验。官方 38 个源码文件的哈希由 Node 测试核对。新改版结果见 [LIQUID-GLASS-LOG.md](LIQUID-GLASS-LOG.md)。

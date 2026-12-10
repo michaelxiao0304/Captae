@@ -47,7 +47,12 @@ export function downloadImages(job, images) {
 }
 
 // Keep mobile sharing memory bounded. Larger originals can still be downloaded individually.
-export async function loadImageFiles(job, images, { signal, progress = () => {}, fetcher = fetch, maxBytes = 64 * 1024 * 1024 } = {}) {
+/**
+ * @param {import('./src/types').Job} job
+ * @param {import('./src/types').ImageFile[]} images
+ * @param {{signal?: AbortSignal, progress?: (done: number, total: number) => void, fetcher?: typeof fetch, maxBytes?: number}} options
+ */
+export async function loadImageFiles(job, images, { signal, progress = (_done, _total) => {}, fetcher = fetch, maxBytes = 64 * 1024 * 1024 } = {}) {
   const files = []
   let bytes = 0
   for (const { file, index } of images) {

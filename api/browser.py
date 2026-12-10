@@ -13,16 +13,11 @@ from admin import Admin
 from security import scheme, require_same_origin, require_secure
 import os
 
-ASSETS = {'admin/': ('admin.html', 'text/html; charset=utf-8'),
-          'admin/admin.js': ('admin.js', 'text/javascript; charset=utf-8'),
-          '': ('index.html', 'text/html; charset=utf-8'),
-          'app.js': ('app.js', 'text/javascript; charset=utf-8'),
-          'gallery.js': ('gallery.js', 'text/javascript; charset=utf-8'),
-          'save.js': ('save.js', 'text/javascript; charset=utf-8'),
-          'images.js': ('images.js', 'text/javascript; charset=utf-8'),
-          'i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'),
-          'en.js': ('en.js', 'text/javascript; charset=utf-8'),
-          'style.css': ('style.css', 'text/css; charset=utf-8'),
+# Only built assets are public; source, lockfiles and dependencies stay private.
+ASSETS = {'admin/': ('dist/index.html', 'text/html; charset=utf-8'),
+          '': ('dist/index.html', 'text/html; charset=utf-8'),
+          'app.js': ('dist/app.js', 'text/javascript; charset=utf-8'),
+          'style.css': ('dist/style.css', 'text/css; charset=utf-8'),
           'logo.png': ('logo.png', 'image/png')}
 COOKIE = 'captae_browser'
 
@@ -140,7 +135,7 @@ class WebApplication:
                 start('200 OK', [('Content-Type', asset[1]), ('Content-Length', str(len(body))),
                       ('Cache-Control', 'no-cache'), ('X-Content-Type-Options', 'nosniff'),
                       ('Referrer-Policy', 'no-referrer'), ('Content-Security-Policy',
-                       "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; media-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")])
+                       "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; media-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")])
                 return [body]
             if not path.startswith('/captae/api/'):
                 raise Failure('not_found', 404)

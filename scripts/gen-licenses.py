@@ -241,8 +241,8 @@ def rust_mobile():
 
 
 # ---------------- npm ----------------
-def npm():
-    app = os.path.join(ROOT, "apps", "desktop")
+def npm(app=None):
+    app = app or os.path.join(ROOT, "apps", "desktop")
     lock = json.load(open(os.path.join(app, "package-lock.json"), encoding="utf-8"))
     rows, texts = [], OrderedDict()
     for path, info in sorted(lock["packages"].items()):
@@ -265,12 +265,14 @@ def npm():
             t = read(f)
             if "MIT" in picks and "MIT" not in texts and mit_body(t):
                 texts["MIT"] = mit_body(t)
+            if "Apache-2.0" in picks and "Apache-2.0" not in texts and "TERMS AND CONDITIONS" in t:
+                texts["Apache-2.0"] = t.strip()
             if "0BSD" in picks and "0BSD" not in texts:
                 texts["0BSD"] = t.strip()
     return rows, texts
 
 
-def write_npm(rows, texts):
+def write_npm(rows, texts, web=False):
     lines = [
         "# 打进界面的 npm 依赖",
         "",
@@ -282,12 +284,18 @@ def write_npm(rows, texts):
         "| 包 | 版本 | 许可证 | 按 | 来源 | 版权 |",
         "|---|---|---|---|---|---|",
     ]
+    if web:
+        lines[2:7] = [
+            "由 `scripts/gen-licenses.py --web` 生成（不要手改）：`web/package-lock.json` 中的生产依赖。",
+            "用于网页下载页与管理控制台，构建工具不进入运行时。",
+            "Liquid Glass 源码（MIT）单独记录于 `web/LIQUID-GLASS-SOURCES.json`，许可原文见 `web/LIQUID-GLASS-LICENSE`。", "",
+        ]
     for name, ver, lic, pick, repo, cr in rows:
         lines.append(f"| {md_cell(name)} | {ver} | {md_cell(lic)} | {md_cell(pick)} | {md_cell(repo)} | {md_cell('；'.join(cr) or '—')} |")
     for k, t in texts.items():
         lines += ["", f"## {k} 许可原文", "", "（版权行见上表）" if k == "MIT" else "", "```", t, "```"]
     lines.append("")
-    with open(os.path.join(OUT, "npm-packages.md"), "w", encoding="utf-8") as f:
+    with open(os.path.join(OUT, "npm-web-packages.md" if web else "npm-packages.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
 
 
@@ -420,12 +428,18 @@ def write_android(rows):
 
 
 if __name__ == "__main__":
+    if "--web" in sys.argv:
+        n = npm(os.path.join(ROOT, "web"))
+        write_npm(*n, web=True)
+        print(f"licenses/npm-web-packages.md：{len(n[0])} 个包")
+        sys.exit(0)
     r = rust_desktop()
     write_rust(*r)
     m = rust_mobile()
     write_rust(*m, head=MOBILE_HEAD, name="rust-crates-mobile.md")
     n = npm()
     write_npm(*n)
+    write_npm(*npm(os.path.join(ROOT, "web")), web=True)
     a = android()
     if a is not None:
         write_android(a)
