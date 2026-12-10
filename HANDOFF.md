@@ -14,6 +14,8 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 
 ## 微信小程序分支（2026-12-02 — 12-03）
 
+Instagram 分享短链现统一保留 www，修复 `/share/` 在裸域与 www 间反复规范化导致的跳转循环。用户两条短链在 AWS 分别解析出 5 图和 11 图/4 视频，普通 `/p/` 保持兼容；两端发布 `instagram-share-5a71453`。复用原引擎与鉴权，过程见 `api/INSTAGRAM-LOG.md`。
+
 Instagram 图集补充修复：公开嵌入页的 `ServerJS/contextJSON` 包装现可读取，用户帖子 `Dgf9e4AmHar` 识别出完整 10 张图。复用既有帖子 ID 与素材完整性校验，不把封面冒充图集；两端发布 `instagram-baace5e`。根因、测试和验证记录见 `api/INSTAGRAM-LOG.md`。
 
 网页缩略图交互现已支持单选/多选，去掉「全部素材」。选中和完成下载时保留图片节点，下载完成原卡片显示「已下载 · 点击保存」，不再参与选择；剩余素材可继续分批下载，同一任务不重复计费。两端发布 `batches-d3535a1`，公网小红书与 Threads 分两批下载通过；原 Rust/CLI、引擎、计费配置和小程序页面未改。实施与验证见 `api/BATCH-DOWNLOAD-LOG.md`。

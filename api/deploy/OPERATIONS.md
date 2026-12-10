@@ -244,3 +244,12 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 - 服务均 active、NRestarts=0，AWS 活跃 `media.py` 哈希与本机源码一致。阿里云原五个配置/证书哈希不变。两端回滚目录 `/opt/captae/rollback/instagram-baace5e/` 保存 `previous-release`（`batches-d3535a1`）及 `jobs-before-instagram.sqlite3`（0600）；回退只切代码，不能以旧数据库覆盖新交易。
 - 公网隔离 Chrome 提交用户原始带 `evlk` 链接，10 张缩略图有效，多选全部并完成 10 项下载。ZIP 内 `1.jpg` 至 `10.jpg` 全部为 JPEG，CRC 校验通过，解压文件合计 14,379,793 字节；完成时图片 DOM 不变且没有新增预览请求，浏览器无页面错误，收费保持关闭。
 - 已精确清理本轮 2 个阿里云及对应 2 个 AWS 测试任务、媒体、测试会话和隔离候选代码，用户原失败任务及其他数据保留。旧失败任务不会自动重试，需重新提交链接。
+
+## Instagram 分享短链（instagram-share-5a71453）
+
+- 两端发布 `/opt/captae/releases/instagram-share-5a71453`，源码 `5a714536ca357bbc8b44e229533d341ef8978f74`。67 文件逐项 SHA-256 校验，本机及两端各 92 项 API 回归（91 通过、1 项旧 opt-in 跳过）。确认无活动任务、备份数据库后先 AWS 后阿里云切换，仅重启 Captae 自身服务。
+- 根因是 `source_url` 删除 Instagram 短链的 www，站点 301 加回后又被删除，五次跳转耗尽。仅一行正式逻辑改动，使 Instagram 分享短链与 Threads 一样保留 www；增加跳转与三种短链路径回归。保持逐跳地址校验及既有解析/下载/计费流程。
+- 原始链接映射：`share/BCRKn5JQBB` → `p/DgfZXNkk2hG`（5 图）；`share/BAYhzVMHOH` → `p/DghnW-fDZ2Z`（11 图、4 视频）。对照 `p/DftMZimlcza` 保持 4 图。`img_index` 仅为原站展示位置，本服务仍读取整帖；跟踪参数继续移除。
+- 两端服务 active、NRestarts=0，AWS 活跃 worker 哈希与源码一致。阿里云原五个配置及证书哈希不变，没有修改账号、SSH 配置、引擎或依赖。回滚目录 `/opt/captae/rollback/instagram-share-5a71453/` 保存上一版本 `instagram-baace5e` 与停服务后的 `jobs-before-instagram-share.sqlite3`（0600）；回退仅切代码，不恢复旧账本覆盖新交易。
+- 公网隔离 Chrome 完整读取两个原短链；第一条选第 1/5 项得到两张 JPEG（ZIP 内文件合计 2,232,397 字节），第二条选第 1/6 项得到 JPEG + MP4（合计 3,728,777 字节）。ZIP 的文件目录与 CRC 均通过，MP4 用 FFprobe 核实 H.264、6.533333 秒；用户直链对照仍返回 4 图，浏览器无页面错误，收费保持关闭。本次实测抽选下载，不宣称已下载混合帖全部 15 项。
+- 已精确清理本轮 3 个阿里云和对应 3 个 AWS 测试任务、文件及测试会话，删除隔离候选代码，未改用户任务与账本。旧失败任务不自动重试，重新提交短链即可使用修复。
