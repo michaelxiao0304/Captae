@@ -62,6 +62,14 @@ function createClient(wx, base, local) {
     }
     return result
   }
+  async function download(id, resource, index) {
+    const res = await authorized(t => invoke('downloadFile', {
+      url: base.replace(/\/$/, '') + '/v1/jobs/' + id + '/' + resource + '/' + index,
+      header: { Authorization: 'Bearer ' + t }, timeout: resource === 'previews' ? 25000 : 120000,
+    }))
+    if (!res.tempFilePath) throw failure('invalid_response')
+    return res.tempFilePath
+  }
   return {
     async request(method, path, data) {
       const res = await authorized(t => call(method, path, data, t))
@@ -76,13 +84,11 @@ function createClient(wx, base, local) {
       const result = await this.request('POST', '/jobs/' + id + '/payment-status', {})
       if (!result.paid) throw nativeError || failure('payment_pending')
     },
+    preview(id, entry) { return download(id, 'previews', entry) },
     async save(id, index, kind) {
-      const res = await authorized(t => invoke('downloadFile', {
-        url: base.replace(/\/$/, '') + '/v1/jobs/' + id + '/files/' + index,
-        header: { Authorization: 'Bearer ' + t }, timeout: 120000,
-      }))
       if (kind !== 'image' && kind !== 'video') throw new Error('unsupported_media')
-      await invoke(kind === 'image' ? 'saveImageToPhotosAlbum' : 'saveVideoToPhotosAlbum', { filePath: res.tempFilePath })
+      const filePath = await download(id, 'files', index)
+      await invoke(kind === 'image' ? 'saveImageToPhotosAlbum' : 'saveVideoToPhotosAlbum', { filePath })
     },
   }
 }

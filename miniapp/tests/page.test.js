@@ -1,16 +1,9 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('node:fs')
-const path = require('node:path')
-const vm = require('node:vm')
+const { createPage, tap, tick } = require('./harness.cjs')
 
 test('没有图片或视频时显示提示且不能准备或保存空任务', async () => {
-  let page
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../pages/download/index.js'), 'utf8'), {
-    require: () => ({ t: text => text }), Page: definition => { page = definition },
-  })
-  page.setData = data => Object.assign(page.data, data)
-  page.data.l = { best: '最高可用', all: '全部素材' }
+  const { page } = createPage()
   let requested = false
   page.action = async () => { requested = true }
   for (const job of [
@@ -24,7 +17,7 @@ test('没有图片或视频时显示提示且不能准备或保存空任务', as
     assert.match(page.data.failure, /未发现可下载的图片、动图或视频/)
     assert.equal(page.data.entries.length, 0)
     await page.prepare()
-    await page.save()
+    await page.saveImages()
     assert.equal(requested, false)
     assert.equal(page.data.saved, false)
   }
@@ -34,22 +27,13 @@ test('没有图片或视频时显示提示且不能准备或保存空任务', as
 })
 
 test('不可重试的连接配置错误明确显示，停止自动重试且允许手动恢复', async () => {
-  let page
-  const scheduled = []
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../pages/download/index.js'), 'utf8'), {
-    require: () => ({ t: text => text }),
-    Page: definition => { page = definition },
-    clearTimeout() {}, setTimeout(callback, delay) { scheduled.push(delay) },
-  })
-  page.visible = true
+  const { page, scheduled } = createPage()
   page.data.jobs = [{ id: 'pending-job', state: 'downloading' }]
-  page.setData = data => Object.assign(page.data, data)
   page.api = { request: async () => { throw Object.assign(new Error('tls_error'), { retryable: false }) } }
   await page.refresh()
   assert.match(page.data.syncError, /安全连接|证书/)
   assert.deepEqual(scheduled, [])
   page.api.request = async () => ({ jobs: [] })
-  page.data.l = { best: '最高可用' }
   await page.refresh()
   assert.equal(page.data.syncError, '')
   page.api.request = async () => ({ jobs: [{ id: 'job', state: 'downloading' }] })
@@ -57,4 +41,241 @@ test('不可重试的连接配置错误明确显示，停止自动重试且允�
   page.api.request = async () => { throw Object.assign(new Error('network'), { retryable: true }) }
   await page.refresh()
   assert.deepEqual(scheduled, [1500, 5000])
+})
+
+function album() {
+  return { id: 'album', state: 'select', files: [], album: true,
+    entries: [{ n: 1, kind: 'image', preview: 'image' }, { n: 2, kind: 'image', preview: 'image' },
+      { n: 3, kind: 'video', preview: 'frame' }], qualities: [{ label: '720p' }, { label: '360p' }] }
+}
+
+function fixture(job = album()) {
+  let current = job
+  const requests = [], previews = [], saved = []
+  const api = {
+    async request(method, path, data) {
+      if (method === 'GET') return { jobs: [current] }
+      requests.push([path, JSON.parse(JSON.stringify(data))])
+      current = { ...current, state: 'downloading', downloadEntries: data.entries }
+      return current
+    },
+    async preview(id, n) { previews.push([id, n]); return 'tmp://' + id + '/' + n },
+    async save(...args) { saved.push(args) },
+  }
+  const harness = createPage(api)
+  harness.page.data.authenticated = true
+  harness.page.render([current])
+  function complete(files, errors = {}) {
+    current = { ...current, state: 'ready', files, downloadEntries: [], downloadErrors: errors }
+    return harness.page.refresh()
+  }
+  return { ...harness, requests, previews, saved, complete }
+}
+
+test('分享文案一键清空，清除重试号但保留当前任务', () => {
+  const { page } = fixture()
+  page.input({ detail: { value: '分享链接' } })
+  page.pendingRequest = 'old-request'
+  page.clearInput()
+  assert.equal(page.data.text, '')
+  assert.equal(page.pendingRequest, null)
+  assert.equal(page.data.current.id, 'album')
+})
+
+test('点击缩略图只改选择状态，轮询和切换任务不重下预览', async () => {
+  const { page, previews, patches } = fixture()
+  await tick()
+  assert.equal(previews.length, 3)
+  assert.equal(page.data.entries[2].src, 'tmp://album/3')
+  patches.length = 0
+  page.tapEntry(tap(0)); page.tapEntry(tap(1)); page.tapEntry(tap(0))
+  assert.equal(page.data.selectedCount, 1)
+  assert.ok(patches.every(fields => fields.every(field => !['current', 'jobs', 'entries'].includes(field))))
+  await page.refresh()
+  const another = { id: 'other', state: 'select', entries: [{ n: 2, kind: 'video' }] }
+  page.render([album(), another])
+  const pick = id => page.selectJob({ currentTarget: { dataset: { id } } })
+  pick('other')
+  assert.equal(page.data.selectedCount, 0)
+  pick('album')
+  assert.equal(page.data.entries[1].selected, true)
+  assert.equal(previews.length, 3)
+})
+
+test('纯图片直接准备原图，按实际文件索引保存，同一任务可以继续下载其他素材', async () => {
+  const { page, requests, complete, saved } = fixture()
+  page.tapEntry(tap(1)); await page.prepare()
+  assert.deepEqual(requests, [['/jobs/album/download', { entries: [2], quality: '' }]])
+  await page.tapEntry(tap(1))
+  assert.equal(page.data.selectedCount, 0)
+  const second = { entry: 2, kind: 'image' }
+  await complete([second])
+  await page.refresh()
+  await page.tapEntry(tap(1))
+  assert.equal(page.data.entries[1].saved, true)
+  assert.equal(page.data.selectedCount, 0)
+  await page.tapEntry(tap(0)); await page.prepare()
+  assert.deepEqual(requests[1], ['/jobs/album/download', { entries: [1], quality: '' }])
+  await complete([second, { entry: 1, kind: 'image' }])
+  assert.deepEqual(saved, [['album', 0, 'image'], ['album', 1, 'image']])
+})
+
+test('图视频混选，取消画质保留选择，确认后只自动保存图片，视频单独保存', async () => {
+  const { page, requests, complete, saved } = fixture()
+  page.tapEntry(tap(0)); page.tapEntry(tap(2)); await page.prepare()
+  assert.equal(page.data.qualityOpen, true)
+  page.chooseQuality({ detail: { value: '2' } })
+  page.cancelQuality()
+  assert.equal(page.data.selectedCount, 2)
+  assert.equal(requests.length, 0)
+  await page.prepare()
+  assert.equal(page.data.quality, 0)
+  page.chooseQuality({ detail: { value: '1' } })
+  await page.confirmQuality()
+  assert.deepEqual(requests, [['/jobs/album/download', { entries: [1, 3], quality: '720p' }]])
+  await complete([{ entry: 3, kind: 'video' }, { entry: 1, kind: 'image' }])
+  assert.deepEqual(saved, [['album', 1, 'image']])
+  assert.equal(page.data.entries[2].ready, true)
+  await page.tapEntry(tap(2))
+  assert.deepEqual(saved[1], ['album', 0, 'video'])
+})
+
+test('单视频编号 0 保留，只有自动选项也需确认，未付款和受限任务不能展示或下载', async () => {
+  const single = { ...album(), entries: [{ n: 0, kind: 'video', preview: 'frame' }], qualities: [] }
+  const { page, requests, previews, saved } = fixture(single)
+  page.tapEntry(tap(0)); await page.prepare()
+  await page.confirmQuality()
+  assert.deepEqual(requests[0][1], { entries: [0], quality: '' })
+  for (const state of ['payment_required', 'failed']) {
+    page.render([{ ...single, state, id: state, files: [{ entry: 0, kind: 'video' }] }])
+    assert.equal(page.data.entries.length, 0)
+    await page.tapEntry(tap(0)); await page.prepare(); await page.saveImages()
+  }
+  assert.equal(requests.length, 1)
+  assert.equal(previews.length, 1)
+  assert.equal(saved.length, 0)
+})
+
+test('逐项保存被拒后可续存，避免重复写入成功的原图', async () => {
+  const { page, complete, saved } = fixture()
+  page.tapEntry(tap(1)); page.tapEntry(tap(0))
+  await page.prepare()
+  const save = page.api.save
+  page.api.save = async (...args) => {
+    if (args[1] === 1) throw Object.assign(new Error('save_failed'), { errMsg: 'auth deny' })
+    await save(...args)
+  }
+  await complete([{ entry: 1, kind: 'image' }, { entry: 2, kind: 'image' }])
+  assert.equal(page.data.denied, true)
+  assert.equal(page.data.imageCount, 1)
+  page.api.save = save
+  await page.saveImages()
+  assert.equal(page.data.imageCount, 0)
+  assert.deepEqual(saved, [['album', 0, 'image'], ['album', 1, 'image']])
+})
+
+test('部分下载失败只重试失败项，切到后台或重新打开任务不自动保存', async () => {
+  const { page, requests, complete, saved } = fixture()
+  page.tapEntry(tap(0)); page.tapEntry(tap(1))
+  await page.prepare()
+  await complete([{ entry: 2, kind: 'image' }], { 1: 'network' })
+  assert.equal(page.data.entries[0].failed, true)
+  page.tapEntry(tap(0)); await page.prepare()
+  assert.deepEqual(requests[1][1].entries, [1])
+  page.onHide()
+  page.visible = true
+  await complete([{ entry: 2, kind: 'image' }, { entry: 1, kind: 'image' }])
+  assert.deepEqual(saved, [['album', 0, 'image']])
+  assert.equal(page.data.imageCount, 1)
+})
+
+test('切换任务后才返回的缩略图不会覆盖当前任务，预览失败时仍可选择', async () => {
+  const { page } = createPage({})
+  let finish
+  page.api.preview = (id, n) => id === 'album' && n === 1
+    ? new Promise(resolve => { finish = resolve }) : Promise.reject(new Error('network'))
+  page.render([album()])
+  page.render([{ ...album(), id: 'new' }])
+  finish('tmp://old')
+  await tick()
+  assert.equal(page.data.entries[0].src, '')
+  assert.equal(page.data.entries[0].previewFailed, true)
+  page.tapEntry(tap(0))
+  assert.equal(page.data.selectedCount, 1)
+})
+
+test('相同任务轮询和逐张保存不替换整组缩略图', async () => {
+  const { page, complete, patches } = fixture()
+  await tick()
+  patches.length = 0
+  await page.refresh()
+  assert.ok(!patches.some(fields => fields.includes('entries')))
+  await complete([{ entry: 1, kind: 'image' }, { entry: 2, kind: 'image' }])
+  patches.length = 0
+  await page.saveImages()
+  assert.ok(!patches.some(fields => fields.includes('entries')))
+  assert.equal(page.data.entries[1].saved, true)
+  assert.equal(page.data.saved, false, '未下载的视频仍可选择')
+})
+
+test('刷新只重试失败的预览，缩略图同时最多加载三张', async () => {
+  const albumJob = { ...album(), entries: Array.from({ length: 8 }, (_, i) => ({ n: i, kind: 'image', preview: 'image' })) }
+  let active = 0, max = 0
+  const calls = []
+  const { page } = createPage({
+    async request() { return { jobs: [albumJob] } },
+    async preview(id, n) {
+      calls.push(n)
+      max = Math.max(max, ++active)
+      await tick()
+      active--
+      if (n === 1 && calls.length < 9) throw new Error('network')
+      return 'tmp://' + n
+    },
+  })
+  await page.refresh()
+  for (let i = 0; i < 6; i++) await tick()
+  assert.equal(max, 3)
+  assert.equal(page.data.entries[1].previewFailed, true)
+  await page.retry()
+  await tick()
+  assert.deepEqual(calls, [0, 1, 2, 3, 4, 5, 6, 7, 1])
+  assert.equal(page.data.entries[1].src, 'tmp://1')
+})
+
+test('旧轮询响应不得覆盖更新后的任务；重试不会再次自动保存', async () => {
+  const { page, complete, saved } = fixture()
+  const request = page.api.request
+  let finish
+  page.api.request = () => new Promise(resolve => { finish = resolve })
+  const stale = page.refresh()
+  page.api.request = request
+  page.tapEntry(tap(1))
+  await page.prepare()
+  await complete([{ entry: 2, kind: 'image' }])
+  finish({ jobs: [album()] })
+  await stale
+  assert.equal(page.data.entries[1].saved, true)
+  await page.refresh()
+  assert.deepEqual(saved, [['album', 0, 'image']])
+})
+
+test('手动保存旧视频时新一批图片就绪，等待相册空闲后自动续存', async () => {
+  const video = { entry: 3, kind: 'video' }
+  const { page, saved, complete } = fixture({ ...album(), state: 'ready', files: [video] })
+  page.tapEntry(tap(0))
+  await page.prepare()
+  let finish
+  const original = page.api.save
+  page.api.save = async (id, index, kind) => {
+    if (kind === 'video') await new Promise(resolve => { finish = resolve })
+    await original(id, index, kind)
+  }
+  const saving = page.tapEntry(tap(2))
+  await tick()
+  await complete([video, { entry: 1, kind: 'image' }])
+  assert.equal(saved.length, 0)
+  finish()
+  await saving
+  assert.deepEqual(saved, [['album', 0, 'video'], ['album', 1, 'image']])
 })

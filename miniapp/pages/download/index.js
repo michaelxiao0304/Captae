@@ -1,3 +1,4 @@
+const gallery = require('../../lib/gallery')
 const { t } = require('../../lib/i18n')
 
 function labels() {
@@ -8,21 +9,28 @@ function labels() {
     free: t('当前免费使用'), paymentInfo: t('已发现可下载内容，支付后展示素材。'),
     title: t('多媒体助手'), placeholder: t('粘贴帖子分享链接或整段分享文案'),
     platforms: t('支持 B 站、X、Instagram、小红书、Threads 和 TikTok'),
-    resolve: t('读取链接'), jobs: t('最近的任务'), get: t('准备文件'), save: t('保存到相册'),
-    all: t('全部素材'), best: t('最高可用'), image: t('图片'), video: t('视频'),
-    entry: t('选择内容'), quality: t('清晰度'), retry: t('重试'), settings: t('打开相册权限设置'),
-    privacy: t('隐私保护指引'), saving: t('正在保存'), saved: t('已保存到相册'),
+    link: t('分享链接'), clear: t('清空'), resolve: t('读取链接'), jobs: t('最近的任务'), refresh: t('刷新'),
+    get: t('下载所选素材'), best: t('自动选择'), image: t('图片'), video: t('视频'),
+    frame: t('视频首帧'), cover: t('视频封面'), loading: t('加载预览中'), noPreview: t('预览暂不可用'),
+    guide: t('点击缩略图可多选。图片按原图保存到相册，视频选好清晰度后可单独保存。'),
+    choose: t('点击选择'), selected: t('已选择'), waiting: t('正在下载'), again: t('下载失败，可重新选择'),
+    ready: t('已下载 · 点击保存'), batch: t('批量保存图片'), saved: t('已保存到相册'),
+    qualityTitle: t('选择下载清晰度'), quality: t('清晰度'), cancel: t('取消'), start: t('开始下载'),
+    auto: t('当前视频仅支持自动选择清晰度。'), retry: t('重试'), settings: t('打开相册权限设置'),
+    privacy: t('隐私保护指引'), saving: t('正在保存'), limits: t('文件保留约 1 小时，每个任务最多 48 项、合计 190 MiB。'),
   }
 }
 function stateName(state) {
   return {
     probe_queued: t('等待读取'), probing: t('正在读取帖子'), select: t('可以选择内容'),
     download_queued: t('等待下载'), downloading: t('服务器正在准备文件'),
-    payment_required: t('待支付 ¥0.50'), ready: t('可以保存到相册'), failed: t('下载失败'),
+    payment_required: t('待支付 ¥0.50'), ready: t('文件已就绪'), failed: t('下载失败'),
   }[state]
 }
 function message(code) {
-  const names = { payment_unavailable: t('微信支付尚未开通，请稍后使用或联系提供方。'),
+  const names = {
+    conflict: t('任务已变化，请刷新后重试。'), bad_selection: t('请重新选择素材或清晰度。'),
+    payment_unavailable: t('微信支付尚未开通，请稍后使用或联系提供方。'),
     payment_pending: t('支付结果确认中，请点击查询结果，不要重复创建任务。'),
     payment_cancelled: t('已取消支付，内容尚未解锁。'), payment_failed: t('支付未完成，请重试。'),
     payment_expired: t('支付订单已超时，请重新读取链接。'),
@@ -38,7 +46,7 @@ function message(code) {
     invalid_response: t('服务入口返回异常，请联系维护者检查域名接入'),
     wechat_unavailable: t('暂时无法连接微信服务，请稍后重试'),
     request_failed: t('服务请求失败，请稍后重试'), save_failed: t('保存到相册失败，请重试'),
-    geo: t('内容有地区限制'), unavailable: t('帖子不可用'), interrupted: t('服务重启，请重新读取链接'),
+    geo: t('内容有地区限制'), unavailable: t('帖子已失效或不可访问。'), interrupted: t('服务重启，请重新读取链接'),
     blocked: t('来源平台拒绝了请求'), timeout: t('读取超时，请重试'),
     not_found: t('任务已过期，请重新读取链接'), live: t('暂不支持正在直播的内容'),
     network: t('网络连接失败，请重试'), busy: t('下载服务繁忙，请稍后再试'),
@@ -46,75 +54,150 @@ function message(code) {
   return names[code] || t('操作未完成，请稍后重试')
 }
 const pending = ['probe_queued', 'probing', 'download_queued', 'downloading']
-function displayJob(job) {
-  const items = job.state === 'select' ? job.entries : job.state === 'ready' ? job.files : null
-  if (['select', 'ready'].includes(job.state) && !(items || []).some(item => ['image', 'video'].includes(item.kind))) {
-    return { ...job, state: 'failed', error: 'no_media', entries: [], qualities: [], files: [] }
-  }
-  return job
-}
 
 Page({
-  data: { text: '', jobs: [], current: null, entries: [], qualities: [], entry: 0, quality: 0,
-    authenticated: false, charging: false, busy: false, error: '', saving: '', saved: false, denied: false },
+  data: {
+    text: '', focus: false, jobs: [], current: null, entries: [], selectedCount: 0, imageCount: 0,
+    qualities: [], quality: 0, qualityOpen: false, downloading: false, failure: '', syncError: '',
+    authenticated: false, charging: false, busy: false, error: '', saving: '', saved: false, denied: false,
+  },
   onLoad() {
     this.setData({ l: labels() })
     wx.setNavigationBarTitle({ title: this.data.l.title })
     this.api = getApp().api
+    this.tasks = new Map()
+    this.memory = new Map()
+    this.activePreviews = 0
+    this.version = 0
   },
-  onShow() { this.visible = true; this.refresh() },
-  onHide() { this.visible = false; clearTimeout(this.timer) },
-  onUnload() { this.onHide() },
+  onShow() { this.visible = true; return this.refresh() },
+  onHide() {
+    this.visible = false
+    this.version++
+    this.lastShown = null
+    this.autoImages = null
+    clearTimeout(this.timer)
+  },
+  onUnload() { this.onHide(); this.unloaded = true },
   input(e) { this.pendingRequest = null; this.setData({ text: e.detail.value }) },
-  chooseEntry(e) { this.setData({ entry: Number(e.detail.value) }) },
-  chooseQuality(e) { this.setData({ quality: Number(e.detail.value) }) },
+  blur() { this.setData({ focus: false }) },
+  clearInput() {
+    this.pendingRequest = null
+    this.setData({ text: '', focus: true, error: '' })
+  },
   selectJob(e) {
-    this.currentId = e.currentTarget.dataset.id
-    this.render(this.data.jobs)
+    const id = e.currentTarget.dataset.id
+    if (this.data.busy || this.data.saving || this.data.qualityOpen || !this.tasks.has(id)) return
+    this.showTask(this.tasks.get(id))
   },
   render(jobs) {
-    const list = jobs.map(displayJob).map(j => ({ ...j, label: j.error === 'no_media' ? message(j.error) : stateName(j.state) }))
-    const current = list.find(j => j.id === this.currentId) || list[0] || null
-    const entries = []
-    const qualities = [{ label: this.data.l.best, value: '' }]
-    if (current && current.state === 'select') {
-      if (current.album) entries.push({ n: 0, label: this.data.l.all })
-      for (const e of current.entries || []) {
-        if (!['image', 'video'].includes(e.kind)) continue
-        const type = e.kind === 'image' ? this.data.l.image : this.data.l.video
-        entries.push({ n: e.n, label: e.title || (type + ' ' + e.n) })
-      }
-      for (const q of current.qualities || []) {
-        const size = q.bytes ? ' · ' + Math.round(q.bytes / 1048576) + ' MB' : ''
-        qualities.push({ label: q.label + size, value: q.label })
-      }
+    const list = jobs.map(gallery.displayJob)
+    this.tasks = new Map(list.map(job => [job.id, job]))
+    for (const id of this.memory.keys()) if (!this.tasks.has(id)) this.memory.delete(id)
+    // Keep the history small. Previews and file receipts belong to the active gallery only.
+    this.setData({ jobs: list.map(job => ({
+      id: job.id, title: job.title || '', label: job.error === 'no_media' ? message(job.error) : stateName(job.state),
+    })) })
+    this.showTask(this.tasks.get(this.currentId) || list[0])
+  },
+  showTask(job) {
+    const snapshot = JSON.stringify(job || null)
+    if (snapshot === this.lastShown) return
+    this.lastShown = snapshot
+    const changed = this.currentId !== job?.id
+    if (changed) this.autoImages = null
+    this.currentId = job?.id
+    if (job && !this.memory.has(job.id)) this.memory.set(job.id, gallery.session())
+    const memory = this.memory.get(this.currentId)
+    const entries = job ? gallery.cards(job, memory, this.data.l) : []
+    const selected = entries.filter(e => e.selected)
+    if (memory) memory.selected = new Set(selected.map(e => e.n))
+    const qualities = gallery.qualityOptions(job, this.data.l.best)
+    const downloading = gallery.downloading(job?.state)
+    const qualityOpen = this.data.qualityOpen && !changed && !downloading && selected.some(e => e.kind === 'video')
+    this.setData({
+      current: job ? { id: job.id, state: job.state, title: job.title || '', label: stateName(job.state) } : null,
+      entries, downloading, selectedCount: selected.length, imageCount: gallery.availableImages(entries).length,
+      saved: entries.length > 0 && entries.every(e => e.saved),
+      qualities, qualityOpen, quality: qualityOpen && qualities[this.data.quality] ? this.data.quality : 0,
+      failure: job?.error ? message(job.error) : '',
+      ...(changed ? { denied: false, error: '' } : {}),
+    })
+    this.loadPreviews()
+  },
+  loadPreviews() {
+    if (!this.visible || !this.currentId) return
+    const id = this.currentId
+    const { previews } = this.memory.get(id)
+    for (const entry of this.data.entries) {
+      if (this.activePreviews >= 3) break
+      if (!entry.preview || previews.has(entry.n)) continue
+      previews.set(entry.n, null)
+      this.activePreviews++
+      this.api.preview(id, entry.n).catch(() => '').then(src => {
+        this.activePreviews--
+        previews.set(entry.n, src)
+        if (this.visible && this.currentId === id) this.updatePreview(entry.n, src)
+        this.loadPreviews()
+      })
     }
-    const changed = (current && current.id) !== (this.data.current && this.data.current.id)
-    this.currentId = current && current.id
-    this.setData({ jobs: list, current, entries, qualities, failure: current && current.error ? message(current.error) : '',
-      ...(changed ? { entry: 0, quality: 0, saved: false, denied: false } : {}) })
+  },
+  updatePreview(n, src) {
+    const index = this.data.entries.findIndex(e => e.n === n)
+    if (index < 0) return
+    this.setData({ ['entries[' + index + '].src']: src, ['entries[' + index + '].previewFailed']: !src })
+  },
+  previewError(e) {
+    const { index, key } = e.currentTarget.dataset
+    const item = this.data.entries[index]
+    if (!item || item.key !== key) return
+    this.memory.get(this.currentId).previews.set(item.n, '')
+    this.updatePreview(item.n, '')
+  },
+  retry() {
+    const memory = this.memory.get(this.currentId)
+    if (memory) {
+      for (const [n, src] of memory.previews) if (src === '') memory.previews.delete(n)
+      this.loadPreviews()
+    }
+    return this.refresh()
+  },
+  async tapEntry(e) {
+    const { index, key } = e.currentTarget.dataset
+    const item = this.data.entries[index]
+    if (!item || (key && key !== item.key) || item.pending || item.saved ||
+        this.data.qualityOpen || this.data.busy || this.data.saving) return
+    if (item.ready) {
+      await this.saveFiles([item])
+      return this.savePendingImages()
+    }
+    const { selected } = this.memory.get(this.currentId)
+    if (item.selected) selected.delete(item.n)
+    else selected.add(item.n)
+    this.setData({ ['entries[' + index + '].selected']: !item.selected, selectedCount: selected.size })
   },
   async refresh() {
     clearTimeout(this.timer)
-    const version = this.version = (this.version || 0) + 1
+    const version = ++this.version
     let delay = 0
     try {
       const { jobs, billing } = await this.api.request('GET', '/jobs')
-      if (this.visible && version === this.version) { this.render(jobs); this.setData({ syncError: '', authenticated: true, ...(billing ? { charging: billing.enabled } : {}) }) }
+      if (!this.visible || version !== this.version) return
+      this.render(jobs)
+      this.setData({ syncError: '', authenticated: true, ...(billing ? { charging: billing.enabled } : {}) })
       if (jobs.some(j => pending.includes(j.state))) delay = 1500
+      await this.savePendingImages()
     } catch (err) {
       if (err.retryable !== false && err.message !== 'missing_server') delay = 5000
       if (this.visible && version === this.version) this.setData({ syncError: message(err.message) })
     } finally {
-      if (this.visible && version === this.version && delay) {
-        this.timer = setTimeout(() => this.refresh(), delay)
-      }
+      if (this.visible && version === this.version && delay) this.timer = setTimeout(() => this.refresh(), delay)
     }
   },
   async submit() {
-    if (!this.data.authenticated || !this.data.text.trim() || this.data.busy) return
+    if (!this.data.authenticated || !this.data.text.trim() || this.data.busy || this.data.saving || this.data.qualityOpen) return
     this.pendingRequest = this.pendingRequest || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
-    await this.action('/jobs', { text: this.data.text, requestId: this.pendingRequest }, true)
+    await this.action('/jobs', { text: this.data.text, requestId: this.pendingRequest })
   },
   async pay() {
     if (this.data.busy || this.data.current?.state !== 'payment_required') return
@@ -133,44 +216,91 @@ Page({
     } catch (err) { this.setData({ error: message(err.message) }) }
     finally { this.setData({ busy: false }) }
   },
-  async prepare() {
-    if (this.data.current?.state !== 'select' || !this.data.entries.length || this.data.busy) return
-    const choice = this.data.entries[this.data.entry]
-    await this.action('/jobs/' + this.currentId + '/download',
-      { entry: choice ? choice.n : 0, quality: this.data.qualities[this.data.quality].value }, false)
+  prepare() {
+    const selected = this.data.entries.filter(e => e.selected)
+    if (!selected.length || this.data.busy || this.data.saving || this.data.downloading || this.data.qualityOpen) return
+    if (selected.some(e => e.kind === 'video')) {
+      this.setData({ qualityOpen: true, quality: 0 })
+      return
+    }
+    return this.download(selected, '')
   },
-  async action(path, data, reset) {
+  chooseQuality(e) {
+    const quality = Number(e.detail.value)
+    if (this.data.qualityOpen && this.data.qualities[quality]) this.setData({ quality })
+  },
+  cancelQuality() { this.setData({ qualityOpen: false, quality: 0 }) },
+  confirmQuality() {
+    if (!this.data.qualityOpen) return
+    const quality = this.data.qualities[this.data.quality].value
+    this.cancelQuality()
+    return this.download(this.data.entries.filter(e => e.selected), quality)
+  },
+  download(selected, quality) {
+    if (!selected.length || this.data.busy || this.data.saving || this.data.downloading) return
+    const entries = selected.map(e => e.n)
+    const images = selected.filter(e => e.kind === 'image').map(e => e.n)
+    return this.action('/jobs/' + this.currentId + '/download', { entries, quality }, images)
+  },
+  async action(path, data, images) {
     this.setData({ busy: true, error: '' })
     try {
       const job = await this.api.request('POST', path, data)
+      if (this.unloaded) return
+      this.version++
+      if (images) {
+        const memory = this.memory.get(job.id)
+        for (const n of data.entries) memory?.selected.delete(n)
+      } else this.pendingRequest = null
       this.currentId = job.id
-      this.render([job, ...this.data.jobs.filter(j => j.id !== job.id)])
-      if (reset) this.pendingRequest = null
+      this.autoImages = this.visible && images?.length ? new Set(images) : null
+      this.setData({ denied: false, qualityOpen: false })
+      this.render([job, ...Array.from(this.tasks.values()).filter(j => j.id !== job.id)])
       await this.refresh()
     } catch (err) { this.setData({ error: message(err.message) }) }
-    finally { this.setData({ busy: false }) }
+    finally { if (!this.unloaded) this.setData({ busy: false }) }
   },
-  async save() {
-    const job = this.data.current
-    if (!job || job.state !== 'ready' || !job.files?.length || this.data.saving) return
-    this.setData({ saving: this.data.l.saving, error: '', denied: false, saved: false })
+  saveImages() {
+    if (this.data.busy || this.data.downloading || this.data.qualityOpen) return
+    return this.saveFiles(gallery.availableImages(this.data.entries))
+  },
+  savePendingImages() {
+    // A previous file can still be in the native album dialog when a batch finishes.
+    if (!this.autoImages || this.data.downloading || this.data.saving || !this.visible) return
+    const batch = this.autoImages
+    this.autoImages = null
+    return this.saveFiles(gallery.availableImages(this.data.entries).filter(entry => batch.has(entry.n)))
+  },
+  markSaved(n) {
+    const entries = this.data.entries
+    const index = entries.findIndex(e => e.n === n)
+    if (index < 0) return
+    this.setData({
+      ['entries[' + index + '].saved']: true,
+      imageCount: gallery.availableImages(entries).filter(e => e.n !== n).length,
+      saved: entries.every(e => e.n === n || e.saved),
+    })
+  },
+  async saveFiles(entries) {
+    if (!entries.length || this.data.saving) return
+    const id = this.currentId
+    const { saved } = this.memory.get(id)
+    this.setData({ saving: this.data.l.saving, error: '', denied: false })
     try {
       if (wx.requirePrivacyAuthorize) await new Promise((success, fail) => wx.requirePrivacyAuthorize({ success, fail }))
-      // Remember successful entries during a partial save so retry does not duplicate them.
-      this.savedIndices = this.savedIndices || {}
-      const done = this.savedIndices[job.id] || (this.savedIndices[job.id] = {})
-      for (let i = 0; i < job.files.length; i++) {
-        if (!['image', 'video'].includes(job.files[i].kind)) continue
-        if (done[i]) continue
-        this.setData({ saving: this.data.l.saving + ' ' + (i + 1) + '/' + job.files.length })
-        await this.api.save(job.id, i, job.files[i].kind)
-        done[i] = true
+      for (const [i, item] of entries.entries()) {
+        if (!this.visible || this.currentId !== id) break
+        if (saved.has(item.n)) continue
+        this.setData({ saving: this.data.l.saving + ' ' + (i + 1) + '/' + entries.length })
+        await this.api.save(id, item.fileIndex, item.kind)
+        saved.add(item.n)
+        if (this.visible && this.currentId === id) this.markSaved(item.n)
       }
-      this.setData({ saved: this.currentId === job.id })
     } catch (err) {
       const denied = /auth deny|auth denied|authorize:fail|permission denied/i.test(err.errMsg || '')
-      this.setData({ denied, error: denied ? this.data.l.settings : message(err.message) })
-    } finally { this.setData({ saving: '' }) }
+      this.autoImages = null
+      if (this.currentId === id) this.setData({ denied, error: denied ? this.data.l.settings : message(err.message) })
+    } finally { if (!this.unloaded) this.setData({ saving: '' }) }
   },
   privacy() { wx.openPrivacyContract({ fail: () => this.setData({ error: t('隐私保护指引暂不可用') }) }) },
 })

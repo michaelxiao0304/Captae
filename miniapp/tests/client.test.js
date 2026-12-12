@@ -139,3 +139,18 @@ test('取消支付仍核对服务端结果；未付款保持锁定', async () =>
   }
   await assert.rejects(createClient(wx, 'https://test.example', false).pay('job'), /payment_cancelled/)
 })
+
+test('缩略图使用带鉴权的独立通道，过期重登，临时文件不包含登录信息', async () => {
+  let count = 0
+  const api = createClient({
+    login: ({ success }) => success({ code: 'wx-code' }),
+    request: ({ success }) => success({ statusCode: 200, data: { token: 'bearer' + ++count } }),
+    downloadFile({ url, header, success }) {
+      assert.equal(url, 'https://test.example/v1/jobs/mixed/previews/0')
+      assert.equal(header.Authorization, 'Bearer bearer' + count)
+      success(count === 1 ? { statusCode: 401 } : { statusCode: 200, tempFilePath: 'tmp://frame.jpg' })
+    },
+  }, 'https://test.example/', false)
+  assert.equal(await api.preview('mixed', 0), 'tmp://frame.jpg')
+  assert.equal(count, 2)
+})
