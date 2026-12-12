@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle } from './components/liquid-glass/glass-dialog'
+import { GlassLayer } from './components/liquid-glass/glass-layer'
 import { GlassSelect } from './components/liquid-glass/glass-select'
 import { GlassPopover, GlassPopoverTrigger, GlassPopoverContent, GlassPopoverTitle, GlassPopoverClose } from './components/liquid-glass/glass-popover'
 import { t } from '../i18n.js'
@@ -7,8 +8,15 @@ import { isAppleMobile, isMobile, canShareFiles, shareFile, loadImageFiles, down
 import { Button } from './ui'
 import type { ImageFile, Job, Modal } from './types'
 
+function FileLink({ children, ...props }: ComponentProps<'a'>) {
+  // Keep each file independent of buttons at the same screen position behind the popover.
+  return <a {...props} data-glass-host="" className="save-option inline-flex h-12 max-w-full shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 active:brightness-95">
+    <GlassLayer material="tinted" swell={false} />
+    <span className="truncate">{children}</span>
+  </a>
+}
 function DownloadLink({ job, image, children }: { job: Job; image: ImageFile; children: string }) {
-  return <Button asChild className="save-option max-w-full"><a href={imageFileUrl(job, image)} download={`captae-${job.id.slice(0, 8)}-${image.file.name}`}><span className="truncate">{children}</span></a></Button>
+  return <FileLink href={imageFileUrl(job, image)} download={`captae-${job.id.slice(0, 8)}-${image.file.name}`}>{children}</FileLink>
 }
 function ImageBatch({ job, images, missing }: { job: Job; images: ImageFile[]; missing?: boolean }) {
   const individual = isAppleMobile(navigator)
@@ -91,7 +99,7 @@ function SingleSave({ job, index }: { job: Job; index: number }) {
   return <div className="save-content">
     {file.kind === 'video' ? <video ref={video} className="save-preview" src={url} controls playsInline preload="metadata" /> : <img className="save-preview" src={url} alt={t('长按图片保存')} />}
     <p className="muted">{file.kind === 'video' ? t('打开视频后，使用系统分享菜单选择保存视频；若没有该选项，请先下载文件，再从文件应用保存或导入相册。') : t('长按图片，选择存储图像或保存图片。安卓下载的图片是否自动显示在相册，取决于浏览器和系统。')}</p>
-    <div className="actions"><Button asChild className="save-option"><a href={url} target="_blank" rel="noopener">{file.kind === 'video' ? t('打开视频') : t('打开原图')}</a></Button>
+    <div className="actions"><FileLink href={url} target="_blank" rel="noopener">{file.kind === 'video' ? t('打开视频') : t('打开原图')}</FileLink>
       <DownloadLink job={job} image={{ file, index }}>{t('下载到文件')}</DownloadLink></div>
     {(shared || loading) && <Button primary className="save-primary" disabled={loading} onClick={async () => {
       const sharing = shareFile(navigator, shared)
@@ -114,7 +122,11 @@ export function SavePanels({ modal: active, close, prepare }: { modal: (Modal & 
   }, [active])
   // Keep one SDK modal root mounted; content changes only after the previous exit.
   return <GlassDialog open={open} onOpenChange={value => { closing.current = !value; setOpen(value) }}
-    onOpenChangeComplete={value => { if (!value && closing.current) { closing.current = false; close() } }}>
+    onOpenChangeComplete={value => {
+      // The popover measures its trigger during the dialog's scale-in. CSS transforms don't fire ResizeObserver.
+      if (value && modal?.kind === 'images') window.dispatchEvent(new Event('resize'))
+      if (!value && closing.current) { closing.current = false; close() }
+    }}>
     <GlassDialogContent className="save-dialog" tint={0.98} dim={0.42} finalFocus={() => finalFocus.current?.isConnected ? finalFocus.current : document.getElementById('share')}>
       <GlassDialogTitle>{modal?.kind === 'quality' ? t('选择下载清晰度') : modal?.kind === 'images' ? t('批量保存图片') : t('保存到手机')}</GlassDialogTitle>
       <div key={modal?.instance} className="min-h-0 overflow-y-auto dialog-body">

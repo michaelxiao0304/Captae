@@ -47,6 +47,27 @@ async def individual_downloads(page, count):
         return sorted(seen[:count],key=lambda item:item.suggested_filename)
     finally: page.remove_listener('download',on_download)
 
+async def check_link_button(page):
+    # Check before the first tap or scroll, either of which can repaint a stale glass layer.
+    button = page.get_by_role('button', name='查看单张下载链接（2）', exact=True)
+    await expect(button).to_be_visible()
+    await page.wait_for_function("""button => {
+        const dialog = button.closest('[data-slot="dialog-content"]')
+        if (dialog.hasAttribute('data-starting-style') || dialog.getAnimations().length) return false
+        if (!button.hasAttribute('data-glass-ready')) return getComputedStyle(button).backgroundColor !== 'rgba(0, 0, 0, 0)'
+        const canvas = button.querySelector('canvas')
+        const c = canvas.getBoundingClientRect(), b = button.getBoundingClientRect()
+        const y = Math.round((b.top + b.height / 2 - c.top) * canvas.height / c.height)
+        const row = canvas.getContext('2d').getImageData(0, y, canvas.width, 1).data
+        // A full-width pill must cover the middle of both rounded ends, even on high-DPI screens.
+        return [b.left + 5, b.right - 5].every(x => row[4 * Math.round((x - c.left) * canvas.width / c.width) + 3] > 160)
+    }""", arg=await button.element_handle(), timeout=6500)
+    await button.tap()
+    popup = page.locator('[data-glass-popup]')
+    await expect(popup.locator('.image-file-links a')).to_have_count(2)
+    await popup.get_by_role('button', name='关闭', exact=True).tap()
+    await expect(popup).to_have_count(0)
+
 async def main():
     async with async_playwright() as p:
         browser = await p.webkit.launch(headless=True) if os.environ.get('CAPTAE_TEST_BROWSER') == 'webkit' else await p.chromium.launch(
@@ -103,9 +124,14 @@ async def main():
             await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)  # Reload must not repeat saving.
             # HTTP/unsupported sharing sends separate originals, never an archive or a video.
             await page.evaluate("Object.defineProperty(navigator,'share',{configurable:true,value:undefined})")
-            await read(page,323);await select(page,[1,2,3]);await page.get_by_role('button',name='开始下载',exact=True).click()
+            await read(page,323);await select(page,[1,2,3])
+            # Let the glass finish its initial paint while the dialog is still scaled down.
+            delay = await page.add_style_tag(content='.save-dialog:not([data-ending-style]) { transition-delay: 0s, 1.6s !important }')
+            await page.get_by_role('button',name='开始下载',exact=True).tap()
             await page.get_by_role('heading',name='批量保存图片',exact=True).wait_for(timeout=15000)
             assert await share.count()==0
+            await check_link_button(page)
+            await delay.evaluate('style => style.remove()')
             image_downloads=await individual_downloads(page,2)
             assert sorted(Path(d.suggested_filename).suffix for d in image_downloads)==['.gif','.jpg']
             for download in image_downloads: assert not Path(await download.path()).read_bytes().startswith(b'PK\x03\x04')

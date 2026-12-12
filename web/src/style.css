@@ -63,8 +63,8 @@ footer a { display: inline-block; margin-top: 8px; text-decoration: underline; t
 .save-option { --save-fill: #e4eeff; color: #104989; border: 1px solid #b6cfef; font-weight: 600; }
 .save-primary, .save-option { background-color: var(--save-fill); overflow: clip; padding-inline: 12px; white-space: normal; line-height: 1.25; }
 .save-primary:disabled, .save-option:disabled { opacity: .75; }
-/* Keep a solid base when the glass meets other buttons behind the dialog. */
-.save-primary::before, .save-option::before { content: ''; position: absolute; inset: 0; z-index: -2; border-radius: inherit; background: var(--save-fill); }
+/* Only merging buttons need a solid base. The popover and file links each paint their own fill. */
+.save-primary::before, button.save-option:not([data-glass-fill])::before { content: ''; position: absolute; inset: 0; z-index: -2; border-radius: inherit; background: var(--save-fill); }
 .save-dismiss { background-color: #e4e5ea; color: #1d1d1f; }
 .save-dismiss:hover { background-color: #d9dbe2; }
 .save-preview { display: block; width: 100%; max-height: 40dvh; object-fit: contain; background: #f5f5f7; border-radius: 12px; }
