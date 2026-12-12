@@ -55,9 +55,21 @@ small, .fine-print { font-size: 12px; }
 footer { font-size: 12px; padding-top: 32px; }
 footer a { display: inline-block; margin-top: 8px; text-decoration: underline; text-underline-offset: 3px; }
 .save-content { display: flex; flex-direction: column; gap: 16px; text-align: start; font-size: 14px; }
-.dialog-body { overscroll-behavior: contain; }
+.dialog-body { margin: -8px; overscroll-behavior: contain; }
+/* Keep the glass edges and focus rings visible without letting the oversized canvases scroll the text sideways. */
+.dialog-body .save-content { overflow: clip; padding: 8px; gap: 12px; font-size: 15px; line-height: 1.55; }
+.save-dialog .muted { font-size: inherit; line-height: inherit; color: #414149; }
+.save-primary { --save-fill: #171717; }
+.save-option { --save-fill: #e4eeff; color: #104989; border: 1px solid #b6cfef; font-weight: 600; }
+.save-primary, .save-option { background-color: var(--save-fill); overflow: clip; padding-inline: 12px; white-space: normal; line-height: 1.25; }
+.save-primary:disabled, .save-option:disabled { opacity: .75; }
+/* Keep a solid base when the glass meets other buttons behind the dialog. */
+.save-primary::before, .save-option::before { content: ''; position: absolute; inset: 0; z-index: -2; border-radius: inherit; background: var(--save-fill); }
+.save-dismiss { background-color: #e4e5ea; color: #1d1d1f; }
+.save-dismiss:hover { background-color: #d9dbe2; }
 .save-preview { display: block; width: 100%; max-height: 40dvh; object-fit: contain; background: #f5f5f7; border-radius: 12px; }
-.image-file-links { display: flex; flex-direction: column; gap: 8px; max-height: 40dvh; max-width: min(300px, 70vw); overflow: auto; }
+.image-file-links { display: flex; flex-direction: column; gap: 8px; max-height: 40dvh; max-width: min(300px, 70vw); overflow: hidden auto; padding: 4px; }
+.image-file-links .save-option { --save-fill: #fff; }
 .login-panel { max-width: 480px; }
 .admin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 .admin-grid .wide { grid-column: 1 / -1; }
@@ -95,6 +107,13 @@ footer a { display: inline-block; margin-top: 8px; text-decoration: underline; t
  .panel, .media-choice { background: #1e1e20; border-color: #38383d; }
  .status, .preview, .save-preview, #issued-tokens { background: #29292d; }
  small, .muted, footer, .eyebrow, .header-caption, .job-state, .media-state, .preview-fallback { color: #a1a1a8; }
+ .save-dialog { --glass-tint: #202023; }
+ .save-dialog .muted { color: #dedee5; }
+ .save-primary { --save-fill: #fff; }
+ .save-option { --save-fill: #203c60; color: #deecff; border-color: #476b99; }
+ .image-file-links .save-option { --save-fill: #14263d; }
+ .save-dismiss { background-color: #434349; color: #fff; }
+ .save-dismiss:hover { background-color: #505058; }
  .empty h2 { color: #f5f5f7; }
  .error, .status.fail { color: #ffb6b6; background: #3a2022; }
  .admin-item { border-color: #38383d; }

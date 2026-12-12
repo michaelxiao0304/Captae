@@ -8,7 +8,7 @@ import { Button } from './ui'
 import type { ImageFile, Job, Modal } from './types'
 
 function DownloadLink({ job, image, children }: { job: Job; image: ImageFile; children: string }) {
-  return <Button asChild className="max-w-full"><a href={imageFileUrl(job, image)} download={`captae-${job.id.slice(0, 8)}-${image.file.name}`}><span className="truncate">{children}</span></a></Button>
+  return <Button asChild className="save-option max-w-full"><a href={imageFileUrl(job, image)} download={`captae-${job.id.slice(0, 8)}-${image.file.name}`}><span className="truncate">{children}</span></a></Button>
 }
 function ImageBatch({ job, images, missing }: { job: Job; images: ImageFile[]; missing?: boolean }) {
   const individual = isAppleMobile(navigator)
@@ -40,7 +40,7 @@ function ImageBatch({ job, images, missing }: { job: Job; images: ImageFile[]; m
     {missing && <p className="muted">{t('部分图片下载失败，可在缩略图中重新选择失败项。')}</p>}
     <p>{t('已准备 {n} 张图片，使用来源平台提供的原图。', { n: images.length })}</p>
     <p className="muted" role="status">{status || (isMobile(navigator) ? t('当前页面无法直接批量写入相册，可将原图分别下载到文件。') : t('图片将分别保存为独立文件，保留原格式。'))}</p>
-    {mode !== 'unavailable' && <Button primary className="w-full" disabled={mode === 'loading' || sharing} onClick={async () => {
+    {mode !== 'unavailable' && <Button primary className="save-primary w-full" disabled={mode === 'loading' || sharing} onClick={async () => {
       if (mode === 'retry') { setAttempt(n => n + 1); return }
       // Call in the user gesture, before any fetch/await; otherwise iOS rejects sharing.
       const promise = shareFile(navigator, files); setSharing(true)
@@ -48,7 +48,7 @@ function ImageBatch({ job, images, missing }: { job: Job; images: ImageFile[]; m
       catch { setStatus(t('系统保存不可用，可重试或批量下载到文件。')) }
       finally { setSharing(false) }
     }}>{mode === 'loading' ? t('正在准备系统分享…') : mode === 'retry' ? t('重新准备图片') : t('打开系统保存菜单')}</Button>}
-    <Button primary={mode === 'unavailable'} className="w-full" disabled={individual && next === images.length} onClick={() => {
+    <Button primary={mode === 'unavailable'} className={mode === 'unavailable' ? 'save-primary' : 'save-option'} disabled={individual && next === images.length} onClick={() => {
       if (individual) {
         if (next >= images.length) return
         downloadImages(job, [images[next]])
@@ -62,10 +62,10 @@ function ImageBatch({ job, images, missing }: { job: Job; images: ImageFile[]; m
     <p className="muted">{individual ? t('请依次点击下载每张图片，并确认浏览器提示。无需重新选择素材；取消或失败时可重新下载，或展开单张链接补下。') : t('若浏览器询问，请允许下载多个文件。数量不足时可重试，或展开单张链接补下。')}</p>
     {requests && <p role="status" className="muted">{requests}</p>}
     {individual && next > 0 && <DownloadLink job={job} image={images[next - 1]}>{t('重新下载第 {n} 张', { n: next })}</DownloadLink>}
-    <GlassPopover><GlassPopoverTrigger className="bg-neutral-100 dark:bg-neutral-800">{t('查看单张下载链接（{n}）', { n: images.length })}</GlassPopoverTrigger>
-      <GlassPopoverContent><GlassPopoverTitle>{t('下载文件')}</GlassPopoverTitle>
+    <GlassPopover><GlassPopoverTrigger data-glass-fill="" className="save-option">{t('查看单张下载链接（{n}）', { n: images.length })}</GlassPopoverTrigger>
+      <GlassPopoverContent over="edge" side="top"><GlassPopoverTitle>{t('下载文件')}</GlassPopoverTitle>
         <div className="image-file-links">{images.map(image => <DownloadLink key={image.index} job={job} image={image}>{t('下载 {name}', { name: image.file.name })}</DownloadLink>)}</div>
-        <GlassPopoverClose>{t('关闭')}</GlassPopoverClose>
+        <GlassPopoverClose variant="solid">{t('关闭')}</GlassPopoverClose>
       </GlassPopoverContent></GlassPopover>
   </div>
 }
@@ -91,9 +91,9 @@ function SingleSave({ job, index }: { job: Job; index: number }) {
   return <div className="save-content">
     {file.kind === 'video' ? <video ref={video} className="save-preview" src={url} controls playsInline preload="metadata" /> : <img className="save-preview" src={url} alt={t('长按图片保存')} />}
     <p className="muted">{file.kind === 'video' ? t('打开视频后，使用系统分享菜单选择保存视频；若没有该选项，请先下载文件，再从文件应用保存或导入相册。') : t('长按图片，选择存储图像或保存图片。安卓下载的图片是否自动显示在相册，取决于浏览器和系统。')}</p>
-    <div className="actions"><Button asChild><a href={url} target="_blank" rel="noopener">{file.kind === 'video' ? t('打开视频') : t('打开原图')}</a></Button>
+    <div className="actions"><Button asChild className="save-option"><a href={url} target="_blank" rel="noopener">{file.kind === 'video' ? t('打开视频') : t('打开原图')}</a></Button>
       <DownloadLink job={job} image={{ file, index }}>{t('下载到文件')}</DownloadLink></div>
-    {(shared || loading) && <Button primary disabled={loading} onClick={async () => {
+    {(shared || loading) && <Button primary className="save-primary" disabled={loading} onClick={async () => {
       const sharing = shareFile(navigator, shared)
       try { setStatus(await sharing === 'shared' ? t('已交给系统，请在相册中确认保存结果。') : t('已取消，可再次打开系统菜单。')) }
       catch { setStatus(t('系统分享不可用，请使用上方的打开或下载按钮。')) }
@@ -115,7 +115,7 @@ export function SavePanels({ modal: active, close, prepare }: { modal: (Modal & 
   // Keep one SDK modal root mounted; content changes only after the previous exit.
   return <GlassDialog open={open} onOpenChange={value => { closing.current = !value; setOpen(value) }}
     onOpenChangeComplete={value => { if (!value && closing.current) { closing.current = false; close() } }}>
-    <GlassDialogContent finalFocus={() => finalFocus.current?.isConnected ? finalFocus.current : document.getElementById('share')}>
+    <GlassDialogContent className="save-dialog" tint={0.98} dim={0.42} finalFocus={() => finalFocus.current?.isConnected ? finalFocus.current : document.getElementById('share')}>
       <GlassDialogTitle>{modal?.kind === 'quality' ? t('选择下载清晰度') : modal?.kind === 'images' ? t('批量保存图片') : t('保存到手机')}</GlassDialogTitle>
       <div key={modal?.instance} className="min-h-0 overflow-y-auto dialog-body">
         {modal && (modal.kind === 'quality' ? <div className="save-content"><GlassSelect label={t('清晰度')} className="w-full" value={quality} onValueChange={value => setQuality(value || 'auto')}
@@ -123,7 +123,7 @@ export function SavePanels({ modal: active, close, prepare }: { modal: (Modal & 
           <p className="muted">{t('仅列出来源平台当前可用的画质。')}</p></div>
           : modal.kind === 'images' ? <ImageBatch job={modal.job} images={modal.images} missing={modal.missing} /> : <SingleSave job={modal.job} index={modal.index} />)}
       </div>
-      <GlassDialogFooter><GlassDialogClose>{modal?.kind === 'quality' ? t('取消') : t('关闭')}</GlassDialogClose>
+      <GlassDialogFooter><GlassDialogClose className="save-dismiss">{modal?.kind === 'quality' ? t('取消') : t('关闭')}</GlassDialogClose>
         {modal?.kind === 'quality' && <GlassDialogClose variant="solid" action={() => prepare(modal.job, modal.entries, quality === 'auto' ? '' : quality)}>{t('开始下载')}</GlassDialogClose>}
       </GlassDialogFooter>
     </GlassDialogContent>
