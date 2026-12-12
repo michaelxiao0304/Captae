@@ -19,6 +19,8 @@ h1 { font-size: clamp(26px, 3vw, 40px); font-weight: 700; letter-spacing: -.04em
 .form-field { gap: 8px; min-width: 0; }
 .share-input-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; }
 .field-label { font-size: 14px; font-weight: 600; }
+:is(button, a)[data-glass-host]:focus-visible, .app-dialog button:focus-visible { outline: 2px solid #3291ff; outline-offset: 2px; }
+button[data-glass-host]:is(:disabled, [aria-disabled="true"]) { opacity: .65; }
 .composer-bottom, .section-head, .billing-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 small, .muted, footer { color: #737378; line-height: 1.7; }
 small, .fine-print { font-size: 12px; }
@@ -49,40 +51,58 @@ small, .fine-print { font-size: 12px; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .history .section-head { margin-bottom: 16px; }
 .history-item { margin-bottom: 16px; min-width: 0; }
+.history-item button, .media-caption button[data-glass-host] { padding-inline: 12px; }
 .job-title { max-width: 200px; display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px; }
 .job-state { display: block; font-size: 12px; color: #737378; margin: 6px 12px 0; }
 .history-item[data-current=true] .job-state { color: #007aff; }
 footer { font-size: 12px; padding-top: 32px; }
 footer a { display: inline-block; margin-top: 8px; text-decoration: underline; text-underline-offset: 3px; }
 .save-content { display: flex; flex-direction: column; gap: 16px; text-align: start; font-size: 14px; }
+.app-dialog .dialog-description { min-height: 0; overflow-y: auto; overscroll-behavior: contain; opacity: 1; line-height: 1.55; }
+.dialog-confirm { background-color: #0068d1; color: #fff; }
+.dialog-dismiss { background-color: #e4e5ea; color: #1d1d1f; }
+.dialog-dismiss:hover { background-color: #d9dbe2; }
 .dialog-body { margin: -8px; overscroll-behavior: contain; }
 /* Keep the glass edges and focus rings visible without letting the oversized canvases scroll the text sideways. */
 .dialog-body .save-content { overflow: clip; padding: 8px; gap: 12px; font-size: 15px; line-height: 1.55; }
-.save-dialog .muted { font-size: inherit; line-height: inherit; color: #414149; }
+.save-dialog .muted { font-size: inherit; line-height: inherit; }
+.save-dialog .muted, .app-dialog .dialog-description { color: #414149; }
 .save-dialog { --quality-fill: #eff3fa; --quality-line: #bfcee1; --quality-text: #162b49; --quality-list: #f6f8fc; }
-/* Size the opaque field to the trigger, even while its glass is measured during dialog scale-in. */
-.save-dialog [data-slot="select-trigger"] { overflow: clip; border: 0; color: var(--quality-text); }
-.save-dialog [data-slot="select-trigger"]::after { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--quality-fill); border: 1px solid var(--quality-line); }
-.save-dialog [data-slot="select-trigger"]:focus-visible { outline: 2px solid #3291ff; outline-offset: 2px; }
+.save-dialog [data-slot="select-trigger"] { --save-fill: var(--quality-fill); --save-line: var(--quality-line); color: var(--quality-text); }
 .save-dialog [data-slot="select-content"] { width: var(--anchor-width); --quality-space: var(--available-height); }
 .save-dialog [role="listbox"] { max-height: min(18rem, calc(var(--quality-space, 50dvh) - 14px)); background: var(--quality-list); box-shadow: 0 0 0 6px var(--quality-list); color: var(--quality-text); }
 .save-dialog [role="option"][data-selected] { background-color: #dceaff; color: #104989; }
 .save-primary { --save-fill: #171717; }
-.save-option { --save-fill: #e4eeff; color: #104989; border: 1px solid #b6cfef; font-weight: 600; }
+.save-option { --save-fill: #e4eeff; --save-line: #b6cfef; color: #104989; border: 1px solid var(--save-line); font-weight: 600; }
 .save-primary, .save-option { background-color: var(--save-fill); overflow: clip; padding-inline: 12px; white-space: normal; line-height: 1.25; }
-.save-primary:disabled, .save-option:disabled { opacity: .75; }
-/* Only merging buttons need a solid base. The popover and file links each paint their own fill. */
-.save-primary::before, button.save-option:not([data-glass-fill])::before { content: ''; position: absolute; inset: 0; z-index: -2; border-radius: inherit; background: var(--save-fill); }
-.save-dismiss { background-color: #e4e5ea; color: #1d1d1f; }
-.save-dismiss:hover { background-color: #d9dbe2; }
+.save-dialog button:is(.save-primary, .save-option):disabled { opacity: .75; }
+/* One face tied to the hit area. It sits above the glass canvas and below the label,
+   so the dialog's opening scale and controls behind it cannot leave a second edge. */
+.save-dialog :is(button.save-primary, button.save-option, [data-slot="select-trigger"]) { overflow: clip; border: 0; }
+.save-dialog :is(button.save-primary, button.save-option, [data-slot="select-trigger"])::after {
+ content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit;
+ background: var(--save-fill); border: 1px solid var(--save-line, transparent);
+}
+.save-dialog button.save-option[aria-expanded="true"]::after { content: none; }
 .save-preview { display: block; width: 100%; max-height: 40dvh; object-fit: contain; background: #f5f5f7; border-radius: 12px; }
-.image-file-links { display: flex; flex-direction: column; gap: 8px; max-height: 40dvh; max-width: min(300px, 70vw); overflow: hidden auto; padding: 4px; }
+.file-menu { --menu-fill: #e4eeff; width: var(--anchor-width, 18rem); }
+/* Keep the footer's space, but only show the topmost Close action. */
+.save-dialog:has(.file-menu) .dialog-dismiss { visibility: hidden; }
+.file-menu [data-glass-list] { border-radius: 10px; background: var(--menu-fill); box-shadow: 0 0 0 16px var(--menu-fill); color: #162b49; }
+.image-file-links { display: flex; flex-direction: column; gap: 8px; max-height: min(40dvh, calc(100dvh - 152px)); overflow: hidden auto; overscroll-behavior: contain; padding: 4px; }
 .image-file-links .save-option { --save-fill: #fff; }
+/* The glass animation pauses if rotating scrolls its trigger off screen.
+   Keep the trigger in view until the popup has finished closing. */
+.save-content:has(.file-menu) button.save-option[aria-haspopup] { position: sticky; bottom: 0; }
+/* Preserve the SDK's horizontal anchor and center the menu on short screens. */
+@media (max-height: 600px) {
+ .file-menu { inset-block: 0 !important; margin-block: auto !important; height: fit-content; transform: none; }
+}
 .login-panel { max-width: 480px; }
 .admin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 .admin-grid .wide { grid-column: 1 / -1; }
 .admin-list { max-height: 600px; overflow: auto; margin-top: 16px; }
-.admin-item { padding: 16px 0; border-bottom: 1px solid #e3e3e8; display: flex; align-items: center; gap: 16px; justify-content: space-between; overflow-wrap: anywhere; }
+.admin-item { padding: 16px 8px 16px 0; overflow: clip; border-bottom: 1px solid #e3e3e8; display: flex; align-items: center; gap: 16px; justify-content: space-between; overflow-wrap: anywhere; }
 .admin-item strong { font-size: 14px; }
 .admin-item p { margin-top: 6px; font-size: 12px; }
 #issued-tokens { font-size: 12px; background: #f5f5f7; border-radius: 12px; padding: 16px; max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-all; user-select: text; }
@@ -115,14 +135,17 @@ footer a { display: inline-block; margin-top: 8px; text-decoration: underline; t
  .panel, .media-choice { background: #1e1e20; border-color: #38383d; }
  .status, .preview, .save-preview, #issued-tokens { background: #29292d; }
  small, .muted, footer, .eyebrow, .header-caption, .job-state, .media-state, .preview-fallback { color: #a1a1a8; }
- .save-dialog { --glass-tint: #202023; --quality-fill: #2b3a50; --quality-line: #516884; --quality-text: #edf4ff; --quality-list: #25354a; }
+ .app-dialog { --glass-tint: #202023; }
+ .save-dialog { --quality-fill: #2b3a50; --quality-line: #516884; --quality-text: #edf4ff; --quality-list: #25354a; }
  .save-dialog [role="option"][data-selected] { background-color: #335582; color: #f4f8ff; }
- .save-dialog .muted { color: #dedee5; }
+ .save-dialog .muted, .app-dialog .dialog-description { color: #dedee5; }
  .save-primary { --save-fill: #fff; }
- .save-option { --save-fill: #203c60; color: #deecff; border-color: #476b99; }
+ .save-option { --save-fill: #203c60; --save-line: #476b99; color: #deecff; }
+ .file-menu { --menu-fill: #203c60; }
+ .file-menu [data-glass-list] { color: #edf4ff; }
  .image-file-links .save-option { --save-fill: #14263d; }
- .save-dismiss { background-color: #434349; color: #fff; }
- .save-dismiss:hover { background-color: #505058; }
+ .dialog-dismiss { background-color: #434349; color: #fff; }
+ .dialog-dismiss:hover { background-color: #505058; }
  .empty h2 { color: #f5f5f7; }
  .error, .status.fail { color: #ffb6b6; background: #3a2022; }
  .admin-item { border-color: #38383d; }

@@ -1,5 +1,5 @@
 """Real local media, simulated system sharing: batch originals without changing video flow."""
-import asyncio, os
+import asyncio, os, subprocess
 from pathlib import Path
 from playwright.async_api import async_playwright, expect
 
@@ -47,26 +47,42 @@ async def individual_downloads(page, count):
         return sorted(seen[:count],key=lambda item:item.suggested_filename)
     finally: page.remove_listener('download',on_download)
 
+async def check_button_face(page, button):
+    # Compare the visible middle row at both ends and further in, away from the text.
+    # Reading just the glass canvas misses the paint from other layers of the page.
+    box = await button.bounding_box()
+    clip = dict(x=box['x'], y=box['y'] + box['height'] / 2, width=box['width'], height=1)
+    png = await page.screenshot(clip=clip, scale='css')
+    row = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', 'pipe:0', '-vf', 'crop=iw:1:0:0',
+                                   '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], input=png)
+    width = len(row) // 3
+    samples = [row[x*3:x*3+3] for x in (5, 40, width-41, width-6)]
+    assert all(max(channel)-min(channel) < 8 for channel in zip(*samples)), samples
+    assert min(samples[0]) < 240, 'The button should be distinguishable from the white dialog'
+
 async def check_link_button(page):
-    # Check before the first tap or scroll, either of which can repaint a stale glass layer.
     button = page.get_by_role('button', name='查看单张下载链接（2）', exact=True)
     await expect(button).to_be_visible()
-    await page.wait_for_function("""button => {
-        const dialog = button.closest('[data-slot="dialog-content"]')
-        if (dialog.hasAttribute('data-starting-style') || dialog.getAnimations().length) return false
-        if (!button.hasAttribute('data-glass-ready')) return getComputedStyle(button).backgroundColor !== 'rgba(0, 0, 0, 0)'
-        const canvas = button.querySelector('canvas')
-        const c = canvas.getBoundingClientRect(), b = button.getBoundingClientRect()
-        const y = Math.round((b.top + b.height / 2 - c.top) * canvas.height / c.height)
-        const row = canvas.getContext('2d').getImageData(0, y, canvas.width, 1).data
-        // A full-width pill must cover the middle of both rounded ends, even on high-DPI screens.
-        return [b.left + 5, b.right - 5].every(x => row[4 * Math.round((x - c.left) * canvas.width / c.width) + 3] > 160)
-    }""", arg=await button.element_handle(), timeout=6500)
+    dialog = page.locator('[data-slot="dialog-content"]')
+    await expect(dialog).to_have_css('opacity', '1')
+    await check_button_face(page, button)
+    await dialog.evaluate('async d => Promise.all(d.getAnimations().map(a => a.finished))')
+    await check_button_face(page, button)
+    await check_button_face(page, page.get_by_role('button', name='下载第 1 张（共 2 张）', exact=True))
     await button.tap()
     popup = page.locator('[data-glass-popup]')
     await expect(popup.locator('.image-file-links a')).to_have_count(2)
+    await expect(popup).to_have_css('width', await button.evaluate('b => b.offsetWidth + "px"'))
+    # Keep one Close action visible when the open list rotates into a short viewport.
+    portrait = page.viewport_size
+    await page.set_viewport_size({'width': 568, 'height': 320})
+    await expect(popup).to_be_in_viewport(ratio=0.99)
+    await expect(dialog.locator('.dialog-dismiss')).to_be_hidden()
+    await expect(popup.get_by_role('button', name='关闭', exact=True)).to_be_in_viewport(ratio=0.99)
     await popup.get_by_role('button', name='关闭', exact=True).tap()
     await expect(popup).to_have_count(0)
+    await page.set_viewport_size(portrait)
+    await expect(dialog.locator('.dialog-dismiss')).to_be_visible()
 
 async def main():
     async with async_playwright() as p:

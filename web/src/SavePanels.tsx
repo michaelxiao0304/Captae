@@ -1,11 +1,11 @@
 import { type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle } from './components/liquid-glass/glass-dialog'
+import { GlassDialog, GlassDialogClose, GlassDialogFooter, GlassDialogTitle } from './components/liquid-glass/glass-dialog'
 import { GlassLayer } from './components/liquid-glass/glass-layer'
 import { GlassSelect } from './components/liquid-glass/glass-select'
 import { GlassPopover, GlassPopoverTrigger, GlassPopoverContent, GlassPopoverTitle, GlassPopoverClose } from './components/liquid-glass/glass-popover'
 import { t } from '../i18n.js'
 import { isAppleMobile, isMobile, canShareFiles, shareFile, loadImageFiles, downloadImages, imageFileUrl } from '../save.js'
-import { Button } from './ui'
+import { Button, DialogContent } from './ui'
 import type { ImageFile, Job, Modal } from './types'
 
 function FileLink({ children, ...props }: ComponentProps<'a'>) {
@@ -71,7 +71,7 @@ function ImageBatch({ job, images, missing }: { job: Job; images: ImageFile[]; m
     {requests && <p role="status" className="muted">{requests}</p>}
     {individual && next > 0 && <DownloadLink job={job} image={images[next - 1]}>{t('重新下载第 {n} 张', { n: next })}</DownloadLink>}
     <GlassPopover><GlassPopoverTrigger data-glass-fill="" className="save-option">{t('查看单张下载链接（{n}）', { n: images.length })}</GlassPopoverTrigger>
-      <GlassPopoverContent over="edge" side="top"><GlassPopoverTitle>{t('下载文件')}</GlassPopoverTitle>
+      <GlassPopoverContent className="file-menu" over="edge" side="top"><GlassPopoverTitle>{t('下载文件')}</GlassPopoverTitle>
         <div className="image-file-links">{images.map(image => <DownloadLink key={image.index} job={job} image={image}>{t('下载 {name}', { name: image.file.name })}</DownloadLink>)}</div>
         <GlassPopoverClose variant="solid">{t('关闭')}</GlassPopoverClose>
       </GlassPopoverContent></GlassPopover>
@@ -122,12 +122,8 @@ export function SavePanels({ modal: active, close, prepare }: { modal: (Modal & 
   }, [active])
   // Keep one SDK modal root mounted; content changes only after the previous exit.
   return <GlassDialog open={open} onOpenChange={value => { closing.current = !value; setOpen(value) }}
-    onOpenChangeComplete={value => {
-      // The popover measures its trigger during the dialog's scale-in. CSS transforms don't fire ResizeObserver.
-      if (value && modal?.kind === 'images') window.dispatchEvent(new Event('resize'))
-      if (!value && closing.current) { closing.current = false; close() }
-    }}>
-    <GlassDialogContent className="save-dialog" tint={0.98} dim={0.42} finalFocus={() => finalFocus.current?.isConnected ? finalFocus.current : document.getElementById('share')}>
+    onOpenChangeComplete={value => { if (!value && closing.current) { closing.current = false; close() } }}>
+    <DialogContent className="save-dialog" finalFocus={() => finalFocus.current?.isConnected ? finalFocus.current : document.getElementById('share')}>
       <GlassDialogTitle>{modal?.kind === 'quality' ? t('选择下载清晰度') : modal?.kind === 'images' ? t('批量保存图片') : t('保存到手机')}</GlassDialogTitle>
       <div key={modal?.instance} className="min-h-0 overflow-y-auto dialog-body">
         {modal && (modal.kind === 'quality' ? <div className="save-content"><GlassSelect label={t('清晰度')} className="w-full" value={quality} onValueChange={value => setQuality(value || 'auto')}
@@ -135,9 +131,9 @@ export function SavePanels({ modal: active, close, prepare }: { modal: (Modal & 
           <p className="muted">{t('仅列出来源平台当前可用的画质。')}</p></div>
           : modal.kind === 'images' ? <ImageBatch job={modal.job} images={modal.images} missing={modal.missing} /> : <SingleSave job={modal.job} index={modal.index} />)}
       </div>
-      <GlassDialogFooter><GlassDialogClose className="save-dismiss">{modal?.kind === 'quality' ? t('取消') : t('关闭')}</GlassDialogClose>
-        {modal?.kind === 'quality' && <GlassDialogClose variant="solid" action={() => prepare(modal.job, modal.entries, quality === 'auto' ? '' : quality)}>{t('开始下载')}</GlassDialogClose>}
+      <GlassDialogFooter><GlassDialogClose className="dialog-dismiss">{modal?.kind === 'quality' ? t('取消') : t('关闭')}</GlassDialogClose>
+        {modal?.kind === 'quality' && <GlassDialogClose variant="solid" className="dialog-confirm" action={() => prepare(modal.job, modal.entries, quality === 'auto' ? '' : quality)}>{t('开始下载')}</GlassDialogClose>}
       </GlassDialogFooter>
-    </GlassDialogContent>
+    </DialogContent>
   </GlassDialog>
 }

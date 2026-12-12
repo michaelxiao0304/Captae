@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Switch } from './components/liquid-glass/controls/Switch'
-import { GlassDialog, GlassDialogContent, GlassDialogTitle, GlassDialogDescription, GlassDialogFooter, GlassDialogClose } from './components/liquid-glass/glass-dialog'
-import { Button, Header, Panel, TextField } from './ui'
+import { GlassDialog, GlassDialogTitle, GlassDialogDescription, GlassDialogFooter, GlassDialogClose } from './components/liquid-glass/glass-dialog'
+import { Button, DialogContent, Header, Panel, TextField } from './ui'
 import { request } from './model'
 import { t } from '../i18n.js'
 import type { Billing } from './types'
@@ -51,7 +51,7 @@ export function Admin() {
     </form> : <div id="console" className="admin-grid">
       <Panel className="admin-form wide"><div className="section-head"><h2>{t('收费开关')}</h2><Button size="md" disabled={busy} onClick={() => run(async () => { await api('POST', 'logout', {}); logout() })}>{t('退出登录')}</Button></div>
         <div className="billing-row"><p id="charging-state" role="status">{config.enabled ? t('收费已开启') : t('收费已关闭')}</p>
-          <Switch checked={config.enabled} disabled={busy} label={config.enabled ? t('关闭收费') : t('开启收费')} onChange={value => {
+          <Switch checked={config.enabled || confirm} disabled={busy} label={config.enabled ? t('关闭收费') : t('开启收费')} onChange={value => {
             if (value) setConfirm(true)
             else void run(async () => { await api('POST', 'settings', { enabled: false }); await refresh() })
           }} /></div>
@@ -86,8 +86,8 @@ export function Admin() {
         <p className="muted">¥0.50 · {order.reconciliation ? t('已收款，任务不可用，请核对并在商户平台退款。') : order.state === 'paid' ? t('已支付') : t('待确认支付')} · {new Date(order.created * 1000).toLocaleString()}</p>
       </div></div>) : <p className="muted">{t('暂无支付订单。')}</p>}</div></Panel>
     </div>}
-  </main><GlassDialog alert open={confirm} onOpenChange={setConfirm}><GlassDialogContent>
-    <GlassDialogTitle>{t('开启收费')}</GlassDialogTitle><GlassDialogDescription>{t('开启后，网页读取需要 token，小程序有素材后需支付 ¥0.50。微信支付未配置时，小程序收费内容无法解锁。')}</GlassDialogDescription>
-    <GlassDialogFooter><GlassDialogClose>{t('取消')}</GlassDialogClose><GlassDialogClose variant="solid" disabled={busy} action={() => run(async () => { await api('POST', 'settings', { enabled: true }); await refresh() })}>{t('确认开启')}</GlassDialogClose></GlassDialogFooter>
-  </GlassDialogContent></GlassDialog></>
+  </main><GlassDialog alert open={confirm} onOpenChange={setConfirm}><DialogContent>
+    <GlassDialogTitle>{t('开启收费')}</GlassDialogTitle><GlassDialogDescription className="dialog-description">{t('开启后，网页读取需要 token，小程序有素材后需支付 ¥0.50。微信支付未配置时，小程序收费内容无法解锁。')}</GlassDialogDescription>
+    <GlassDialogFooter><GlassDialogClose className="dialog-dismiss">{t('取消')}</GlassDialogClose><GlassDialogClose variant="solid" className="dialog-confirm" disabled={busy} action={() => run(async () => { await api('POST', 'settings', { enabled: true }); await refresh() })}>{t('确认开启')}</GlassDialogClose></GlassDialogFooter>
+  </DialogContent></GlassDialog></>
 }
