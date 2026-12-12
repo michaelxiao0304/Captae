@@ -102,6 +102,15 @@ async def main():
             await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)  # Polling must not reopen a completed batch.
             # Pure video still opens its quality selection, then its original save UI.
             await select(page,[3]);await page.get_by_role('heading',name='选择下载清晰度',exact=True).wait_for()
+            field = page.get_by_role('combobox', name='清晰度')
+            await field.tap()
+            options = page.get_by_role('listbox')
+            await expect(options).to_be_visible()
+            await expect(options).not_to_have_css('background-color', 'rgba(0, 0, 0, 0)')
+            popup = page.locator('[data-slot="select-content"]')
+            await expect(popup).to_have_css('width', await field.evaluate('b => getComputedStyle(b).width'))
+            await page.get_by_role('option', name='自动选择', exact=True).tap()
+            await expect(field).to_have_attribute('aria-expanded', 'false')
             await page.get_by_role('button',name='开始下载',exact=True).click()
             await page.locator('.media-choice[data-entry="3"][data-state="ready"]').wait_for(timeout=10000)
             await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)

@@ -59,6 +59,14 @@ footer a { display: inline-block; margin-top: 8px; text-decoration: underline; t
 /* Keep the glass edges and focus rings visible without letting the oversized canvases scroll the text sideways. */
 .dialog-body .save-content { overflow: clip; padding: 8px; gap: 12px; font-size: 15px; line-height: 1.55; }
 .save-dialog .muted { font-size: inherit; line-height: inherit; color: #414149; }
+.save-dialog { --quality-fill: #eff3fa; --quality-line: #bfcee1; --quality-text: #162b49; --quality-list: #f6f8fc; }
+/* Size the opaque field to the trigger, even while its glass is measured during dialog scale-in. */
+.save-dialog [data-slot="select-trigger"] { overflow: clip; border: 0; color: var(--quality-text); }
+.save-dialog [data-slot="select-trigger"]::after { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--quality-fill); border: 1px solid var(--quality-line); }
+.save-dialog [data-slot="select-trigger"]:focus-visible { outline: 2px solid #3291ff; outline-offset: 2px; }
+.save-dialog [data-slot="select-content"] { width: var(--anchor-width); --quality-space: var(--available-height); }
+.save-dialog [role="listbox"] { max-height: min(18rem, calc(var(--quality-space, 50dvh) - 14px)); background: var(--quality-list); box-shadow: 0 0 0 6px var(--quality-list); color: var(--quality-text); }
+.save-dialog [role="option"][data-selected] { background-color: #dceaff; color: #104989; }
 .save-primary { --save-fill: #171717; }
 .save-option { --save-fill: #e4eeff; color: #104989; border: 1px solid #b6cfef; font-weight: 600; }
 .save-primary, .save-option { background-color: var(--save-fill); overflow: clip; padding-inline: 12px; white-space: normal; line-height: 1.25; }
@@ -107,7 +115,8 @@ footer a { display: inline-block; margin-top: 8px; text-decoration: underline; t
  .panel, .media-choice { background: #1e1e20; border-color: #38383d; }
  .status, .preview, .save-preview, #issued-tokens { background: #29292d; }
  small, .muted, footer, .eyebrow, .header-caption, .job-state, .media-state, .preview-fallback { color: #a1a1a8; }
- .save-dialog { --glass-tint: #202023; }
+ .save-dialog { --glass-tint: #202023; --quality-fill: #2b3a50; --quality-line: #516884; --quality-text: #edf4ff; --quality-list: #25354a; }
+ .save-dialog [role="option"][data-selected] { background-color: #335582; color: #f4f8ff; }
  .save-dialog .muted { color: #dedee5; }
  .save-primary { --save-fill: #fff; }
  .save-option { --save-fill: #203c60; color: #deecff; border-color: #476b99; }
