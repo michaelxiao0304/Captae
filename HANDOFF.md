@@ -14,6 +14,8 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 
 ## 微信小程序与网页分支（2026-12-02 — 12-19）
 
+2026-12-19 阿里云网页已发布 `album-374842a`。[HTTPS 网页](https://techsync.cn/) 优先使用「保存到相册」一次向系统提交本批原图。安卓 Chrome 超过 10 张或 50 MiB 时按组确认，其他移动浏览器沿用 64 MiB 单组预算。独立文件下载保留在「其他下载方式」。实链原图哈希已核对，系统菜单和实际相册落盘仍需真机验证。详见[图片保存记录](web/IMAGE-SAVE-LOG.md)。
+
 2026-12-19 提交 `d773546` 将 [techsync.cn](https://techsync.cn/) 首页跳转到 `/captae/`，原 IP 首页保留。小程序已切换为同域 HTTPS，维护者确认 request 和 downloadFile 均已登记。网页实链和证书续期验证通过，小程序待重新编译并验证真机登录和相册保存。见[域名切换记录](api/deploy/OPERATIONS.md#域名切换记录)。
 
 阿里云网页已发布 `labels-ecc0d20`，修复下载序号等按钮文字更新时短暂或持续空白的问题。WebKit 和 Chrome 在暂停按钮文字动画时均能读到全部 8 个序号。正式网页验证了 8 张图片依次下载的文件和文字。可回滚到 `douyin-2ce5ba7`。详见[网页验证记录](web/LIQUID-GLASS-LOG.md#按钮更新时文字空白)。

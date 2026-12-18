@@ -4,7 +4,9 @@
 
 图片批量保存另运行 `uv run --with playwright python web/tests/image_save_flow.py`（复用下文回环 fixture）。覆盖原图/GIF 字节、混合选择不含视频、本次批次过滤、一次系统分享、取消/重试、刷新不重复、HTTP 独立文件批量下载与电脑自动下载，网页不再提供 ZIP。可设置 `CAPTAE_TEST_BROWSER=webkit` 验证 WebKit（需先用 Playwright 安装该测试浏览器）。完整记录和浏览器相册限制见 [IMAGE-SAVE-LOG.md](IMAGE-SAVE-LOG.md)。
 
-iPhone/iPad 文件保存现采用用户确认的顺序方式：每次点击只发起一张，按钮进入下一张，末项仍可重试；状态只统计请求，不报告已写入文件或相册。`image_save_flow.py` 逐次接收真实文件下载事件并校验字节，确认重试不推进队列；HTTPS 系统分享、视频与电脑批量行为仍分别验证。Playwright 的 WebKit 不是 iPhone Safari 完整应用，不能用其多文件事件结果推断真机批量下载限制已解除；真机系统确认仍需用户复验。
+HTTPS 手机端优先验证「保存到相册」。在 Chrome 和 WebKit 中运行 `image_save_flow.py`，核对 12 张小图在 iPhone 视口只提交一次，安卓 Chrome 视口分两组提交，完整保留次序。取消应停留在当前组，重试不重新取图。系统拒绝分享时应显示独立文件入口。「其他下载方式」仍可展开 iPhone 的逐张下载和安卓的批量文件下载。桌面行为不变。
+
+真机验收时，用 Safari 和安卓 Chrome 从域名入口选 3 张原图，检查系统菜单能否选择相册、最终数量、像素尺寸和动图播放。再用 11 张原图验证分组边界。自动化只模拟分享目标，核对传递的文件与点击时机，实际写入仍由手机和所选应用完成。
 
 从 [域名首页](https://techsync.cn/) 进入后应跳到 `https://techsync.cn/captae/`，检查浏览器请求使用同源的 `/captae/api/`。该页面复用 `api/`，网页已迁移到 React 19 与官方 Liquid Glass 组件。测试前执行 `npm ci --prefix web && npm run build --prefix web`，服务端直接提供已提交的 `web/dist/` 构建文件，无 Node 运行依赖。静态资源采用固定白名单，不能读取服务器文件路径；详见 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
