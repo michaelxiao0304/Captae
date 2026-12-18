@@ -61,6 +61,9 @@ class Redirects(HTTPRedirectHandler):
 def response(url, domains, referer, user_agent="Mozilla/5.0"):
     request = Request(safe_remote(url, domains), headers={"User-Agent": user_agent, "Referer": referer,
                                                          "Accept-Encoding": "identity"})
+    if domains == ("threads.com",):
+        # Without an explicit HTML request Threads often omits the post data.
+        request.add_header("Accept", "text/html")
     if site(referer) == 'bilibili.com' and domains == CDNS['bilibili.com']:
         request.add_header('Range', 'bytes=0-')
     try:
@@ -185,26 +188,84 @@ def meta_item(item):
     return asset("image", url) if url else None
 
 
-def meta_post(tree, code):
+def meta_objects(tree):
     pending = [tree]
     while pending:
         value = pending.pop()
         if isinstance(value, list):
             pending.extend(value)
         elif isinstance(value, dict):
+            yield value
             embedded = value.get("contextJSON")
             if isinstance(embedded, str):
                 try:
                     pending.append(json.loads(embedded))
                 except ValueError:
                     pass
-            if code in (value.get("code"), value.get("shortcode")):
-                edges = (value.get("edge_sidecar_to_children") or {}).get("edges", [])
-                parts = value.get("carousel_media") or [e["node"] for e in edges] or [value]
-                out = [meta_item(item) for item in parts]
-                if all(out):
-                    return out
             pending.extend(value.values())
+
+
+def meta_album(value):
+    edges = (value.get("edge_sidecar_to_children") or {}).get("edges", [])
+    parts = value.get("carousel_media") or [e["node"] for e in edges] or [value]
+    if not isinstance(parts, list) or not all(isinstance(item, dict) for item in parts):
+        return []
+    out = [meta_item(item) for item in parts]
+    return out if all(out) else []
+
+
+def meta_post(tree, code):
+    for value in meta_objects(tree):
+        if code in (value.get("code"), value.get("shortcode")):
+            media = meta_album(value)
+            if media:
+                return media
+    return []
+
+
+def threads_geo_blocked(info, code):
+    route = info.get("route") if isinstance(info, dict) else None
+    if not isinstance(route, dict) or not isinstance(route.get("params"), dict):
+        return False
+    name = str(route.get("canonicalRouteName", "")).rpartition(".")[2]
+    return name == "BarcelonaGeoBlockRoute" and route["params"].get("shortcode") == code
+
+
+def threads_attachment(post):
+    # A reused gallery belongs to a different shortcode. Follow only the
+    # requested post's inline attachment, never a quote or a reply.
+    info = post.get("text_post_app_info")
+    linked = info.get("linked_inline_media") if isinstance(info, dict) else None
+    target = post if linked is None else linked
+    if not isinstance(target, dict) or (target.get("media_type") == 8 and not target.get("carousel_media")):
+        raise Failure("unsupported_media")
+    media = meta_album(target)
+    if linked is not None and not media:
+        raise Failure("unsupported_media")
+    for item in media:
+        item["url"] = safe_remote(item["url"], META_CDNS)
+    return media
+
+
+def threads_page(scripts, code):
+    # Check the active route before accepting any cached media in the page.
+    matches = []
+    for script in scripts:
+        if code not in script:
+            continue
+        try:
+            tree = json.loads(script)
+        except ValueError:
+            continue
+        for obj in meta_objects(tree):
+            if threads_geo_blocked(obj.get("initialRouteInfo"), code):
+                raise Failure("geo")
+            if code in (obj.get("code"), obj.get("shortcode")):
+                matches.append(obj)
+    for post in matches:
+        media = threads_attachment(post)
+        if media:
+            return media
     return []
 
 
@@ -234,6 +295,7 @@ class ThreadsEmbed(HTMLParser):
         self.stack = []
         self.post_codes = []
         self.stickers = []
+        self.unavailable = False
         self.containers = 0
         self.media_depth = None
         self.slots = []
@@ -250,6 +312,8 @@ class ThreadsEmbed(HTMLParser):
         elif tag == "img" and "InlineSticker" in classes and "BodyTextContainer" in parent:
             self.stickers.append(fields.get("src"))
         elif tag == "div":
+            if "EmbedError" in classes:
+                self.unavailable = True
             self.start_div(classes, parent)
         elif tag in ("img", "source", "video") and self.media_depth is not None:
             self.read_slot(tag, fields.get("src"))
@@ -287,6 +351,8 @@ class ThreadsEmbed(HTMLParser):
             self.stack.pop()
 
     def media(self):
+        if self.unavailable:
+            raise Failure("unavailable")
         if self.post_codes != [self.code] or not all(self.stickers):
             return []
         if self.containers and (self.containers != 1 or not self.slots or not all(self.slots)):
@@ -361,6 +427,13 @@ def public_album(url):
     page = Scripts()
     options = {"user_agent": MOBILE_AGENT} if platform == "xiaohongshu.com" else {}
     page.feed(document(url, domains, url, **options))
+    if platform == "threads.com":
+        items = threads_page(page.scripts, code)
+        if items:
+            return items
+        embed = ThreadsEmbed(code)
+        embed.feed(document(url.rstrip("/") + "/embed", domains, url))
+        return embed.media()
     for script in page.scripts:
         if platform == "xiaohongshu.com":
             found = re.search(r"window\.__INITIAL_STATE__\s*=\s*", script)
@@ -383,10 +456,6 @@ def public_album(url):
             continue
         if media:
             return media
-    if platform == "threads.com":
-        embed = ThreadsEmbed(code)
-        embed.feed(document(url.rstrip("/") + "/embed", domains, url))
-        return embed.media()
     if platform == "instagram.com":
         embed = InstagramEmbed(code)
         embed.feed(document(url.rstrip("/") + "/embed/captioned/", domains, url))

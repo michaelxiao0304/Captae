@@ -201,7 +201,7 @@ class Engine:
             try:
                 album = public_album(url)
             except Failure as err:
-                if err.code == "unsupported_media":
+                if err.code == "unsupported_media" or (platform == "threads.com" and err.code == "geo"):
                     raise
                 if detail_error is None or detail_error.code in ("unavailable", "timeout"):
                     detail_error = err
