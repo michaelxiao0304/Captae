@@ -6,7 +6,7 @@
 
 iPhone/iPad 文件保存现采用用户确认的顺序方式：每次点击只发起一张，按钮进入下一张，末项仍可重试；状态只统计请求，不报告已写入文件或相册。`image_save_flow.py` 逐次接收真实文件下载事件并校验字节，确认重试不推进队列；HTTPS 系统分享、视频与电脑批量行为仍分别验证。Playwright 的 WebKit 不是 iPhone Safari 完整应用，不能用其多文件事件结果推断真机批量下载限制已解除；真机系统确认仍需用户复验。
 
-当前测试入口：`http://101.132.60.65/captae/`。该页面复用 `api/`，网页已迁移到 React 19 与官方 Liquid Glass 组件。测试前执行 `npm ci --prefix web && npm run build --prefix web`，服务端直接提供已提交的 `web/dist/` 构建文件，无 Node 运行依赖。静态资源采用固定白名单，不能读取服务器文件路径；详见 [DEVELOPMENT.md](DEVELOPMENT.md)。
+从 [域名首页](https://techsync.cn/) 进入后应跳到 `https://techsync.cn/captae/`，检查浏览器请求使用同源的 `/captae/api/`。该页面复用 `api/`，网页已迁移到 React 19 与官方 Liquid Glass 组件。测试前执行 `npm ci --prefix web && npm run build --prefix web`，服务端直接提供已提交的 `web/dist/` 构建文件，无 Node 运行依赖。静态资源采用固定白名单，不能读取服务器文件路径；详见 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
 ## 自动验证
 

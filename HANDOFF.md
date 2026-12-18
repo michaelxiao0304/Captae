@@ -14,6 +14,8 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 
 ## 微信小程序与网页分支（2026-12-02 — 12-19）
 
+2026-12-19 提交 `d773546` 将 [techsync.cn](https://techsync.cn/) 首页跳转到 `/captae/`，原 IP 首页保留。小程序已切换为同域 HTTPS，维护者确认 request 和 downloadFile 均已登记。网页实链和证书续期验证通过，小程序待重新编译并验证真机登录和相册保存。见[域名切换记录](api/deploy/OPERATIONS.md#域名切换记录)。
+
 阿里云网页已发布 `labels-ecc0d20`，修复下载序号等按钮文字更新时短暂或持续空白的问题。WebKit 和 Chrome 在暂停按钮文字动画时均能读到全部 8 个序号。正式网页验证了 8 张图片依次下载的文件和文字。可回滚到 `douyin-2ce5ba7`。详见[网页验证记录](web/LIQUID-GLASS-LOG.md#按钮更新时文字空白)。
 
 阿里云此前发布 `douyin-2ce5ba7`。网页和小程序支持粘贴抖音分享文案，短链展开、解析、预览、下载全部在阿里云完成。公网验证 1 个 720p 带声音视频和 12 张 JPEG，AWS 未收到对应任务。小程序完成编译和真实响应回放，尚未在微信真机上验收。AWS 仍为 `threads-122b116`。详见[抖音记录](api/DOUYIN-LOG.md)。
@@ -54,7 +56,7 @@ Instagram 图集补充修复：公开嵌入页的 `ServerJS/contextJSON` 包装�
 
 收费功能新增独立管理台 `/captae/admin/`：网页单次 token 首次绑定浏览器，成功解析即消费；小程序自动登录后，有素材先支付 50 分再展示。收费默认关闭，微信商户尚未开通，真实支付待配置验收。API 统一限制任务/预览/下载/文件/ZIP，AWS 关闭独立登录只信任阿里云委托；原下载引擎不变。配置、安全边界、回滚限制见 `api/BILLING.md`，实施记录见 `api/BILLING-LOG.md`。
 
-`codex/wechat-miniapp` 新增独立 `miniapp/` 与 `api/`，复用既有 CLI/下载引擎。现网阿里云统一处理身份及任务，B 站、小红书在阿里云执行，X、Instagram、Threads 委托 AWS；客户端接口不变。分流已部署，Threads 图片与 Instagram 视频已走公网入口下载；B 站阿里云样例仍有 HTTP 412，小红书样例仍需来源平台登录。域名备案接入、真实微信自动身份校验及真机保存尚待验收。
+`codex/wechat-miniapp` 新增独立 `miniapp/` 与 `api/`，复用既有 CLI/下载引擎。最初由阿里云统一处理身份及任务，B 站、小红书在阿里云执行，X、Instagram、Threads 委托 AWS；客户端接口不变。分流已部署，Threads 图片与 Instagram 视频已走公网入口下载；B 站阿里云样例仍有 HTTP 412，小红书样例仍需来源平台登录。这是早期部署记录，现状见本节开头。
 
 操作见 `api/RUNBOOK.md`、`api/deploy/OPERATIONS.md`，上线待办见 `api/LAUNCH-CHECKLIST.md`。阿里云原有站点与证书保持不变，后续部署只能操作 Captae 专用配置。
 

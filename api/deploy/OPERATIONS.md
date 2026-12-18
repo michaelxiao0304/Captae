@@ -1,12 +1,12 @@
 # techsync.cn 部署记录
 
-## 当前临时调试入口
+## 正式域名入口
 
-维护者确认备案接入仍在办理，当前 `miniapp/config.js` 使用 `https://101.132.60.65`。请求经过阿里云新建的 `captae-ip` 站点到本机 API，再按平台分配给本机或 AWS。IP 入口继续使用原默认站点的自签名证书 `/etc/nginx/ssl/ip.crt` 与 `ip.key`；未替换原证书，也未改动默认站点。IP 客户端可能不发送 SNI，TLS 握手由原默认站点提供相同的证书，随后按 Host 匹配新增 IP 站点的路由。
+2026-12-19 维护者确认备案接入通过。[techsync.cn](https://techsync.cn/) 首页跳到 [下载页](https://techsync.cn/captae/)，网页使用同源的 `/captae/api/`。[管理控制台](https://techsync.cn/captae/admin/) 仍需管理员登录。原 IP 首页继续跳到原应用登录页。IP 和域名的浏览器会话各自独立。
 
-微信开发者工具必须开启“不校验合法域名、TLS 及 HTTPS 证书”，本机私有配置已设置 `urlCheck: false`。该选项不纳入提交。临时入口仅用于开发联调，不作为可发布的小程序合法域名；登录使用真实微信 code，AppSecret 已配置于两台服务器，不提供公网模拟登录。后续备案接入通过后，改 `apiBase` 为 `https://techsync.cn`，重新编译并配置微信的 request/downloadFile 域名即可，无需修改后端业务代码。
+小程序的 `miniapp/config.js` 只配置 `https://techsync.cn`，客户端拼接 `/v1/`。维护者已确认微信后台的 request 和 downloadFile 合法域名都已配置。开发者工具保留域名、TLS 和证书校验，重新编译后验证微信自动登录和相册保存。
 
-IP 入口和域名入口共用新增的 `captae-aliyun-routes.conf`。两者到 AWS 的 HTTPS 回源始终校验证书。公网 IP 验收在发送临时令牌之前，用经过 SSH 取得的原证书指纹确认目标身份；开发者工具跳过证书校验的临时配置不具备这项指纹校验能力。
+IP 和域名共用 `captae-aliyun-routes.conf`。仅在域名的 HTTPS 站点精确匹配首页，避免影响 IP 和其他路径。原 IP 证书仍为自签名。两种入口向 AWS 回源均校验证书。切换、测试与回滚详见[域名切换记录](#域名切换记录)。
 
 ## 请求链路
 
@@ -41,7 +41,7 @@ AWS 已有 `2ammoss.com` 证书，SAN 同时包含 `www.2ammoss.com`。新增独
 | 阿里云 | `renew-techsync.sh` | `/etc/letsencrypt/renewal-hooks/deploy/captae-techsync`，权限 755 |
 | AWS | `aws-techsync.nginx.conf` | `/etc/nginx/sites-available/captae-techsync` 及同名 sites-enabled 链接 |
 
-这些配置针对当前两台已部署机器，不是可覆盖整份 Nginx 配置的模板。阿里云原有 `nginx.conf`、`sites-available/webapp`、`snippets/secretchat-http.conf`、`snippets/secretchat-https.conf`、已有证书和应用均保持不变。新增站点继续引用原有 secretchat HTTPS 路由，除 Captae 的 `/v1/`、`/captae/` 路径外，原应用请求仍转交原本的 8899 服务。仅 `techsync.cn` 的 HTTP 入口改为跳转 HTTPS，ACME 验证目录除外；IP 首页继续保留，网页新增路径见下文。
+这些配置只针对当前两台已部署机器。阿里云原有 `nginx.conf`、`sites-available/webapp`、`snippets/secretchat-http.conf`、`snippets/secretchat-https.conf`、已有证书和应用均保持不变。新增站点继续引用原有 secretchat HTTPS 路由。除域名首页、`/v1/` 和 `/captae/` 外，原应用请求仍转交原本的 8899 服务。域名的 HTTP 入口跳转到 HTTPS，ACME 验证目录除外。
 
 AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 `captae-jobs.conf`。分流部署通过新增 `captae-api.service.d/routing.conf` 和 `captae-worker.service.d/routing.conf` 切换代码路径及委托配置，原 unit 文件、旧站点、SSH/防火墙规则保持不变。小程序本次不需要改代码；`project.config.json` 中使用者本地的 AppID 及开发者工具配置保留，不纳入此次提交。
 
@@ -49,7 +49,7 @@ AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 
 
 ## 双机服务与维护
 
-两台服务器当前版本均为 `/opt/captae/releases/no-media-5bafb22`，`/opt/captae/current` 指向该版本，网页静态文件在版本的 `web/` 目录。此前版本保留供回滚。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
+在各主机执行 `readlink -f /opt/captae/current` 查看当前版本，网页静态文件在版本的 `web/` 目录。此前版本保留供回滚。独立账号 `captae` 使用 `/var/lib/captae` 保存 SQLite 与临时文件，目录权限 `0700`。CLI 在 `/opt/captae/bin/captae`，Python 工具在 `/opt/captae/venv`，不会写入原 Java/MySQL 应用目录。
 
 | 配置 | 阿里云 | AWS |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ nginx -t
 - AWS：复用 `/etc/letsencrypt/live/2ammoss.com/`，当前证书有效至 2027-03-02。使用既有 `captae-cert-renew.timer`，保持原有域名的 DNS 和 HTTP ACME 路由可达。此次未更改该证书或它的续期配置。
 - TLS 私钥仅在各自服务器中，未复制到另一台机器或仓库。AppSecret 仅存放在两台服务器的 `/etc/captae/wechat.env`，不进入客户端或仓库。
 
-备案接入恢复后，检查阿里云公网 80 端口的 `/.well-known/acme-challenge/` 路径可达，再执行 `certbot renew --cert-name captae-techsync --dry-run` 验证续期。证书签发成功不代表公网备案接入已经就绪。
+2026-12-19 阿里云的 `certbot renew --cert-name captae-techsync --dry-run` 模拟续期成功，`certbot.timer` 已启用并运行。保留公网 80 端口的 `/.well-known/acme-challenge/` 路径。
 
 ## 2026-12-02 变更与验收记录
 
@@ -207,7 +207,7 @@ d81c614a694c87dfbb9c81d3c1e5767cb54233d770d2302d5488c4680c6aa194  /etc/nginx/sni
 5. 公网读取八条样例：纯文字 X 返回 `no_media` 且无条目/文件；B 站第二分 P、B 站 GIF 所在动态、小红书图文和视频、X 视频、Instagram Reel、Threads 图集均能正常选择素材并取得预览。此次实网验证针对读取阶段，未重复进行完整文件下载；正式下载流程由本地回归及此前实测覆盖。公网前端文件哈希与本次源码一致。按已记录 ID 清理阿里云 8 个、AWS 4 个测试任务及其文件、测试会话，其他用户数据保留。
 6. 回滚路径在两端 `/opt/captae/rollback/no-media-5bafb22/previous-release`，分别记录各自上一版本。等待任务完成后恢复 `current` 并重启 Captae 服务即可，不回滚数据库或原站点。小程序代码已更新，需重新编译或发布新版本后生效。
 
-## 维护者后续配置
+## 2026-12-03 临时 IP 联调与后续安排（历史记录）
 
 2026-12-03 iOS 联调排查：阿里云 API、worker、relay 均 active，没有服务崩溃日志。当前 IP 证书为自签名，标准 TLS 验证失败；Mac 与 AWS 绕过代理直连 `techsync.cn` 均被重置，HTTP 仍有备案拦截，尚不能切换为可用的手机入口。本次仅修改小程序：规范化微信 `errMsg`、明确连接错误、停止配置错误的自动重试、在手机上提前识别临时 IP 配置。开发者工具继续可用 IP；没有修改两台服务器或原应用配置。先编写 5 项失败回归再修复，最终 9 项客户端/页面测试、JS 语法、i18n、TypeScript 及演示构建均通过。手机完整流程仍等待域名接入与真机复测。
 
@@ -331,3 +331,26 @@ AWS 新发布 `/opt/captae/releases/threads-122b116`，在 `tiktok-cc633f7` 基�
 两条抖音短链均在阿里云本机完成。核对两端任务、下载文件和发布前后回归的结果见[抖音记录](../DOUYIN-LOG.md)。
 
 回滚前等待正在解析和下载的任务结束，确认没有排队任务。在阿里云将 `/opt/captae/current` 原子切回 `/opt/captae/rollback/douyin-2ce5ba7/previous-release` 记录的 `/opt/captae/releases/controls-37f1ee9`，重启上述三个服务并核对进程工作目录。旧版本不能处理抖音新任务。数据库结构未变，保留现有数据和收费配置。
+
+## 域名切换记录
+
+2026-12-19，提交 `d773546`。阿里云保持 `labels-ecc0d20`，AWS 保持 `threads-122b116`。原先域名首页跳到已有应用的登录页，下载页本身已支持 HTTPS。仅在阿里云 `captae-techsync` 的 443 站点增加 `location = /`，通过 `nginx -t` 后平滑加载。其余 26 个 Nginx 文件校验值不变，未重启 API 或下载服务，未修改分流、收费和登录逻辑。
+
+- 本机和 AWS 均验证证书及首页跳转。HTTP 入口先以 308 转 HTTPS，HTTPS 首页以 302 转到 `/captae/` 并返回 200。IP 首页仍转向原应用的 `/login`。网页、控制台入口、JS 和 CSS 与发布文件一致。浏览器会话带 Secure、HttpOnly 和 SameSite=Strict。
+- 小程序先用旧配置复现 `device_server_required`，切换后验证登录、任务、预览与文件 URL 全部使用域名。公网空登录请求返回 400，未登录访问配置、任务、预览和文件返回 401。项目和本机私有配置均启用 `urlCheck`，私有配置不提交。维护者确认两项合法域名已登记。
+- Node 测试 35 项通过。Python API 测试 116 项通过，跳过 1 项需显式开启的 CLI 测试。JS 语法、WXML、WXSS 和 i18n 检查通过。小程序本机模拟开发者工具、iOS 和 Android 的调用，使用下面六条真实响应回放页面。尚未在微信 IDE 或真机上验证真实登录、系统分享和相册写入，未上传小程序。
+
+按[实链清单](../tests/LIVE-SOURCES.md)逐条提交原始分享链接。执行路径为 HTTPS 网页 API → 阿里云 → AWS。共核验 35 张预览、8 个 JPEG 和 2 个 MP4，原文件均通过 FFprobe 检查与 FFmpeg 全量解码。
+
+| 用例 | 解析 | 浏览器下载与播放验证 | 小程序页面回放 |
+| --- | --- | --- | --- |
+| IG-01 | 10 图 | 首尾 JPEG 通过 | 10 项预览、2 张保存调用 |
+| IG-02 | 短链展开得到 5 图 | 首尾 JPEG 通过 | 5 项预览、2 张保存调用 |
+| IG-03 | 11 图、4 视频 | 第 1、2 张 JPEG 和第 6 项 H.264 视频 720×960 通过，图片分享排除视频 | 15 项预览、2 图和 1 视频保存调用 |
+| IG-04 | 带索引链接得到 4 图 | 首尾 JPEG 通过 | 4 项预览、2 张保存调用 |
+| X-01 | 1 视频 | 720p H.264/AAC，1280×720，8,936,415 字节，播放信息正常 | 1 项预览、画质确认和视频保存调用 |
+| X-02 | 匿名访问仍返回 `failed/unavailable` | 无下载入口，未获取媒体，保留受限用例 | 显示失败，无可选素材 |
+
+Chrome 手机视口核对逐张下载的文件哈希、视频尺寸及模拟系统分享参数。部署后从首页进入，在 1440×900 和 390×844 下核对历史、单选、多选、取消选择、缩略图不重载和画质弹窗，电脑直接下载原图，手机打开保存面板。独立会话下两端各 6 个任务均已核对归属并保留本机编号记录。未手动删除生产记录，交由运行中的 worker 按原有期限清理任务和媒体。
+
+仅撤销首页跳转时，先对照当前站点文件与提交 `d773546`，确认没有后续改动，再从 `/opt/captae/rollback/domain-d773546/captae-techsync` 恢复至 `/etc/nginx/sites-available/captae-techsync`。执行 `nginx -t && systemctl reload nginx`，复验原首页、`/captae/` 和 `/v1/jobs`。无需回滚小程序域名或数据库。
