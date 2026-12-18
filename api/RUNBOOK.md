@@ -57,6 +57,7 @@ python api/server.py local
 | --- | --- |
 | B 站，包括 `b23.tv` 短链、移动站和动态链接 | 阿里云本机 Captae CLI / 下载工具 |
 | 小红书，包括 `xhslink.com`、`xhslink.cn` 短链 | 阿里云本机 Captae CLI / 下载工具 |
+| 抖音，包括 `v.douyin.com` 短链、视频和图文直链 | 阿里云本机展开短链、解析公开分享页、生成预览并下载 |
 | X、Instagram、Threads、TikTok | 经校验证书的 HTTPS 委托 AWS 下载（含短链展开）；文件经阿里云流式返回 |
 
 小程序 API 的路径、任务 ID 格式和响应字段不变，不需要客户端判断平台或持有 AWS 地址。阿里云本地 worker 和 AWS relay 分别处理各自队列，AWS 不可用时本地队列仍可处理。海外媒体文件不在阿里云重复落盘。
@@ -109,6 +110,7 @@ python api/server.py local
 | 小红书 | 支持 xhslink.com 和 xhslink.cn 分享。新提供的 .cn 短链跳到具体笔记后，平台将匿名请求转到登录页，任务返回 `need_login`。图文及视频已用帖子数据验证，真实文件下载仍待验 |
 | Threads | AWS 解析公开轮播、正文 GIF 贴纸、单图和单视频。真实 `/share/` 链接验证 30 个独立 GIF、941×1672 JPEG 和 960×720 H.264/AAC 视频，另核对 7 图和 18 图轮播。仅使用公开返回的素材，详见 [Threads 记录](THREADS-LOG.md) |
 | TikTok（2026-12-11） | 支持视频、图集及 vt/vm/www 短链，均在 AWS 解析下载。公网用户短链下载得到 1080×1920 H.264/AAC；5 图样例的全部预览、首尾 JPEG 与网页顺序保存通过。小程序代码完成，IDE/真机由用户后续验收；详见 [TikTok 记录](TIKTOK-LOG.md) |
+| 抖音 | 在网页粘贴两段完整分享文案，下载到 1280×720 H.264/AAC 视频和 12 张 JPEG。源站只提供一路视频时用「自动选择」。小程序已回放真实接口响应，未做真机保存验收。详见[抖音记录](DOUYIN-LOG.md) |
 
 本机验证从 WSGI 接口发起任务，使用源码编译的 CLI 下载测试 HLS，通过 FFprobe 核验音视频轨，再用小程序的实际网络客户端读回 JPEG 与 MP4。Node 测试替代了微信登录和相册原生接口。WXML 和 WXSS 另经微信编译器验证。真机、正式微信登录及生产网络仍需在实际 AppID、域名和服务器就绪后验收。
 

@@ -11,14 +11,14 @@ IP 入口和域名入口共用新增的 `captae-aliyun-routes.conf`。两者到 
 ## 请求链路
 
 ```text
-微信小程序 → HTTPS techsync.cn / 临时 IP（阿里云 101.132.60.65）
-                    → 127.0.0.1:8787 API：身份、任务、按链接域名分流
-                        ├─ B 站、小红书 → 阿里云 worker → 原 Captae CLI / 下载工具
-                        └─ X、Instagram、Threads → relay → HTTPS AWS 3.0.41.193
-                                                              → 原 API / worker / CLI
+微信小程序 /v1/ ────────┐
+网页 /captae/api/ ─────┴→ 阿里云 101.132.60.65 → 127.0.0.1:8787 API
+                            ├─ B 站、小红书、抖音 → 本机 worker → 预览与文件
+                            └─ X、Instagram、Threads、TikTok → relay
+                                 → HTTPS AWS 3.0.41.193 → API / worker
 ```
 
-Nginx 仅将 `/v1/` 交给阿里云本机 API，保留请求方法、正文和 Authorization。`source_url` 先验证并规范化分享链接，`relay.backend_for_url` 再按主机名决定执行位置；B 站与小红书短链也在阿里云展开，不先转给 AWS。任务 ID、查询、选择与文件接口对客户端保持不变。阿里云统一保存任务索引及微信会话，海外任务的 AWS ID 只存在服务器数据库中。
+Nginx 将小程序和网页请求交给阿里云本机 API。`source_url` 先验证并规范化分享链接，`relay.backend_for_url` 再按主机名决定执行位置。B 站、小红书和抖音的短链均在阿里云展开。任务 ID、查询、选择与文件接口对客户端保持不变。阿里云统一保存任务索引及微信会话，海外任务的 AWS ID 只存在服务器数据库中。
 
 国内图片、视频在阿里云下载及存储；海外文件仍在 AWS，阿里云按用户归属验证后流式返回，不额外保存一份。Nginx 不启用代理缓存或磁盘缓冲。入口请求体限制为 16 KiB，读取超时为 180 秒；登录限流每 IP 每分钟 10 次、突发 8 次，不限制正常任务轮询。客户端仍按任务状态轮询，无需等待一次 HTTP 请求完成整段下载。
 
@@ -323,3 +323,11 @@ Chrome/WebKit 手机和电脑尺寸、既有 glass 流程、构建/词表/源码
 AWS 新发布 `/opt/captae/releases/threads-122b116`，在 `tiktok-cc633f7` 基础上仅替换提交 `122b116` 的 `api/media.py` 与 `api/tests/test_media.py`。旧版和候选各核验 129 个文件。在队列空闲时切换 `current`，仅重启 `captae-worker`，核对进程工作目录、API 与 worker 状态以及 Nginx 文件哈希。阿里云保持 `controls-37f1ee9`，未修改服务和配置。验证见 [Threads 记录](../THREADS-LOG.md)。
 
 回滚时等待 AWS 队列空闲，将 `current` 原子切换至 `/opt/captae/rollback/threads-122b116/previous-release` 记录的旧目录，再重启 AWS 的 `captae-worker`。无需恢复数据库。
+
+## 阿里云抖音下载
+
+阿里云发布 `/opt/captae/releases/douyin-2ce5ba7`。切换前对照 Git 核验旧版 129 个文件和新版 132 个文件。在队列空闲时切换 `current` 并重启本应用的 `captae-api`、`captae-worker`、`captae-relay`。三个进程的工作目录均指向新版。网页构建产物与公网返回逐字节一致，原首页仍返回 302，管理页返回 200。Nginx 配置目录的哈希未变。AWS 仍运行 `threads-122b116`。
+
+两条抖音短链均在阿里云本机完成。核对两端任务、下载文件和发布前后回归的结果见[抖音记录](../DOUYIN-LOG.md)。
+
+回滚前等待正在解析和下载的任务结束，确认没有排队任务。在阿里云将 `/opt/captae/current` 原子切回 `/opt/captae/rollback/douyin-2ce5ba7/previous-release` 记录的 `/opt/captae/releases/controls-37f1ee9`，重启上述三个服务并核对进程工作目录。旧版本不能处理抖音新任务。数据库结构未变，保留现有数据和收费配置。
