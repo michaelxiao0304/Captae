@@ -14,6 +14,8 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 
 ## 微信小程序与网页分支（2026-12-02 — 12-19）
 
+2026-12-19 AWS 已发布 `threads-inline-25bedc4`。Threads 支持正文引用的公开图集，正式网页实测 `GPgsqUhbm` 下载 14 张 JPEG。`Ga6YdfF8M` 在 AWS 收到地区限制，服务端返回 `geo`，无可下载文件。阿里云保持 `douyin-source-ccb3d94`。详见 [Threads 验证记录](api/THREADS-LOG.md)。
+
 2026-12-19 阿里云已发布 `douyin-source-ccb3d94`。网页和小程序新建的抖音任务优先取普通播放视频，图片过滤已知的抖音号水印模板。正式网页验证 1 个 720p 视频及 12 张 JPEG，小程序完成真实响应回放。旧任务须重新读取原分享链接。详见[抖音选源与实测记录](api/DOUYIN-LOG.md)。
 
 2026-12-19 阿里云网页已发布 `album-374842a`。[HTTPS 网页](https://techsync.cn/) 优先使用「保存到相册」一次向系统提交本批原图。安卓 Chrome 超过 10 张或 50 MiB 时按组确认，其他移动浏览器沿用 64 MiB 单组预算。独立文件下载保留在「其他下载方式」。实链原图哈希已核对，系统菜单和实际相册落盘仍需真机验证。详见[图片保存记录](web/IMAGE-SAVE-LOG.md)。

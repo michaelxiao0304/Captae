@@ -324,6 +324,12 @@ AWS 新发布 `/opt/captae/releases/threads-122b116`，在 `tiktok-cc633f7` 基�
 
 回滚时等待 AWS 队列空闲，将 `current` 原子切换至 `/opt/captae/rollback/threads-122b116/previous-release` 记录的旧目录，再重启 AWS 的 `captae-worker`。无需恢复数据库。
 
+## AWS Threads 正文引用图集
+
+2026-12-19，AWS 发布 `threads-inline-25bedc4`。基于实际运行的 `threads-122b116` 只应用 `25bedc4` 中 `api/media.py`、`api/worker.py` 的改动和新增的 `api/tests/test_threads.py`，保留 AWS 原有平台配置。核对原版本 129 个文件、候选 130 个文件及空闲队列后切换 `/opt/captae/current`，仅重启 `captae-worker`。下载进程工作目录指向新版本，API 和 Nginx 进程保持不变，25 个 Nginx 文件校验值一致。阿里云未改动。验证结果见 [Threads 记录](../THREADS-LOG.md)。
+
+需要回滚时等下载和排队任务结束，将 AWS 的 `/opt/captae/current` 原子切回 `/opt/captae/rollback/threads-inline-25bedc4/previous-release` 记录的 `/opt/captae/releases/threads-122b116`，仅重启 `captae-worker`，核对进程工作目录。无需恢复数据库或变更凭据。
+
 ## 阿里云抖音下载
 
 阿里云发布 `/opt/captae/releases/douyin-2ce5ba7`。切换前对照 Git 核验旧版 129 个文件和新版 132 个文件。在队列空闲时切换 `current` 并重启本应用的 `captae-api`、`captae-worker`、`captae-relay`。三个进程的工作目录均指向新版。网页构建产物与公网返回逐字节一致，原首页仍返回 302，管理页返回 200。Nginx 配置目录的哈希未变。AWS 仍运行 `threads-122b116`。
