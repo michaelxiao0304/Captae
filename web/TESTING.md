@@ -26,7 +26,11 @@ python3 api/tests/serve_browser_fixture.py
 ```sh
 uv run --with playwright python web/tests/browser_flow.py
 uv run --with playwright python web/tests/glass_flow.py
+uv run --with playwright python web/tests/button_labels_flow.py
+CAPTAE_TEST_BROWSER=webkit uv run --with playwright python web/tests/button_labels_flow.py
 ```
+
+`button_labels_flow.py` 使用本机页面和独立的测试任务，暂停按钮内部动画，检查浅色和深色主题下文字与按钮底色的像素差。覆盖第 1 至 8 张的下载序号、末项禁用、选中数量、分享、电脑批量下载和控制台。它只记录下载点击，实际文件由 `image_save_flow.py` 和真实链接回归核对。
 
 非 macOS 或 Chrome 不在默认路径时用 `CHROME_BIN` 指定浏览器可执行文件。脚本使用独立无界面浏览器，不读取用户的浏览器登录状态。测试结束后 Ctrl-C 停止素材服务，临时数据目录随之删除。
 
