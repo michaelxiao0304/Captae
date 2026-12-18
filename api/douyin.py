@@ -1,7 +1,7 @@
 """Read the requested work from Douyin's public mobile share page."""
 import json
 import re
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import media
 from media import DOUYIN_IMAGES, DOUYIN_VIDEO, Failure, asset, safe_remote
@@ -27,10 +27,10 @@ def share_item(html, kind, ident):
     raise Failure('unavailable')
 
 
-def sources(address, domains):
+def sources(address, domains, key=None):
     if not isinstance(address, dict):
         return
-    urls = address.get('url_list') or address.get('download_url_list')
+    urls = address.get(key) if key else (address.get('url_list') or address.get('download_url_list'))
     if not isinstance(urls, list):
         return
     for raw in urls:
@@ -41,15 +41,33 @@ def sources(address, domains):
                 continue  # Never fetch an untrusted mirror.
 
 
-def image_url(image):
-    # The same photo is often offered as WebP and JPEG. Keep native files
-    # when possible to avoid another lossy encode in Engine.save_image.
-    fallback = None
-    for url in sources(image, DOUYIN_IMAGES):
-        if urlsplit(url).path.lower().endswith(('.jpeg', '.jpg', '.png', '.gif')):
+def playback_url(address):
+    # Prefer a supplied player/CDN URL. The share page sometimes only lists
+    # playwm. Its public player uses the same video ID and opaque query.
+    player = None
+    for url in sources(address, DOUYIN_VIDEO):
+        parts = urlsplit(url)
+        if parts.hostname != 'aweme.snssdk.com' or parts.path not in ('/aweme/v1/playwm/', '/aweme/v1/playwm'):
             return url
-        fallback = fallback or url
-    return fallback
+        if not player and parse_qs(parts.query).get('video_id'):
+            player = parts._replace(path='/aweme/v1/play/').geturl()
+    return player
+
+
+def image_url(image):
+    # The signed download variant can add an account stamp. Never rewrite
+    # signed image paths. Prefer native files to another lossy encode.
+    for key in ('url_list', 'download_url_list'):
+        fallback = None
+        for url in sources(image, DOUYIN_IMAGES, key):
+            path = unquote(urlsplit(url).path).lower()
+            if '~tplv-dy-water' in path:
+                continue
+            if path.endswith(('.jpeg', '.jpg', '.png', '.gif')):
+                return url
+            fallback = fallback or url
+        if fallback:
+            return fallback
 
 
 def attachments(item, kind):
@@ -71,7 +89,7 @@ def attachments(item, kind):
     video = item.get('video')
     if not isinstance(video, dict):
         raise Failure('no_media')
-    play = next(sources(video.get('play_addr'), DOUYIN_VIDEO), None)
+    play = playback_url(video.get('play_addr'))
     if not play:
         raise Failure('no_media')
     return [asset('video', play, image_url(video.get('cover')))]

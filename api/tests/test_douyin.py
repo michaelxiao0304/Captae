@@ -16,8 +16,10 @@ VIDEO_ID = '7720619038708090105'
 NOTE_ID = '7717352703734666682'
 VIDEO = 'https://www.douyin.com/video/' + VIDEO_ID
 NOTE = 'https://www.douyin.com/note/' + NOTE_ID
-PLAY = 'https://aweme.snssdk.com/aweme/v1/playwm/?video_id=example&ratio=720p&line=0'
+SHARE_PLAY = 'https://aweme.snssdk.com/aweme/v1/playwm/?video_id=example&ratio=720p&line=0'
+PLAY = 'https://aweme.snssdk.com/aweme/v1/play/?video_id=example&ratio=720p&line=0'
 PHOTO = 'https://p26-sign.douyinpic.com/example.jpeg?x-signature=a%2Bb'
+STAMPED = 'https://p26-sign.douyinpic.com/example~tplv-dy-water-v2:author:990:1760.jpeg?x-signature=a%2Bb'
 
 
 def page(kind, items, status=0):
@@ -31,7 +33,7 @@ class Douyin(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.video = {'play_addr': {'url_list': [PLAY]}, 'cover': {'url_list': [PHOTO]}}
+        self.video = {'play_addr': {'url_list': [SHARE_PLAY]}, 'cover': {'url_list': [PHOTO]}}
 
     def test_short_links_and_public_posts_stay_local(self):
         for code, path, post in [('ZkUSG4aJ8Dw', 'video/' + VIDEO_ID, VIDEO),
@@ -77,6 +79,33 @@ class Douyin(unittest.TestCase):
         with self.assertRaises(Failure):
             safe_remote('https://douyinvod.com.example.org/video.mp4', CDNS['douyin.com'])
 
+    def test_playback_changes_only_the_share_endpoint_preserving_signed_query(self):
+        query = '&signature=playwm%2F%2B%3D&empty=&line=1'
+        self.video['play_addr']['url_list'] = [SHARE_PLAY + query]
+        self.video['download_addr'] = {'url_list': [SHARE_PLAY]}
+        info = self.probe(VIDEO, page('video', [{'aweme_id': VIDEO_ID, 'video': self.video}]))
+        self.assertEqual(info['media'][0]['url'], PLAY + query)
+
+    def test_direct_playback_preferred_and_cdn_signature_untouched(self):
+        cdn = 'https://v5-coldy.douyinvod.com/playwm/movie.mp4?sig=playwm%2B'
+        self.video['play_addr']['url_list'] = [SHARE_PLAY, 'https://evil.test/a.mp4', cdn]
+        info = self.probe(VIDEO, page('video', [{'aweme_id': VIDEO_ID, 'video': self.video}]))
+        self.assertEqual(info['media'][0]['url'], cdn)
+
+    def test_alternate_play_addr_list_keeps_playable_videos(self):
+        self.video['play_addr'] = {'download_url_list': [SHARE_PLAY.replace('playwm/', 'playwm')]}
+        info = self.probe(VIDEO, page('video', [{'aweme_id': VIDEO_ID, 'video': self.video}]))
+        self.assertEqual(info['media'][0]['url'], PLAY)
+
+    def test_share_endpoint_needs_video_id_and_download_permission(self):
+        for flag in ('is_private', 'prevent_download', 'is_preview'):
+            item = {'aweme_id': VIDEO_ID, 'video': self.video, flag: True}
+            with self.subTest(flag=flag), self.assertRaisesRegex(Failure, 'need_login'):
+                self.probe(VIDEO, page('video', [item]))
+        self.video['play_addr']['url_list'] = [SHARE_PLAY.split('?')[0] + '?video_id=&ratio=720p']
+        with self.assertRaisesRegex(Failure, 'no_media'):
+            self.probe(VIDEO, page('video', [{'aweme_id': VIDEO_ID, 'video': self.video}]))
+
     def test_note_preserves_all_photos_without_audio_or_synthetic_video(self):
         photos = [PHOTO + '&n=' + str(n) for n in range(12)]
         images = [{'url_list': [p.replace('.jpeg', '.webp'), p], 'download_url_list': [PHOTO]} for p in photos]
@@ -95,6 +124,20 @@ class Douyin(unittest.TestCase):
         images = [{'url_list': ['https://evil.test/a.jpg', webp]}, {'download_url_list': [PHOTO]}]
         info = self.probe(NOTE, page('note', [{'aweme_id': NOTE_ID, 'images': images}]))
         self.assertEqual(info['media'], [{'kind': 'image', 'url': webp}, {'kind': 'image', 'url': PHOTO}])
+
+    def test_clean_photo_takes_priority_over_stamped_jpeg_in_both_lists(self):
+        webp = PHOTO.replace('.jpeg', '~tplv-dy-aweme-images:q75.webp')
+        images = [{'url_list': [STAMPED, webp], 'download_url_list': [STAMPED]},
+                  {'url_list': [STAMPED], 'download_url_list': [STAMPED, PHOTO]},
+                  {'url_list': [PHOTO], 'download_url_list': [STAMPED]}]
+        info = self.probe(NOTE, page('note', [{'aweme_id': NOTE_ID, 'images': images}]))
+        self.assertEqual([m['url'] for m in info['media']], [webp, PHOTO, PHOTO])
+
+    def test_watermarked_only_photo_never_yields_a_partial_or_stamped_gallery(self):
+        for key in ('url_list', 'download_url_list'):
+            images = [{'url_list': [PHOTO]}, {key: [STAMPED, STAMPED.replace('~', '%7E')]}]
+            with self.subTest(key=key), self.assertRaisesRegex(Failure, 'unsupported_media'):
+                self.probe(NOTE, page('note', [{'aweme_id': NOTE_ID, 'images': images}]))
 
     def test_incomplete_note_or_empty_post_never_uses_background_video(self):
         for images in (None, [], [{'url_list': [PHOTO]}, {}], [{'url_list': ['https://evil.test/1.jpg']}]):
