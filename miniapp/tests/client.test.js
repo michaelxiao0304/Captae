@@ -2,6 +2,33 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { createClient } = require('../lib/client')
 
+test('默认配置通过同一 HTTPS 域名登录、查询任务和下载预览与文件', async () => {
+  const { apiBase } = require('../config')
+  assert.equal(require('../project.config.json').setting.urlCheck, true)
+  const urls = []
+  const wx = {
+    getDeviceInfo: () => ({ platform: 'ios' }),
+    login: ({ success }) => success({ code: 'wx-code' }),
+    request({ url, success }) {
+      urls.push(url)
+      success({ statusCode: 200, data: url.endsWith('/session') ? { token: 'token' } : { jobs: [] } })
+    },
+    downloadFile({ url, success }) {
+      urls.push(url)
+      success({ statusCode: 200, tempFilePath: 'temp' })
+    },
+    saveImageToPhotosAlbum: ({ success }) => success({}),
+  }
+  const client = createClient(wx, apiBase, false)
+  await client.request('GET', '/jobs')
+  await client.preview('post', 1)
+  await client.save('post', 0, 'image')
+  assert.deepEqual(urls, [
+    'https://techsync.cn/v1/session', 'https://techsync.cn/v1/jobs',
+    'https://techsync.cn/v1/jobs/post/previews/1', 'https://techsync.cn/v1/jobs/post/files/0',
+  ])
+})
+
 test('真机会在微信登录前检查 HTTPS 服务地址', async () => {
   for (const base of ['', 'http://api.example.test']) {
     await assert.rejects(createClient({}, base, false).request('GET', '/jobs'), /missing_server/)
