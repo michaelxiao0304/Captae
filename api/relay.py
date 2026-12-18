@@ -16,7 +16,8 @@ from worker import Failure, MAX_FILE
 
 def backend_for_url(url):
     host = (urlsplit(url).hostname or "").removeprefix("www.")
-    return "local" if host in {"bilibili.com", "b23.tv", "xiaohongshu.com", "xhslink.com", "xhslink.cn"} else "aws"
+    return "local" if host in {"bilibili.com", "b23.tv", "xiaohongshu.com", "xhslink.com", "xhslink.cn",
+                               "douyin.com", "v.douyin.com", "iesdouyin.com"} else "aws"
 
 
 def sign_owner(owner, key):

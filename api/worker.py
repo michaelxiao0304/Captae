@@ -13,8 +13,9 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from media import CDNS, Failure, gallery_media, public_album, response, site
+from media import CDNS, MOBILE_AGENT, Failure, gallery_media, public_album, response, site
 from bilibili import resolve as bilibili_resolve
+from douyin import resolve as douyin_resolve
 from previews import make_previews, MAX_PREVIEW_SOURCE
 from downloads import requested
 
@@ -26,11 +27,13 @@ POSTS = {
     "instagram.com": r"/(?:[A-Za-z0-9_.]+/)?(?:reel|reels|p|tv)/[A-Za-z0-9_-]+",
     "threads.com": r"/(?:@[A-Za-z0-9_.]+/post|t)/[A-Za-z0-9_-]+",
     "tiktok.com": r"/@[A-Za-z0-9_.-]+/(?:video|photo)/[0-9]+",
+    "douyin.com": r"/(?:video|note)/[0-9]{1,20}",
     "xiaohongshu.com": r"/(?:explore|discovery/item|search_result|user/profile/[0-9a-fA-F]{24})/[0-9a-fA-F]{24}",
 }
 ALIASES = {"threads.net": "threads.com", "twitter.com": "x.com", "rednote.com": "xiaohongshu.com", "m.bilibili.com": "bilibili.com"}
 XHS_SHORT_PATH = r"/(?:[A-Za-z0-9]+/)?[A-Za-z0-9]+"
 SHORT = {"b23.tv": r"/[A-Za-z0-9]+", "xhslink.com": XHS_SHORT_PATH, "xhslink.cn": XHS_SHORT_PATH,
+         "v.douyin.com": r"/[A-Za-z0-9_-]{1,128}",
          "vt.tiktok.com": r"/[A-Za-z0-9]+", "vm.tiktok.com": r"/[A-Za-z0-9]+", "tiktok.com": r"/t/[A-Za-z0-9]+",
          "threads.com": r"/share/[A-Za-z0-9_-]+", "instagram.com": r"/share/(?:reel/|p/)?[A-Za-z0-9_-]+"}
 
@@ -50,6 +53,8 @@ def source_url(text):
     host = (u.hostname or "").removeprefix("www.")
     host = ALIASES.get(host, host)
     path = u.path.rstrip("/")
+    if host in ("iesdouyin.com", "douyin.com") and path.startswith("/share/"):
+        host, path = "douyin.com", path.removeprefix("/share")
     if host == "t.bilibili.com" and re.fullmatch(r"/[0-9]+", path):
         host, path = "bilibili.com", "/opus" + path
     if host == "bilibili.com" and re.fullmatch(r"/dynamic/[0-9]+", path):
@@ -78,7 +83,9 @@ def resolve_short(url):
         if not article and not re.fullmatch(SHORT.get(site(url), r"(?!)"), u.path):
             return url
         try:
-            request = Request(url + "/" if article else url, headers={"User-Agent": "Mozilla/5.0", "Referer": url})
+            douyin = u.hostname == "v.douyin.com"
+            request = Request(url + "/" if article or douyin else url,
+                              headers={"User-Agent": MOBILE_AGENT if douyin else "Mozilla/5.0", "Referer": url})
             with opener.open(request, timeout=12):
                 if article:
                     return url
@@ -89,6 +96,8 @@ def resolve_short(url):
                     raise Failure("unavailable") from None
                 # Validate each hop before issuing another request.
                 url = source_url(urljoin(url, err.headers["Location"]))
+                if douyin and site(url) not in ("v.douyin.com", "douyin.com"):
+                    raise Failure("unsupported")
         except OSError:
             raise Failure("network") from None
     raise Failure("unavailable")
@@ -172,6 +181,8 @@ class Engine:
 
     def probe(self, url, directory):
         platform = site(url)
+        if platform == "douyin.com":
+            return douyin_resolve(url)
         album = []
         detail_error = None
         if platform in ("x.com", "instagram.com", "tiktok.com") or "/opus/" in url or "/read/cv" in url:

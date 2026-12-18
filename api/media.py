@@ -15,12 +15,15 @@ class Failure(Exception):
 
 
 META_CDNS = ("cdninstagram.com", "fbcdn.net")
+DOUYIN_IMAGES = ("douyinpic.com",)
+DOUYIN_VIDEO = ("aweme.snssdk.com", "douyinvod.com")
 THREADS_STICKER_CDNS = ("media.giphy.com",) + tuple(f"media{n}.giphy.com" for n in range(5))
 CDNS = {
     "x.com": ("twimg.com",),
     "instagram.com": META_CDNS,
     "threads.com": META_CDNS + THREADS_STICKER_CDNS,
     "tiktok.com": ("tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktok.com", "tiktokv.com"),
+    "douyin.com": DOUYIN_IMAGES + DOUYIN_VIDEO,
     "bilibili.com": ("hdslb.com", "biliimg.com", "bilivideo.com", "bilivideo.cn"),
     "xiaohongshu.com": ("xhscdn.com", "rednotecdn.com", "xhscdn.net"),
 }
