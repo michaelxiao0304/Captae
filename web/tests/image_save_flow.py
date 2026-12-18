@@ -84,6 +84,47 @@ async def check_link_button(page):
     await page.set_viewport_size(portrait)
     await expect(dialog.locator('.dialog-dismiss')).to_be_visible()
 
+async def large_album(browser, android):
+    ua = 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile' if android else 'Mozilla/5.0 (iPhone) Mobile Safari'
+    page = await browser.new_page(locale='zh-CN', user_agent=ua, is_mobile=True, has_touch=True,
+                                  viewport={'width': 360, 'height': 740})
+    job = dict(id='b' * 32, state='ready', entries=[dict(n=n, kind='image') for n in range(1, 13)],
+               files=[dict(entry=n, name=f'{n}.png', kind='image', mime='image/png') for n in range(1, 13)])
+    await page.route('**/api/jobs', lambda route: route.fulfill(json={'jobs': [job]}))
+    await page.route('**/files/*', lambda route: route.fulfill(path=Path(__file__).resolve().parents[1] / 'logo.png'))
+    await page.add_init_script("""window.groups = []; window.fail = false;
+        Object.defineProperty(navigator, 'canShare', {value: () => true});
+        Object.defineProperty(navigator, 'share', {value: ({files}) => {
+            if (window.fail) throw new DOMException('blocked', 'NotAllowedError');
+            if (!navigator.userActivation.isActive) throw Error('missing activation');
+            window.groups.push(files.map(f=>f.name.split('-').at(-1)));
+            return Promise.resolve();
+        }});""")
+    await page.goto(BASE+'/captae/')
+    await page.get_by_role('button', name='批量保存图片（12）').tap()
+    async def save(label):
+        button = page.get_by_role('button', name=label, exact=True)
+        await expect(button).to_be_enabled(timeout=12000)
+        await expect(button).to_be_in_viewport()
+        await button.tap()
+    names = [f'{n}.png' for n in range(1, 13)]
+    if android:
+        await save('保存第 1–10 张（共 12 张）')
+        assert await page.evaluate('groups') == [names[:10]]
+        await save('保存第 11–12 张（共 12 张）')
+        assert await page.evaluate('groups') == [names[:10], names[10:]]
+    else:
+        await save('保存到相册（12 张）')
+        assert await page.evaluate('groups') == [names]
+    assert not await page.evaluate('document.documentElement.scrollWidth > innerWidth')
+    await page.get_by_role('button', name='关闭', exact=True).tap()
+    await expect(page.get_by_role('dialog')).to_have_count(0)
+    await page.evaluate('window.fail = true')
+    await page.get_by_role('button', name='批量保存图片（12）').tap()
+    await save('保存第 1–10 张（共 12 张）' if android else '保存到相册（12 张）')
+    await expect(page.get_by_role('button', name='批量下载到文件（12）' if android else '下载第 1 张（共 12 张）')).to_be_visible()
+    await page.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.webkit.launch(headless=True) if os.environ.get('CAPTAE_TEST_BROWSER') == 'webkit' else await p.chromium.launch(
@@ -101,14 +142,19 @@ async def main():
             await select(page, [1,2])
             await page.get_by_role('heading',name='批量保存图片',exact=True).wait_for(timeout=15000)
             assert await page.locator('a[href*="/archive"]').count()==0, 'Batch saving must never offer a ZIP'
-            share=page.get_by_role('button',name='打开系统保存菜单',exact=True)
-            await share.wait_for(timeout=10000)
+            share=page.get_by_role('button',name='保存到相册（2 张）',exact=True)
+            await share.wait_for(timeout=5000)
+            assert not await page.get_by_role('button',name='下载第 1 张（共 2 张）').count()
+            await expect(page.get_by_role('dialog')).to_contain_text('存储图像')
             assert await page.evaluate('window.shares.length')==0, 'No automatic system share without a user gesture'
             await share.click();await page.get_by_text('已取消，可再次打开系统菜单。',exact=True).wait_for()
             await page.evaluate('window.cancelShare=false');await share.click()
             await page.get_by_text('已交给系统，请在相册中确认保存结果。',exact=True).wait_for()
             shared=await page.evaluate('async()=>Promise.all(window.shares.at(-1).map(async f=>({type:f.type,bytes:[...new Uint8Array(await f.arrayBuffer())]})))')
             assert [f['type'] for f in shared]==['image/jpeg','image/gif']
+            await page.get_by_role('button',name='其他下载方式',exact=True).tap()
+            # The WebGL layer can still have its previous size as the controls appear.
+            await expect(page.get_by_role('dialog')).not_to_have_css('background-color', 'rgba(0, 0, 0, 0)')
             image_downloads=await individual_downloads(page,2)
             assert [Path(d.suggested_filename).suffix for d in image_downloads]==['.jpg','.gif']
             for download,file in zip(image_downloads,shared): assert Path(await download.path()).read_bytes()==bytes(file['bytes'])
@@ -134,6 +180,7 @@ async def main():
             await page.get_by_role('button',name='关闭',exact=True).click()
             await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)
             # A new mixed selection shares images only, and a later batch excludes prior images.
+            share=page.get_by_role('button',name='保存到相册（1 张）',exact=True)
             await read(page,322);await select(page,[1,3])
             await page.get_by_role('heading',name='选择下载清晰度',exact=True).wait_for()
             await page.get_by_role('button',name='开始下载',exact=True).click()
@@ -154,7 +201,7 @@ async def main():
             delay = await page.add_style_tag(content='.save-dialog:not([data-ending-style]) { transition-delay: 0s, 1.6s !important }')
             await page.get_by_role('button',name='开始下载',exact=True).tap()
             await page.get_by_role('heading',name='批量保存图片',exact=True).wait_for(timeout=15000)
-            assert await share.count()==0
+            assert await page.get_by_role('button', name='保存到相册', exact=False).count()==0
             await check_link_button(page)
             await delay.evaluate('style => style.remove()')
             image_downloads=await individual_downloads(page,2)
@@ -172,7 +219,9 @@ async def main():
             for download,file in zip(image_downloads,shared): assert Path(await download.path()).read_bytes()==bytes(file['bytes'])
             await desktop.get_by_role('button',name='批量保存图片（2）',exact=True).click()
             await desktop.get_by_role('button',name='批量下载到文件（2）',exact=True).wait_for()
-            print('PASS: iPhone one file per tap and retry, separate original JPEG/GIF downloads, no ZIP or video in batches, mixed/later selections, system share cancel/retry, unchanged video flow, HTTP fallback, no repeat on poll/reload, desktop multi-file downloads and retry links')
+            await large_album(browser, android=False)
+            await large_album(browser, android=True)
+            print('PASS: single iOS share, Android Chrome groups, cancel/retry, share failure, JPEG/GIF bytes, no ZIP/video, mixed/later selections, fallback, reload, desktop and video')
         finally: await browser.close()
 
 asyncio.run(main())

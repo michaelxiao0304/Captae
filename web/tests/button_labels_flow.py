@@ -74,10 +74,10 @@ def gallery(page, sequential):
         Object.defineProperty(navigator, 'share', {value: async () => {}});
         Object.defineProperty(navigator, 'canShare', {value: () => true});
     }""")
-    for trigger in (page.locator('[data-entry="1"] .preview'),
-                    page.get_by_role('button', name='批量保存图片（8）', exact=True)):
+    for trigger, label in ((page.locator('[data-entry="1"] .preview'), '打开系统保存菜单'),
+                           (page.get_by_role('button', name='批量保存图片（8）', exact=True), '保存到相册（8 张）')):
         trigger.click()
-        assert check_label(page, '打开系统保存菜单').is_enabled()
+        assert check_label(page, label).is_enabled()
         close_dialog(page)
 
 

@@ -4,7 +4,7 @@ import { GlassLayer } from './components/liquid-glass/glass-layer'
 import { GlassSelect } from './components/liquid-glass/glass-select'
 import { GlassPopover, GlassPopoverTrigger, GlassPopoverContent, GlassPopoverTitle, GlassPopoverClose } from './components/liquid-glass/glass-popover'
 import { t } from '../i18n.js'
-import { isAppleMobile, isMobile, canShareFiles, shareFile, loadImageFiles, downloadImages, imageFileUrl } from '../save.js'
+import { isAppleMobile, isMobile, canShareFiles, shareFile, imageShareLimits, loadImageFiles, downloadImages, imageFileUrl } from '../save.js'
 import { Button, DialogContent } from './ui'
 import type { ImageFile, Job, Modal } from './types'
 
@@ -18,45 +18,114 @@ function FileLink({ children, ...props }: ComponentProps<'a'>) {
 function DownloadLink({ job, image, children }: { job: Job; image: ImageFile; children: string }) {
   return <FileLink href={imageFileUrl(job, image)} download={`captae-${job.id.slice(0, 8)}-${image.file.name}`}>{children}</FileLink>
 }
-function ImageBatch({ job, images, missing }: { job: Job; images: ImageFile[]; missing?: boolean }) {
-  const individual = isAppleMobile(navigator)
-  const allowShare = isMobile(navigator) && window.isSecureContext && !!navigator.share && !!navigator.canShare
-  const [next, setNext] = useState(0), [requests, setRequests] = useState('')
-  const [status, setStatus] = useState(''), [files, setFiles] = useState<File[]>([])
-  const [mode, setMode] = useState<'loading' | 'ready' | 'retry' | 'unavailable'>(allowShare ? 'loading' : 'unavailable')
-  const [attempt, setAttempt] = useState(0), [sharing, setSharing] = useState(false)
+type ImageGroup = { job: Job; images: ImageFile[]; offset: number; advance: (offset: number) => void }
+type ShareState = { mode: 'loading' | 'unavailable' | 'retry'; message: string }
+  | { mode: 'ready'; files: File[] }
+
+function useImageGroup({ job, images, offset }: ImageGroup) {
+  const [state, setState] = useState<ShareState>({ mode: 'loading', message: t('正在准备系统分享…') })
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    if (!allowShare) return
     const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 240000)
     let active = true
-    setFiles([]); setMode('loading')
-    setStatus(t('正在准备原图（{done}/{n}）…', { done: 0, n: images.length }))
-    loadImageFiles(job, images, { signal: controller.signal, progress: (done: number, n: number) => {
-      if (active) setStatus(t('正在准备原图（{done}/{n}）…', { done, n }))
-    } }).then(loaded => {
+    setState({ mode: 'loading', message: t('正在准备系统分享…') })
+    loadImageFiles(job, images.slice(offset), {
+      ...imageShareLimits(navigator), signal: controller.signal,
+      progress: (done, n) => {
+        if (active) setState({ mode: 'loading', message: t('正在准备原图（{done}/{n}）…', { done, n }) })
+      },
+    }).then(files => {
       if (!active) return
-      if (!canShareFiles(navigator, window.isSecureContext, loaded)) { setMode('unavailable'); setStatus(''); return }
-      setFiles(loaded); setMode('ready'); setStatus(t('一次提交全部图片，在系统菜单中确认保存；可用的保存位置由手机系统提供。'))
+      if (canShareFiles(navigator, window.isSecureContext, files)) setState({ mode: 'ready', files })
+      else setState({ mode: 'unavailable', message: t('当前浏览器不支持批量分享这些图片，可将原图下载到文件。') })
     }).catch(error => {
       if (!active) return
-      setMode(error.message === 'too_large' ? 'unavailable' : 'retry')
-      setStatus(error.message === 'too_large' ? t('图片较大，请批量下载到文件，原图不会被压缩。') : t('图片准备失败，可重试或批量下载到文件。'))
+      setState(error.message === 'too_large'
+        ? { mode: 'unavailable', message: t('单张原图过大，无法通过系统菜单保存。请下载到文件。') }
+        : { mode: 'retry', message: t('图片准备失败，可重试或下载到文件。') })
     }).finally(() => clearTimeout(timeout))
     return () => { active = false; controller.abort(); clearTimeout(timeout) }
-  }, [job, images, allowShare, attempt])
+  }, [job, images, offset, attempt])
+  return { state, retry: () => setAttempt(n => n + 1) }
+}
+
+function AlbumSave(props: ImageGroup) {
+  const { job, images, offset, advance } = props
+  const { state, retry } = useImageGroup(props)
+  const [result, setResult] = useState<'idle' | 'sharing' | 'shared' | 'cancelled' | 'failed'>('idle')
+  const [expanded, setExpanded] = useState(false)
+  const files = state.mode === 'ready' ? state.files : []
+  const end = offset + files.length, n = images.length
+  const split = offset > 0 || end < n
+  const fallback = state.mode === 'unavailable'
+
+  async function save() {
+    if (state.mode === 'retry') { retry(); return }
+    if (state.mode !== 'ready' || result === 'sharing') return
+    setResult('sharing')
+    try {
+      // Keep navigator.share in the tap. Only advance after a successful handoff.
+      const outcome = await shareFile(navigator, state.files)
+      if (outcome === 'shared' && end < n) advance(end)
+      else setResult(outcome)
+    } catch {
+      setResult('failed')
+      setExpanded(true)
+    }
+  }
+
+  function label() {
+    if (state.mode === 'loading') return state.message
+    if (state.mode === 'retry') return t('重新准备图片')
+    if (result === 'sharing') return t('正在打开系统菜单…')
+    if (result === 'shared') return t('再次保存（{n} 张）', { n: files.length })
+    if (split && files.length === 1) return t('保存第 {end} 张（共 {n} 张）', { end, n })
+    return split ? t('保存第 {start}–{end} 张（共 {n} 张）', { start: offset + 1, end, n }) : t('保存到相册（{n} 张）', { n })
+  }
+
+  function message() {
+    if (state.mode === 'loading') return ''
+    if (state.mode !== 'ready') return state.message
+    if (result === 'shared') return t('已交给系统，请在相册中确认保存结果。')
+    if (result === 'cancelled') return t('已取消，可再次打开系统菜单。')
+    if (result === 'failed') return t('无法打开系统菜单，请重试或下载到文件。')
+    return isAppleMobile(navigator)
+      ? t('在系统菜单中选择「存储图像」，确认保存这批原图。')
+      : t('在系统菜单中选择相册或图片保存应用。若没有合适的选项，可改用文件下载。')
+  }
+
+  return <>
+    {state.mode === 'ready' && split && result !== 'shared' && <p>{offset
+      ? t('已提交前 {n} 张，请继续保存剩余图片。', { n: offset }) : t('受单次分享限制，需要分批保存。')}</p>}
+    {!fallback && <Button primary className="save-primary w-full" disabled={state.mode === 'loading' || result === 'sharing'} onClick={save}>{label()}</Button>}
+    <p className="muted empty:hidden" role="status">{message()}</p>
+    {!fallback && <Button className="save-option" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? t('收起下载选项') : t('其他下载方式')}
+    </Button>}
+    <div className="file-options" hidden={!fallback && !expanded}>
+      <FileDownloads job={job} images={images.slice(offset)} primary={fallback} />
+    </div>
+  </>
+}
+
+function ImageBatch({ job, images, missing }: { job: Job; images: ImageFile[]; missing?: boolean }) {
+  const [offset, advance] = useState(0)
+  const allowShare = isMobile(navigator) && window.isSecureContext && typeof navigator.share === 'function' && typeof navigator.canShare === 'function'
   return <div className="save-content">
     {missing && <p className="muted">{t('部分图片下载失败，可在缩略图中重新选择失败项。')}</p>}
-    <p>{t('已准备 {n} 张图片，使用来源平台提供的原图。', { n: images.length })}</p>
-    <p className="muted" role="status">{status || (isMobile(navigator) ? t('当前页面无法直接批量写入相册，可将原图分别下载到文件。') : t('图片将分别保存为独立文件，保留原格式。'))}</p>
-    {mode !== 'unavailable' && <Button primary className="save-primary w-full" disabled={mode === 'loading' || sharing} onClick={async () => {
-      if (mode === 'retry') { setAttempt(n => n + 1); return }
-      // Call in the user gesture, before any fetch/await; otherwise iOS rejects sharing.
-      const promise = shareFile(navigator, files); setSharing(true)
-      try { setStatus(await promise === 'shared' ? t('已交给系统，请在相册中确认保存结果。') : t('已取消，可再次打开系统菜单。')) }
-      catch { setStatus(t('系统保存不可用，可重试或批量下载到文件。')) }
-      finally { setSharing(false) }
-    }}>{mode === 'loading' ? t('正在准备系统分享…') : mode === 'retry' ? t('重新准备图片') : t('打开系统保存菜单')}</Button>}
-    <Button primary={mode === 'unavailable'} className={mode === 'unavailable' ? 'save-primary' : 'save-option'} disabled={individual && next === images.length} onClick={() => {
+    <p>{t('共 {n} 张原图，保留原始格式。', { n: images.length })}</p>
+    {allowShare ? <AlbumSave key={offset} job={job} images={images} offset={offset} advance={advance} /> : <>
+      <p className="muted" role="status">{isMobile(navigator) ? t('当前浏览器不支持批量分享这些图片，可将原图下载到文件。') : t('图片将分别保存为独立文件，保留原格式。')}</p>
+      <FileDownloads job={job} images={images} primary />
+    </>}
+  </div>
+}
+
+function FileDownloads({ job, images, primary }: { job: Job; images: ImageFile[]; primary: boolean }) {
+  const individual = isAppleMobile(navigator)
+  const [next, setNext] = useState(0), [requests, setRequests] = useState('')
+  return <>
+    <Button primary={primary} className={primary ? 'save-primary' : 'save-option'} disabled={individual && next === images.length} onClick={() => {
       if (individual) {
         if (next >= images.length) return
         downloadImages(job, [images[next]])
@@ -75,7 +144,7 @@ function ImageBatch({ job, images, missing }: { job: Job; images: ImageFile[]; m
         <div className="image-file-links">{images.map(image => <DownloadLink key={image.index} job={job} image={image}>{t('下载 {name}', { name: image.file.name })}</DownloadLink>)}</div>
         <GlassPopoverClose variant="solid">{t('关闭')}</GlassPopoverClose>
       </GlassPopoverContent></GlassPopover>
-  </div>
+  </>
 }
 function SingleSave({ job, index }: { job: Job; index: number }) {
   const file = job.files[index], url = imageFileUrl(job, { index }) + '?inline=1'
