@@ -332,6 +332,12 @@ AWS 新发布 `/opt/captae/releases/threads-122b116`，在 `tiktok-cc633f7` 基�
 
 回滚前等待正在解析和下载的任务结束，确认没有排队任务。在阿里云将 `/opt/captae/current` 原子切回 `/opt/captae/rollback/douyin-2ce5ba7/previous-release` 记录的 `/opt/captae/releases/controls-37f1ee9`，重启上述三个服务并核对进程工作目录。旧版本不能处理抖音新任务。数据库结构未变，保留现有数据和收费配置。
 
+## 抖音视频和图片选源更新
+
+2026-12-19，阿里云从 `album-374842a` 切到 `douyin-source-ccb3d94`。前后各核验 134 个文件，只替换 `api/douyin.py` 和 `api/tests/test_douyin.py`。确认任务队列空闲后原子切换 `/opt/captae/current`，仅重启 `captae-worker` 并核对进程工作目录。API、relay 和 Nginx 进程未重启，28 个 Nginx 文件校验值不变。未修改 AWS。真实下载及限制见[抖音记录](../DOUYIN-LOG.md)。
+
+如需回滚，等队列和执行中的任务清空，将 `/opt/captae/current` 原子切回 `/opt/captae/rollback/douyin-source-ccb3d94/previous-release` 记录的 `/opt/captae/releases/album-374842a`，只重启 `captae-worker`。已解析的任务保留原先选择的地址，新规则仅对重新读取的链接生效。
+
 ## 域名切换记录
 
 2026-12-19，提交 `d773546`。阿里云保持 `labels-ecc0d20`，AWS 保持 `threads-122b116`。原先域名首页跳到已有应用的登录页，下载页本身已支持 HTTPS。仅在阿里云 `captae-techsync` 的 443 站点增加 `location = /`，通过 `nginx -t` 后平滑加载。其余 26 个 Nginx 文件校验值不变，未重启 API 或下载服务，未修改分流、收费和登录逻辑。
