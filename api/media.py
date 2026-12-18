@@ -14,10 +14,12 @@ class Failure(Exception):
         self.code, self.status = code, status
 
 
+META_CDNS = ("cdninstagram.com", "fbcdn.net")
+THREADS_STICKER_CDNS = ("media.giphy.com",) + tuple(f"media{n}.giphy.com" for n in range(5))
 CDNS = {
     "x.com": ("twimg.com",),
-    "instagram.com": ("cdninstagram.com", "fbcdn.net"),
-    "threads.com": ("cdninstagram.com", "fbcdn.net"),
+    "instagram.com": META_CDNS,
+    "threads.com": META_CDNS + THREADS_STICKER_CDNS,
     "tiktok.com": ("tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktok.com", "tiktokv.com"),
     "bilibili.com": ("hdslb.com", "biliimg.com", "bilivideo.com", "bilivideo.cn"),
     "xiaohongshu.com": ("xhscdn.com", "rednotecdn.com", "xhscdn.net"),
@@ -222,45 +224,75 @@ class Scripts(HTMLParser):
 
 
 class ThreadsEmbed(HTMLParser):
-    """An embed can show a profile photo and a video poster alongside the post's album."""
+    """Only accept body stickers and complete media containers from the requested post."""
     def __init__(self, code):
         super().__init__()
         self.code = code
-        self.divs = []
-        self.matches_post = False
-        self.galleries = 0
-        self.gallery_depth = None
-        self.photos = []
+        self.stack = []
+        self.post_codes = []
+        self.stickers = []
+        self.containers = 0
+        self.media_depth = None
+        self.slots = []
 
     def handle_starttag(self, tag, attrs):
         fields = dict(attrs)
-        parent = self.divs[-1] if self.divs else ()
-        if tag == "div":
-            classes = (fields.get("class") or "").split()
-            if "MediaContainer" in classes and "MediaScrollContainer" in parent:
-                self.galleries += 1
-                self.gallery_depth = len(self.divs) + 1
-            elif self.gallery_depth == len(self.divs) and "TransparentScroll" not in classes:
-                self.photos.append(None)
-            self.divs.append(classes)
-        elif tag == "a" and "LinkContainer" in parent:
+        classes = (fields.get("class") or "").split()
+        parent = self.stack[-1][1] if self.stack else ()
+        if tag == "a" and "LinkContainer" in parent:
             link = urlsplit(fields.get("href") or "")
-            if ((link.hostname or "").removeprefix("www.") in ("threads.com", "threads.net")
-                    and link.path.rstrip("/").endswith("/post/" + self.code)):
-                self.matches_post = True
-        elif tag == "img" and "MediaScrollImageContainer" in parent and self.gallery_depth == len(self.divs) - 1:
-            self.photos[-1] = fields.get("src")
+            host = (link.hostname or "").removeprefix("www.")
+            path = link.path.rstrip("/").rpartition("/post/")[2]
+            self.post_codes.append(path if host in ("threads.com", "threads.net") else None)
+        elif tag == "img" and "InlineSticker" in classes and "BodyTextContainer" in parent:
+            self.stickers.append(fields.get("src"))
+        elif tag == "div":
+            self.start_div(classes, parent)
+        elif tag in ("img", "source", "video") and self.media_depth is not None:
+            self.read_slot(tag, fields.get("src"))
+        if tag in ("div", "span", "video"):
+            self.stack.append((tag, classes))
+
+    def start_div(self, classes, parent):
+        if "SoloMediaContainer" in classes or ("MediaContainer" in classes and "MediaScrollContainer" in parent):
+            self.containers += 1
+            self.media_depth = len(self.stack) + 1
+        elif self.media_depth == len(self.stack) and "TransparentScroll" not in classes:
+            # An unknown or incomplete slot invalidates the album instead of silently losing an item.
+            self.slots.append(None)
+
+    def read_slot(self, tag, src):
+        if not src or not self.slots:
+            return
+        # Treat <video><source src=...></video> like <video src=...>.
+        depth = len(self.stack)
+        if tag == "source" and self.stack[-1][0] == "video":
+            tag, depth = "video", depth - 1
+        if depth != self.media_depth + 1:
+            return
+        classes = self.stack[self.media_depth][1]
+        if "SingleInnerMediaContainerVideo" in classes:
+            if tag == "video":
+                self.slots[-1] = (tag, src)
+        elif tag == "img" and ("MediaScrollImageContainer" in classes or "SingleInnerMediaContainer" in classes):
+            self.slots[-1] = ("image", src)
 
     def handle_endtag(self, tag):
-        if tag == "div" and self.divs:
-            if self.gallery_depth == len(self.divs):
-                self.gallery_depth = None
-            self.divs.pop()
+        if self.stack and self.stack[-1][0] == tag:
+            if self.media_depth == len(self.stack):
+                self.media_depth = None
+            self.stack.pop()
 
     def media(self):
-        if self.matches_post and self.galleries == 1 and all(self.photos):
-            return [asset("image", safe_remote(url, CDNS["threads.com"])) for url in self.photos]
-        return []
+        if self.post_codes != [self.code] or not all(self.stickers):
+            return []
+        if self.containers and (self.containers != 1 or not self.slots or not all(self.slots)):
+            return []
+        stickers = [safe_remote(url, THREADS_STICKER_CDNS) for url in self.stickers]
+        if any(not urlsplit(url).path.lower().endswith(".gif") for url in stickers):
+            raise Failure("unsupported_media")
+        return ([asset("image", url) for url in stickers] +
+                [asset(kind, safe_remote(url, META_CDNS)) for kind, url in self.slots])
 
 
 class InstagramEmbed(Scripts):

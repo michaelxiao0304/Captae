@@ -129,6 +129,68 @@ class Album(unittest.TestCase):
             with self.subTest(link=link, expected=expected), patch("media.document", side_effect=["", embed]):
                 self.assertEqual(public_album(post), expected)
 
+    def threads_embed(self, body, code="Example"):
+        post = "https://www.threads.com/@photo/post/Example"
+        embed = (f'<div class="LinkContainer"><a href="https://www.threads.com/@photo/post/{code}"></a></div>'
+                 '<div class="AvatarContainer"><img src="https://scontent.cdninstagram.com/avatar.jpg"></div>'
+                 f'<div class="BodyContainerNoThreadLine">{body}</div>')
+        with patch("media.document", side_effect=["", embed]):
+            return public_album(post)
+
+    def test_threads_inline_gifs_in_body_order_only(self):
+        urls = [f"https://media{n % 5}.giphy.com/media/v1.example/id{n}/200.gif" for n in range(30)]
+        stickers = "".join(f'<img class="InlineSticker" src="{url}" />' for url in urls)
+        body = ('<img class="InlineSticker" src="https://media0.giphy.com/media/other/200.gif">'
+                f'<span class="BodyTextContainer"><span>Text</span>{stickers}<img src="other.jpg"></span>')
+        self.assertEqual(self.threads_embed(body), [{"kind": "image", "url": url} for url in urls])
+        self.assertEqual(self.threads_embed(body, "Different"), [])
+
+    def test_threads_solo_photo_or_video_source_not_poster(self):
+        photo = 'https://scontent.cdninstagram.com/photo.jpg'
+        video = 'https://scontent.cdninstagram.com/movie.mp4?x=1&amp;y=2'
+        for classes, markup, expected in [
+            ("", f'<img class="img" src="{photo}"/>', [{"kind": "image", "url": photo}]),
+            ("SingleInnerMediaContainerVideo", f'<video poster="{photo}"><source src="{video}"/></video>',
+             [{"kind": "video", "url": video.replace("&amp;", "&")}]),
+            ("SingleInnerMediaContainerVideo", f'<video src="{video}"></video>',
+             [{"kind": "video", "url": video.replace("&amp;", "&")}]),
+            ("SingleInnerMediaContainerVideo", f'<img src="{photo}"/>', []),
+            ("SingleInnerMediaContainerVideo", f'<source src="{video}"/>', []),
+            ("", '<img/>', []),
+        ]:
+            body = (f'<div class="SoloMediaContainer"><div class="{classes} SingleInnerMediaContainer">'
+                    f'{markup}</div></div>')
+            with self.subTest(markup=markup):
+                self.assertEqual(self.threads_embed(body), expected)
+                self.assertEqual(self.threads_embed(body, "Different"), [])
+                self.assertEqual(self.threads_embed(body + body), [])
+
+    def test_threads_stickers_do_not_hide_missing_or_unrelated_attachments(self):
+        gif = "https://media0.giphy.com/media/example/200.gif"
+        photo = "https://scontent.cdninstagram.com/post.jpg"
+        text = f'<span class="BodyTextContainer"><img class="InlineSticker" src="{gif}"></span>'
+        body = (f'<div class="SoloMediaContainer"><div class="SingleInnerMediaContainer">'
+                f'<img src="{photo}"></div></div>')
+        self.assertEqual(self.threads_embed(text + body), [
+            {"kind": "image", "url": gif}, {"kind": "image", "url": photo}])
+        self.assertEqual(self.threads_embed(text + '<div class="SoloMediaContainer"></div>'), [])
+        self.assertEqual(self.threads_embed(text + body.replace("SingleInnerMediaContainer", "Unknown")), [])
+        reply = '<div class="LinkContainer"><a href="https://www.threads.com/@user/post/Reply"></a></div>'
+        self.assertEqual(self.threads_embed(text + reply + body), [])
+
+    def test_threads_untrusted_media_and_unrelated_images_are_not_downloads(self):
+        self.assertEqual(self.threads_embed('<span class="BodyTextContainer">Text only</span>'), [])
+        self.assertEqual(self.threads_embed('<div class="SingleInnerMediaContainer">'
+                                           '<img src="https://scontent.cdninstagram.com/other.jpg"></div>'), [])
+        for markup in [
+            '<span class="BodyTextContainer"><img class="InlineSticker" src="https://media0.giphy.com.evil.test/a.gif"></span>',
+            '<span class="BodyTextContainer"><img class="InlineSticker" src="https://media0.giphy.com/not-a-gif.html"></span>',
+            '<div class="SoloMediaContainer"><div class="SingleInnerMediaContainer">'
+            '<img src="https://bad.test/1.jpg"></div></div>',
+        ]:
+            with self.subTest(markup=markup), self.assertRaisesRegex(Failure, 'unsupported_media'):
+                self.threads_embed(markup)
+
     def test_instagram_graph_carousel_preserves_children(self):
         tree = {"shortcode": "match123", "display_url": "https://cover", "edge_sidecar_to_children": {"edges": [
             {"node": {"display_url": "https://photo"}}, {"node": {"is_video": True, "video_url": "https://clip"}}]}}
