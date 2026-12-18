@@ -317,3 +317,9 @@ Chrome/WebKit 手机和电脑尺寸、既有 glass 流程、构建/词表/源码
 确认无活动任务后依次切换 AWS、阿里云，仅重启自身 API/worker/relay，最终全部 active。公网 HTML/JS/CSS 与构建一致，管理页 200；两端所有 Nginx 文件内容哈希前后一致，原站点、环境、证书与收费设置未改。已精确清理两端各 8 个测试任务、测试媒体和会话，以及未激活候选与临时上传包。
 
 回滚记录 `/opt/captae/rollback/tiktok-cc633f7/previous-release` 分别指向阿里云 `clear-cb7fd0a`、AWS `image-save-4be9943`。等待任务完成后恢复代码链接并重启自身服务即可；无数据库结构改动，不恢复旧数据库覆盖新交易。
+
+## 2026-12-19 Threads 公开嵌入页解析
+
+AWS 新发布 `/opt/captae/releases/threads-122b116`，在 `tiktok-cc633f7` 基础上仅替换提交 `122b116` 的 `api/media.py` 与 `api/tests/test_media.py`。旧版和候选各核验 129 个文件。在队列空闲时切换 `current`，仅重启 `captae-worker`，核对进程工作目录、API 与 worker 状态以及 Nginx 文件哈希。阿里云保持 `controls-37f1ee9`，未修改服务和配置。验证见 [Threads 记录](../THREADS-LOG.md)。
+
+回滚时等待 AWS 队列空闲，将 `current` 原子切换至 `/opt/captae/rollback/threads-122b116/previous-release` 记录的旧目录，再重启 AWS 的 `captae-worker`。无需恢复数据库。

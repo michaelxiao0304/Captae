@@ -12,7 +12,9 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 - 命令行 `captae`：浏览器插件的 Native Messaging 宿主、AI 助手用的 MCP 服务器，以及 probe / download / update / engine / status 等命令。
 - `skills/captae/SKILL.md`：写给 AI 助手的工具说明。
 
-## 微信小程序与网页分支（2026-12-02 — 12-13）
+## 微信小程序与网页分支（2026-12-02 — 12-19）
+
+2026-12-19 AWS 下载进程发布 `threads-122b116`，补齐 Threads 正文 GIF 贴纸、单图和单视频解析。三条用户短链分别识别 30 个 GIF、1 张 JPEG、1 个带音轨的 MP4。网页和小程序继续共用原接口。阿里云保持 `controls-37f1ee9`，未改转发和收费。复现、真实下载结果及回滚见 [Threads 记录](api/THREADS-LOG.md)。
 
 2026-12-13 小程序提交 `073f563` 同步网页的缩略图选择、分批下载、视频画质确认和原位保存。已编译 WXML/WXSS，完成本机接口、页面测试和六条真实分享响应回放。微信 IDE 授权超时，正式域名 HTTPS 握手未通过，保留临时调试地址，未上传或发布小程序。两端功能差异与验证范围见[小程序检查记录](docs/MINIAPP-CHECKS.md)。
 
