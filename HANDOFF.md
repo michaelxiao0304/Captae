@@ -14,6 +14,8 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 
 ## 微信小程序与网页分支（2026-12-02 — 12-19）
 
+2026-12-19 阿里云已发布 `weibo-06a5950`。网页和小程序共用的接口支持公开微博图片。列表优先加载小图，下载取微博 `largest` 提供的原文件，JPEG、PNG 和 GIF 保留原始字节。用户样例的 15 张 JPEG 已逐一比对。小程序完成编译与真实响应回放，尚未在微信真机验证。详见[微博原图记录](api/WEIBO-LOG.md)。
+
 2026-12-19 AWS 已发布 `threads-inline-25bedc4`。Threads 支持正文引用的公开图集，正式网页实测 `GPgsqUhbm` 下载 14 张 JPEG。`Ga6YdfF8M` 在 AWS 收到地区限制，服务端返回 `geo`，无可下载文件。阿里云保持 `douyin-source-ccb3d94`。详见 [Threads 验证记录](api/THREADS-LOG.md)。
 
 2026-12-19 阿里云已发布 `douyin-source-ccb3d94`。网页和小程序新建的抖音任务优先取普通播放视频，图片过滤已知的抖音号水印模板。正式网页验证 1 个 720p 视频及 12 张 JPEG，小程序完成真实响应回放。旧任务须重新读取原分享链接。详见[抖音选源与实测记录](api/DOUYIN-LOG.md)。

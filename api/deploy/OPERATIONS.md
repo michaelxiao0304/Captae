@@ -13,7 +13,7 @@ IP 和域名共用 `captae-aliyun-routes.conf`。仅在域名的 HTTPS 站点精
 ```text
 微信小程序 /v1/ ────────┐
 网页 /captae/api/ ─────┴→ 阿里云 101.132.60.65 → 127.0.0.1:8787 API
-                            ├─ B 站、小红书、抖音 → 本机 worker → 预览与文件
+                            ├─ B 站、小红书、抖音、微博图片 → 本机 worker → 预览与文件
                             └─ X、Instagram、Threads、TikTok → relay
                                  → HTTPS AWS 3.0.41.193 → API / worker
 ```
@@ -317,6 +317,12 @@ Chrome/WebKit 手机和电脑尺寸、既有 glass 流程、构建/词表/源码
 确认无活动任务后依次切换 AWS、阿里云，仅重启自身 API/worker/relay，最终全部 active。公网 HTML/JS/CSS 与构建一致，管理页 200；两端所有 Nginx 文件内容哈希前后一致，原站点、环境、证书与收费设置未改。已精确清理两端各 8 个测试任务、测试媒体和会话，以及未激活候选与临时上传包。
 
 回滚记录 `/opt/captae/rollback/tiktok-cc633f7/previous-release` 分别指向阿里云 `clear-cb7fd0a`、AWS `image-save-4be9943`。等待任务完成后恢复代码链接并重启自身服务即可；无数据库结构改动，不恢复旧数据库覆盖新交易。
+
+## 2026-12-19 微博原图
+
+阿里云从 `douyin-source-ccb3d94` 切到 `weibo-06a5950`。在原版本上仅应用 `06a5950` 的 8 个 API、测试与网页文件变更，保留阿里云原有的其他平台实现。原目录 134 个文件、新目录 135 个文件均已逐一核验。先用独立数据目录验证公开微博图集和两种链接变体，再确认队列空闲，原子切换 `/opt/captae/current` 并重启 `captae-api`、`captae-worker` 和 `captae-relay`。三者工作目录均为新版 `api/`。28 份 Nginx 文件摘要未变。AWS 保持 `threads-inline-25bedc4`。见[验收记录](../WEIBO-LOG.md)。
+
+回滚前确认没有待处理或正在执行的任务，等仍需下载的微博任务完成或过期。核对 `/opt/captae/rollback/weibo-06a5950/previous-release` 指向的上一版路径，原子切回该版本并重启上述三个服务。无需改动数据库、域名或 Nginx。
 
 ## 2026-12-19 Threads 公开嵌入页解析
 
