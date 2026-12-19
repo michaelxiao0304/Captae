@@ -42,7 +42,11 @@ class Loopback(unittest.TestCase):
             subprocess.run(["ffmpeg", "-v", "error", "-i", str(source / "fixture.mp4"), "-frames:v", "1",
                             str(source / "fixture.jpg")], check=True)
             subprocess.run(["ffmpeg", "-v", "error", "-i", str(source / "fixture.mp4"), "-c", "copy",
-                            "-hls_time", "1", "-hls_list_size", "0", str(source / "fixture.m3u8")], check=True)
+                            "-hls_time", "1", "-hls_list_size", "0", str(source / "video.m3u8")], check=True)
+            # A bare playlist can yield neither height nor qualities during CLI
+            # probing. Advertise the actual fixture dimensions in a master playlist.
+            (source / "fixture.m3u8").write_text(
+                "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=96x64\nvideo.m3u8\n")
             store = Store(root / "work")
             app = Application(store, lambda code: "fixture-user")
             handler = functools.partial(SimpleHTTPRequestHandler, directory=str(source))
