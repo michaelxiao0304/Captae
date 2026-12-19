@@ -56,7 +56,7 @@ export function Admin() {
             else void run(async () => { await api('POST', 'settings', { enabled: false }); await refresh() })
           }} /></div>
         <p>{t('开关仅作用于新任务。无素材不计费；有素材的链接按次计费，与是否下载无关。')}</p>
-        <p className="muted">{config.paymentReady ? t('微信支付凭据已配置，仍需完成真实支付验收。') : t('微信支付尚未配置；收费开启后，小程序会提示暂不可支付。')}</p>
+        <p className="muted">{config.paymentReady ? t('微信支付凭据已配置，仍需完成真实支付验收。') : t('尚未配置微信支付。收费开启期间，小程序无法读取新链接。')}</p>
       </Panel>
       <form className="panel admin-form" id="issue-form" onSubmit={e => { e.preventDefault(); void run(async () => {
         const result = await api<{ tokens: { token: string }[] }>('POST', 'tokens', { count: Number(count), note })
@@ -87,7 +87,9 @@ export function Admin() {
       </div></div>) : <p className="muted">{t('暂无支付订单。')}</p>}</div></Panel>
     </div>}
   </main><GlassDialog alert open={confirm} onOpenChange={setConfirm}><DialogContent>
-    <GlassDialogTitle>{t('开启收费')}</GlassDialogTitle><GlassDialogDescription className="dialog-description">{t('开启后，网页读取需要 token，小程序有素材后需支付 ¥0.50。微信支付未配置时，小程序收费内容无法解锁。')}</GlassDialogDescription>
+    <GlassDialogTitle>{t('开启收费')}</GlassDialogTitle><GlassDialogDescription className="dialog-description">{config.paymentReady
+      ? t('开启后，网页读取需要 token。小程序确认有素材后需支付 ¥0.50。')
+      : t('开启后，网页读取需要 token。由于尚未配置微信支付，小程序将暂停读取新链接。')}</GlassDialogDescription>
     <GlassDialogFooter><GlassDialogClose className="dialog-dismiss">{t('取消')}</GlassDialogClose><GlassDialogClose variant="solid" className="dialog-confirm" disabled={busy} action={() => run(async () => { await api('POST', 'settings', { enabled: true }); await refresh() })}>{t('确认开启')}</GlassDialogClose></GlassDialogFooter>
   </DialogContent></GlassDialog></>
 }

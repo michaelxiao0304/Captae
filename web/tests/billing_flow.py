@@ -19,6 +19,7 @@ async def main():
             await switch.click()
             alert = admin.get_by_role('alertdialog')
             await expect(alert).to_be_visible()
+            await expect(alert).to_contain_text('小程序将暂停读取新链接')
             await alert.get_by_role('button', name='取消', exact=True).click()
             await expect(alert).to_have_count(0)
             await expect(switch).not_to_be_checked()
