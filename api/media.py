@@ -58,6 +58,19 @@ class Redirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, safe)
 
 
+def source_http_error(status):
+    return Failure({401: "need_login", 403: "blocked", 404: "unavailable", 410: "unavailable",
+                    429: "rate_limited"}.get(status, "network"))
+
+
+def check_page_path(url):
+    path = urlsplit(url).path.rstrip("/")
+    if path == "/404":
+        raise Failure("unavailable")
+    if path.endswith("/login"):
+        raise Failure("need_login")
+
+
 @contextlib.contextmanager
 def response(url, domains, referer, user_agent="Mozilla/5.0"):
     request = Request(safe_remote(url, domains), headers={"User-Agent": user_agent, "Referer": referer,
@@ -72,19 +85,14 @@ def response(url, domains, referer, user_agent="Mozilla/5.0"):
             yield stream
     except HTTPError as error:
         with error:
-            code = {401: "need_login", 403: "blocked", 404: "unavailable", 429: "rate_limited"}.get(error.code, "network")
-            raise Failure(code) from None
+            raise source_http_error(error.code) from None
     except OSError:
         raise Failure("network") from None
 
 
 def document(url, domains, referer, user_agent="Mozilla/5.0"):
     with response(url, domains, referer, user_agent=user_agent) as stream:
-        path = urlsplit(stream.geturl()).path.rstrip("/")
-        if path == "/404":
-            raise Failure("unavailable")
-        if path.endswith("/login"):
-            raise Failure("need_login")
+        check_page_path(stream.geturl())
         body = stream.read(8 * 1024 * 1024 + 1)
     if len(body) > 8 * 1024 * 1024:
         raise Failure("too_large")

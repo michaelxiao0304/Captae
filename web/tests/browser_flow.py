@@ -97,6 +97,11 @@ async def main():
                 await empty_page.goto('http://127.0.0.1:8791/captae/')
                 await empty_page.locator('#result').get_by_text('未发现可下载的图片、动图或视频，请尝试其他链接。',exact=True).wait_for(timeout=5000)
                 assert await empty_page.locator('#result .media-choice, #result .file, #result button, #result a, #result select').count() == 0
+            fixture = {'id':'note','state':'failed','error':'xhs_images_unavailable'}
+            await empty_page.goto('http://127.0.0.1:8791/captae/')
+            result = empty_page.locator('#result')
+            await result.get_by_text('未能从小红书分享页读取到可下载的图片或视频。请确认笔记可公开访问，重新复制分享链接后再试。', exact=True).wait_for(timeout=5000)
+            assert await result.locator('.media-choice, .file, button, a, select').count() == 0
             await empty_page.close()
             # Phone layout and saving: test the UI with iPhone and Android user agents.
             for device, agent in [('ios', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile Safari/604.1'), ('android', 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36')]:

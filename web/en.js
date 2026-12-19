@@ -31,6 +31,7 @@ export default {
   "来源平台拒绝了请求，请尝试其他公开链接。": "The source rejected the request. Try another public link.",
   "暂时无法解析这个链接，可能受来源平台限制。": "Cannot read this link. The source may restrict access.",
   "帖子已失效或不可访问。": "This post is no longer available or cannot be accessed.",
+  "未能从小红书分享页读取到可下载的图片或视频。请确认笔记可公开访问，重新复制分享链接后再试。": "Couldn't find downloadable images or videos on the Xiaohongshu share page. Check that the post is public, then copy its share link again and retry.",
   "请粘贴完整的分享链接。": "Paste the complete share link.",
   "未发现可下载的图片、动图或视频，请尝试其他链接。": "No downloadable photos, animations or videos found. Try another link.",
   "素材超过 48 项或 190 MiB 上限。": "This exceeds the limit of 48 items or 190 MiB.",

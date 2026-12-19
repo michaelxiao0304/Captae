@@ -14,6 +14,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from media import CDNS, MOBILE_AGENT, Failure, gallery_media, public_album, response, site
+from media import check_page_path, safe_remote, source_http_error
 from bilibili import resolve as bilibili_resolve
 from douyin import resolve as douyin_resolve
 from previews import make_previews, MAX_PREVIEW_SOURCE
@@ -35,7 +36,8 @@ ALIASES = {"threads.net": "threads.com", "twitter.com": "x.com", "rednote.com": 
            "m.bilibili.com": "bilibili.com", "m.weibo.cn": "weibo.com", "m.weibo.com": "weibo.com",
            "weibo.cn": "weibo.com"}
 XHS_SHORT_PATH = r"/(?:[A-Za-z0-9]+/)?[A-Za-z0-9]+"
-SHORT = {"b23.tv": r"/[A-Za-z0-9]+", "xhslink.com": XHS_SHORT_PATH, "xhslink.cn": XHS_SHORT_PATH,
+XHS_SHORT_HOSTS = ("xhslink.com", "xhslink.cn")
+SHORT = {"b23.tv": r"/[A-Za-z0-9]+", **dict.fromkeys(XHS_SHORT_HOSTS, XHS_SHORT_PATH),
          "v.douyin.com": r"/[A-Za-z0-9_-]{1,128}",
          "vt.tiktok.com": r"/[A-Za-z0-9]+", "vm.tiktok.com": r"/[A-Za-z0-9]+", "tiktok.com": r"/t/[A-Za-z0-9]+",
          "threads.com": r"/share/[A-Za-z0-9_-]+", "instagram.com": r"/share/(?:reel/|p/)?[A-Za-z0-9_-]+"}
@@ -95,10 +97,16 @@ def resolve_short(url):
                 raise Failure("unavailable")
         except HTTPError as err:
             with err:
+                xhs = site(url) in XHS_SHORT_HOSTS
                 if err.code not in (301, 302, 303, 307, 308) or not err.headers.get("Location"):
+                    if xhs and err.code >= 400:
+                        raise source_http_error(err.code) from None
                     raise Failure("unavailable") from None
                 # Validate each hop before issuing another request.
-                url = source_url(urljoin(url, err.headers["Location"]))
+                target = urljoin(url, err.headers["Location"])
+                if xhs:
+                    check_page_path(safe_remote(target, (*XHS_SHORT_HOSTS, "xiaohongshu.com", "rednote.com")))
+                url = source_url(target)
                 if douyin and site(url) not in ("v.douyin.com", "douyin.com"):
                     raise Failure("unsupported")
         except OSError:
@@ -119,6 +127,30 @@ def kill_tree(process):
         except ProcessLookupError:
             pass
     process.wait()
+
+
+def xhs_image_probe(code, fail):
+    if not isinstance(fail, dict):
+        return False
+    # CLI 0.4 exposes image_post. 0.5 reclassifies it as a desktop sign-in
+    # suggestion and only keeps this marker in fail.raw (engine/ytdlp.rs).
+    if code == "unsupported":
+        return fail.get("reason") == "image_post"
+    raw = fail.get("raw")
+    return code == "need_login" and isinstance(raw, str) and raw.startswith(
+        "xiaohongshu image note needs sign-in in Captae: ")
+
+
+def command_error(args, payload, default):
+    try:
+        result = json.loads(payload)
+        code = result.get("code") or next((i["error"]["code"] for i in result.get("items", []) if i.get("error")), default)
+        if (len(args) >= 3 and args[1] == "probe" and site(args[2]) == "xiaohongshu.com"
+                and xhs_image_probe(code, result.get("fail"))):
+            return "xhs_images_unavailable"
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return default
+    return code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code) else default
 
 
 def run_command(args, directory, env, timeout, error):
@@ -150,12 +182,7 @@ def run_command(args, directory, env, timeout, error):
         if len(payload) > 8 * 1024 * 1024:
             raise Failure("too_large")
         if process.returncode:
-            try:
-                result = json.loads(payload)
-                code = result.get("code") or next((i["error"]["code"] for i in result.get("items", []) if i.get("error")), error)
-            except (ValueError, KeyError, TypeError, AttributeError):
-                code = error
-            raise Failure(code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code) else error)
+            raise Failure(command_error(args, payload, error))
         return payload
 
 
@@ -251,7 +278,8 @@ class Engine:
             if self.can_use_bilibili_fallback(url, err):
                 return bilibili_resolve(url)['info']
             if not album:
-                if detail_error and err.code in ("unsupported", "no_media", "download_failed", "unavailable", "unknown"):
+                if detail_error and err.code in ("unsupported", "no_media", "download_failed", "unavailable", "unknown",
+                                                  "xhs_images_unavailable"):
                     raise detail_error
                 raise
             return {"title": platform, "media": album}

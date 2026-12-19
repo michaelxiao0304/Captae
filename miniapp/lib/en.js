@@ -32,6 +32,7 @@ module.exports = {
   "服务器正在准备文件": "Preparing files on the server",
   "下载失败": "Download failed",
   "来源平台要求登录": "The platform requires sign-in",
+  "未能从小红书分享页读取到可下载的图片或视频。请确认笔记可公开访问，重新复制分享链接后再试。": "Couldn't find downloadable images or videos on the Xiaohongshu share page. Check that the post is public, then copy its share link again and retry.",
   "来源平台要求验证": "The platform requires verification",
   "内容受 DRM 保护": "This content is DRM protected",
   "暂时不支持这个分享链接": "This share link is not supported",

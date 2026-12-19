@@ -43,6 +43,7 @@ function message(code) {
     https_required: t('收费模式需要有效的 HTTPS 服务地址。'),
     need_login: t('来源平台要求登录'), need_verify: t('来源平台要求验证'), drm: t('内容受 DRM 保护'),
     unsupported: t('暂时不支持这个分享链接'), no_media: t('未发现可下载的图片、动图或视频，请尝试其他链接。'),
+    xhs_images_unavailable: t('未能从小红书分享页读取到可下载的图片或视频。请确认笔记可公开访问，重新复制分享链接后再试。'),
     invalid_link: t('请粘贴完整的分享链接'), unsupported_media: t('暂时无法保存这种媒体格式'),
     too_large: t('素材超过大小或数量上限'), rate_limited: t('请求过于频繁，请稍后再试'),
     missing_server: t('请先配置服务端地址'), login_failed: t('微信登录失败，请重试'),

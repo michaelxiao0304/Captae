@@ -11,6 +11,7 @@ const errors: Record<string, string> = {
   https_required: t('收费模式需要通过 HTTPS 地址访问，请联系提供方。'), need_login: t('来源平台要求登录，暂时无法获取这条内容。'),
   need_verify: t('来源平台要求验证，请稍后重试。'), blocked: t('来源平台拒绝了请求，请尝试其他公开链接。'),
   unsupported: t('暂时无法解析这个链接，可能受来源平台限制。'), unavailable: t('帖子已失效或不可访问。'),
+  xhs_images_unavailable: t('未能从小红书分享页读取到可下载的图片或视频。请确认笔记可公开访问，重新复制分享链接后再试。'),
   invalid_link: t('请粘贴完整的分享链接。'), no_media: t('未发现可下载的图片、动图或视频，请尝试其他链接。'),
   too_large: t('素材超过 48 项或 190 MiB 上限。'), rate_limited: t('请求过于频繁，请稍后重试。'),
   busy: t('服务繁忙，请稍后重试。'), timeout: t('处理超时，请重试。'), network: t('网络连接失败，请重试。'),

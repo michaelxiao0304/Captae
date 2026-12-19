@@ -2,6 +2,16 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { createPage, tap, tick } = require('./harness.cjs')
 
+test('小红书无法识别素材时不猜测笔记类型或登录状态，也不展示可保存内容', () => {
+  const { page } = createPage()
+  page.render([{ id: 'note', state: 'failed', error: 'xhs_images_unavailable' }])
+  assert.match(page.data.failure, /小红书.*图片或视频.*分享链接/)
+  assert.doesNotMatch(page.data.failure, /登录|失效/)
+  assert.equal(page.data.entries.length, 0)
+  page.render([{ id: 'login', state: 'failed', error: 'need_login' }])
+  assert.equal(page.data.failure, '来源平台要求登录')
+})
+
 test('没有图片或视频时显示提示且不能准备或保存空任务', async () => {
   const { page } = createPage()
   let requested = false
