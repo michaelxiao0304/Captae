@@ -9,6 +9,12 @@ function labels() {
     free: t('当前免费使用'), paymentInfo: t('已发现可下载内容，支付后展示素材。'),
     title: t('多媒体助手'), placeholder: t('粘贴帖子分享链接或整段分享文案'),
     platforms: t('支持 B 站、X、Instagram、小红书、抖音、微博图片、Threads 和 TikTok'),
+    rights: t('请仅保存自己创作或已获授权的公开内容。'),
+    notice: t('微信用户标识用于登录和区分个人任务。提交时只发送链接，保存时才请求相册写入权限。'),
+    overseas: t('确认境外处理'),
+    transfer: t('本次链接、随机任务编号和素材将由新加坡的 AWS 服务器处理，用于读取和下载。任务和文件约 1 小时后过期。可通过页面底部的反馈入口联系我们。是否同意本次处理？'),
+    agree: t('同意处理'), feedback: t('问题与侵权反馈'), source: t('开源代码'),
+    unavailable: t('付费服务暂不可用，暂时无法读取新链接。'),
     link: t('分享链接'), clear: t('清空'), resolve: t('读取链接'), jobs: t('最近的任务'), refresh: t('刷新'),
     get: t('下载所选素材'), best: t('自动选择'), image: t('图片'), video: t('视频'),
     frame: t('视频首帧'), cover: t('视频封面'), loading: t('加载预览中'), noPreview: t('预览暂不可用'),
@@ -49,6 +55,12 @@ function message(code) {
     geo: t('内容有地区限制'), unavailable: t('帖子已失效或不可访问。'), interrupted: t('服务重启，请重新读取链接'),
     blocked: t('来源平台拒绝了请求'), timeout: t('读取超时，请重试'),
     not_found: t('任务已过期，请重新读取链接'), live: t('暂不支持正在直播的内容'),
+    privacy_denied: t('保存需要同意隐私保护指引。你可以查看指引后再次点击保存。'),
+    upgrade: t('请更新微信版本后重试。'),
+    storage_full: t('设备存储空间不足，请清理空间后再次保存。'),
+    expired: t('任务已过期，请重新读取链接'),
+    download_failed: t('文件下载失败，请重新选择素材后重试。'),
+    unauthorized: t('微信登录已过期，请刷新重试。'),
     network: t('网络连接失败，请重试'), busy: t('下载服务繁忙，请稍后再试'),
   }
   return names[code] || t('操作未完成，请稍后重试')
@@ -59,7 +71,7 @@ Page({
   data: {
     text: '', focus: false, jobs: [], current: null, entries: [], selectedCount: 0, imageCount: 0,
     qualities: [], quality: 0, qualityOpen: false, downloading: false, failure: '', syncError: '',
-    authenticated: false, charging: false, busy: false, error: '', saving: '', saved: false, denied: false,
+    authenticated: false, charging: false, paymentBlocked: false, busy: false, error: '', saving: '', saved: false, denied: false,
   },
   onLoad() {
     this.setData({ l: labels() })
@@ -73,6 +85,7 @@ Page({
   onShow() { this.visible = true; return this.refresh() },
   onHide() {
     this.visible = false
+    this.consentRequest = null
     this.version++
     this.lastShown = null
     this.autoImages = null
@@ -184,23 +197,47 @@ Page({
       const { jobs, billing } = await this.api.request('GET', '/jobs')
       if (!this.visible || version !== this.version) return
       this.render(jobs)
-      this.setData({ syncError: '', authenticated: true, ...(billing ? { charging: billing.enabled } : {}) })
+      this.setData({ syncError: '', authenticated: true, ...(billing ? {
+        charging: billing.enabled, paymentBlocked: billing.enabled && !billing.paymentReady,
+      } : {}) })
       if (jobs.some(j => pending.includes(j.state))) delay = 1500
       await this.savePendingImages()
     } catch (err) {
       if (err.retryable !== false && err.message !== 'missing_server') delay = 5000
-      if (this.visible && version === this.version) this.setData({ syncError: message(err.message) })
+      if (this.visible && version === this.version) this.setData({ syncError: message(err.message),
+        ...(['login_failed', 'unauthorized'].includes(err.message) ? { authenticated: false } : {}) })
     } finally {
       if (this.visible && version === this.version && delay) this.timer = setTimeout(() => this.refresh(), delay)
     }
   },
   async submit() {
-    if (!this.data.authenticated || !this.data.text.trim() || this.data.busy || this.data.saving || this.data.qualityOpen) return
+    if (!this.data.authenticated || this.data.paymentBlocked || this.data.busy || this.data.saving || this.data.qualityOpen) return
+    // Keep surrounding share text on the device. The API still validates and normalizes the URL.
+    const match = this.data.text.match(/https?:\/\/[^\s<>"【】「」，。！？、]+/)
+    if (!match) return this.setData({ error: message('invalid_link') })
     this.pendingRequest = this.pendingRequest || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
-    await this.action('/jobs', { text: this.data.text, requestId: this.pendingRequest })
+    await this.action('/jobs', { text: match[0], requestId: this.pendingRequest })
+  },
+  async createJob(data) {
+    // Leaving the page invalidates the prompt, but keeps the idempotency key for retries.
+    this.consentRequest = data.requestId
+    try {
+      return await this.api.request('POST', '/jobs', data)
+    } catch (err) {
+      if (err.message !== 'overseas_confirmation_required') throw err
+    }
+    const active = () => this.visible && this.consentRequest === data.requestId && this.pendingRequest === data.requestId
+    if (!active()) return
+    const l = this.data.l
+    const agreed = await new Promise((resolve, reject) => wx.showModal({
+      title: l.overseas, content: l.transfer, confirmText: l.agree, cancelText: l.cancel,
+      success: result => resolve(result.confirm), fail: () => reject(new Error('request_failed')),
+    }))
+    if (!agreed || !active()) return
+    return this.api.request('POST', '/jobs', { ...data, overseasConsent: true })
   },
   async pay() {
-    if (this.data.busy || this.data.current?.state !== 'payment_required') return
+    if (this.data.busy || this.data.paymentBlocked || this.data.current?.state !== 'payment_required') return
     this.setData({ busy: true, error: '' })
     try { await this.api.pay(this.currentId); await this.refresh() }
     catch (err) { this.setData({ error: message(err.message) }) }
@@ -245,8 +282,8 @@ Page({
   async action(path, data, images) {
     this.setData({ busy: true, error: '' })
     try {
-      const job = await this.api.request('POST', path, data)
-      if (this.unloaded) return
+      const job = path === '/jobs' ? await this.createJob(data) : await this.api.request('POST', path, data)
+      if (!job || this.unloaded) return
       this.version++
       if (images) {
         const memory = this.memory.get(job.id)
@@ -287,7 +324,10 @@ Page({
     const { saved } = this.memory.get(id)
     this.setData({ saving: this.data.l.saving, error: '', denied: false })
     try {
-      if (wx.requirePrivacyAuthorize) await new Promise((success, fail) => wx.requirePrivacyAuthorize({ success, fail }))
+      if (!wx.requirePrivacyAuthorize) throw new Error('upgrade')
+      await new Promise((success, reject) => wx.requirePrivacyAuthorize({
+        success, fail: () => reject(new Error('privacy_denied')),
+      }))
       for (const [i, item] of entries.entries()) {
         if (!this.visible || this.currentId !== id) break
         if (saved.has(item.n)) continue
@@ -302,5 +342,11 @@ Page({
       if (this.currentId === id) this.setData({ denied, error: denied ? this.data.l.settings : message(err.message) })
     } finally { if (!this.unloaded) this.setData({ saving: '' }) }
   },
-  privacy() { wx.openPrivacyContract({ fail: () => this.setData({ error: t('隐私保护指引暂不可用') }) }) },
+  settingsChanged(e) {
+    if (e.detail.authSetting?.['scope.writePhotosAlbum']) this.setData({ denied: false, error: '' })
+  },
+  privacy() {
+    if (!wx.openPrivacyContract) return this.setData({ error: message('upgrade') })
+    wx.openPrivacyContract({ fail: () => this.setData({ error: t('隐私保护指引暂不可用') }) })
+  },
 })

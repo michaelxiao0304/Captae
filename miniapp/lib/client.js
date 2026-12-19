@@ -15,21 +15,29 @@ function nativeFailure(method, result) {
     else if (/ssl|tls|certificat|hand[ -]?shake|-120[0-6]/i.test(detail)) code = 'tls_error'
     else if (/timeout|timed out/i.test(detail)) code = 'timeout'
   }
+  if (/no space|storage (?:limit|full)|disk full|quota exceeded|enospc/i.test(detail)) code = 'storage_full'
   return failure(code, detail)
+}
+
+function statusError(result) {
+  const fallback = { 401: 'unauthorized', 404: 'not_found', 410: 'expired', 429: 'rate_limited', 503: 'busy' }
+  return failure(result.data?.error || fallback[result.statusCode] || 'request_failed')
 }
 
 function createClient(wx, base, local) {
   let session = null
   function invoke(method, options = {}) {
-    return new Promise((resolve, reject) => wx[method]({
-      ...options, success: resolve, fail: result => reject(nativeFailure(method, result)),
-    }))
+    return new Promise((resolve, reject) => {
+      if (typeof wx[method] !== 'function') return reject(failure('upgrade'))
+      wx[method]({ ...options, success: resolve, fail: result => reject(nativeFailure(method, result)) })
+    })
   }
   function call(method, path, data, token) {
     return invoke('request', {
       url: base.replace(/\/$/, '') + '/v1' + path, method, data,
       header: token ? { Authorization: 'Bearer ' + token } : {},
     }).then(result => {
+      if ([401, 429, 502, 503, 504].includes(result.statusCode)) return result
       if (!result.data || typeof result.data !== 'object' || Array.isArray(result.data)) throw failure('invalid_response')
       return result
     })
@@ -42,7 +50,7 @@ function createClient(wx, base, local) {
     const code = local ? 'simulator' : (await invoke('login')).code
     if (!code) throw failure('login_failed')
     const res = await call('POST', '/session', { code })
-    if (res.statusCode !== 200) throw failure(res.data.error || 'login_failed')
+    if (res.statusCode !== 200) throw statusError(res)
     if (typeof res.data.token !== 'string' || !res.data.token) throw failure('invalid_response')
     return res.data.token
   }
@@ -58,7 +66,7 @@ function createClient(wx, base, local) {
       result = await send(await token())
     }
     if (result.statusCode < 200 || result.statusCode >= 300) {
-      throw failure((result.data && result.data.error) || 'request_failed')
+      throw statusError(result)
     }
     return result
   }

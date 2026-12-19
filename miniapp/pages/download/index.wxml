@@ -9,9 +9,11 @@
     </view>
     <textarea wx:if="{{!qualityOpen}}" class="share" maxlength="4096" value="{{text}}" focus="{{focus}}" bindblur="blur" bindinput="input" placeholder="{{l.placeholder}}" />
     <view wx:else class="share">{{text}}</view>
-    <text wx:if="{{authenticated}}" class="muted">{{l.loggedIn}} · {{charging ? l.fee : l.free}}</text>
+    <text class="muted">{{l.rights}}</text>
+    <text wx:if="{{paymentBlocked}}" class="error" role="alert">{{l.unavailable}}</text>
+    <text wx:elif="{{authenticated}}" class="muted">{{l.loggedIn}} · {{charging ? l.fee : l.free}}</text>
     <text wx:elif="{{!syncError}}" class="muted">{{l.loggingIn}}</text>
-    <button class="primary" hover-class="pressed" disabled="{{busy || !authenticated || !text || !!saving}}" bindtap="submit">{{l.resolve}}</button>
+    <button class="primary" hover-class="pressed" disabled="{{busy || !authenticated || !text || !!saving || paymentBlocked}}" bindtap="submit">{{l.resolve}}</button>
     <view wx:if="{{syncError}}" class="error" role="alert">{{syncError}}</view>
     <button wx:if="{{syncError}}" class="secondary" hover-class="pressed" bindtap="retry">{{l.retry}}</button>
   </view>
@@ -21,7 +23,7 @@
     <text wx:if="{{failure || current.title}}" class="{{failure ? 'error' : 'muted'}}">{{failure || current.label}}</text>
     <view wx:if="{{current.state === 'payment_required'}}">
       <text class="muted">{{l.paymentInfo}}</text>
-      <button class="primary" hover-class="pressed" disabled="{{busy}}" bindtap="pay">{{l.pay}}</button>
+      <button class="primary" hover-class="pressed" disabled="{{busy || paymentBlocked}}" bindtap="pay">{{l.pay}}</button>
       <button class="secondary" hover-class="pressed" disabled="{{busy}}" bindtap="checkPayment">{{l.checkPayment}}</button>
     </view>
     <block wx:elif="{{entries.length}}">
@@ -48,7 +50,7 @@
       <text wx:if="{{saving || saved}}" class="muted">{{saving || l.saved}}</text>
     </block>
     <view wx:if="{{error}}" class="error" role="alert">{{error}}</view>
-    <button wx:if="{{denied}}" class="secondary" hover-class="pressed" open-type="openSetting">{{l.settings}}</button>
+    <button wx:if="{{denied}}" class="secondary" hover-class="pressed" open-type="openSetting" bindopensetting="settingsChanged">{{l.settings}}</button>
   </view>
   <view class="row recent">
     <text class="heading">{{l.jobs}}</text>
@@ -60,7 +62,13 @@
     <text class="muted" wx:if="{{item.title}}">{{item.label}}</text>
   </button>
   <text class="muted limits">{{l.limits}}</text>
-  <button class="secondary privacy" hover-class="pressed" bindtap="privacy">{{l.privacy}}</button>
+  <text class="muted">{{l.notice}}</text>
+  <view class="actions support">
+    <button class="secondary" hover-class="pressed" bindtap="privacy">{{l.privacy}}</button>
+    <button class="secondary" hover-class="pressed" open-type="feedback">{{l.feedback}}</button>
+  </view>
+  <text class="muted">{{l.source}} · Captae · AGPL-3.0-or-later</text>
+  <text class="muted source" user-select="true">https://github.com/michaelxiao0304/Captae/tree/codex/wechat-miniapp</text>
 </view>
 <view wx:if="{{qualityOpen}}" class="overlay">
   <view class="backdrop" bindtap="cancelQuality" />
