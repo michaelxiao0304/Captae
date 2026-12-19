@@ -70,7 +70,7 @@ function fixture(job = album()) {
       return current
     },
     async preview(id, n) { previews.push([id, n]); return 'tmp://' + id + '/' + n },
-    async save(...args) { saved.push(args) },
+    async save(id, index, kind) { saved.push([id, index, kind]) },
   }
   const harness = createPage(api)
   harness.page.data.authenticated = true

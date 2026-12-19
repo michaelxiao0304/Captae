@@ -1,5 +1,5 @@
 {
-  "pages": ["pages/download/index"],
+  "pages": ["pages/download/index", "pages/about/index"],
   "window": { "navigationBarTitleText": "多媒体助手", "navigationBarBackgroundColor": "#f7f7f7", "navigationBarTextStyle": "black", "backgroundColor": "#f7f7f7" },
   "style": "v2",
   "lazyCodeLoading": "requiredComponents",

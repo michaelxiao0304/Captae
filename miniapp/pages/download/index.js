@@ -1,4 +1,5 @@
 const gallery = require('../../lib/gallery')
+const album = require('../../lib/album')
 const { t } = require('../../lib/i18n')
 
 function labels() {
@@ -11,9 +12,8 @@ function labels() {
     platforms: t('支持 B 站、X、Instagram、小红书、抖音、微博图片、Threads 和 TikTok'),
     rights: t('请仅保存自己创作或已获授权的公开内容。'),
     notice: t('微信用户标识用于登录和区分个人任务。提交时只发送链接，保存时才请求相册写入权限。'),
-    overseas: t('确认境外处理'),
-    transfer: t('本次链接、随机任务编号和素材将由新加坡的 AWS 服务器处理，用于读取和下载。任务和文件约 1 小时后过期。可通过页面底部的反馈入口联系我们。是否同意本次处理？'),
-    agree: t('同意处理'), feedback: t('问题与侵权反馈'), source: t('开源代码'),
+    transfer: t('本次链接、随机任务编号和素材由新加坡 AWS 处理，用于读取和下载，约 1 小时后过期。'),
+    agree: t('同意并读取链接'), feedback: t('问题与侵权反馈'), about: t('关于'),
     unavailable: t('付费服务暂不可用，暂时无法读取新链接。'),
     link: t('分享链接'), clear: t('清空'), resolve: t('读取链接'), jobs: t('最近的任务'), refresh: t('刷新'),
     get: t('下载所选素材'), best: t('自动选择'), image: t('图片'), video: t('视频'),
@@ -23,6 +23,7 @@ function labels() {
     ready: t('已下载 · 点击保存'), batch: t('批量保存图片'), saved: t('已保存到相册'),
     qualityTitle: t('选择下载清晰度'), quality: t('清晰度'), cancel: t('取消'), start: t('开始下载'),
     auto: t('当前视频仅支持自动选择清晰度。'), retry: t('重试'), settings: t('打开相册权限设置'),
+    systemSettings: t('打开手机设置'),
     privacy: t('隐私保护指引'), saving: t('正在保存'), limits: t('文件保留约 1 小时，每个任务最多 48 项、合计 190 MiB。'),
   }
 }
@@ -48,15 +49,21 @@ function message(code) {
     too_large: t('素材超过大小或数量上限'), rate_limited: t('请求过于频繁，请稍后再试'),
     missing_server: t('请先配置服务端地址'), login_failed: t('微信登录失败，请重试'),
     device_server_required: t('当前 IP 服务地址仅供电脑调试，手机端需配置 HTTPS 域名'),
-    domain_not_allowed: t('服务域名尚未在微信后台登记，请联系维护者'),
+    domain_not_allowed: t('微信未通过服务域名校验，请重新打开小程序或稍后重试。'),
     tls_error: t('服务器安全连接失败，请联系维护者检查 HTTPS 证书'),
     invalid_response: t('服务入口返回异常，请联系维护者检查域名接入'),
     wechat_unavailable: t('暂时无法连接微信服务，请稍后重试'),
-    request_failed: t('服务请求失败，请稍后重试'), save_failed: t('保存到相册失败，请重试'),
+    request_failed: t('服务请求失败，请稍后重试'),
+    save_failed: t('微信未能写入相册。请检查照片权限和剩余空间，重试未保存的素材。'),
+    album_file: t('微信无法读取该文件，请重新下载后保存。'),
+    album_denied: t('请在小程序设置中开启写入相册权限，再重试保存。'),
+    system_denied: t('请在手机设置中允许微信添加照片，再重试保存。'),
+    save_cancelled: t('已取消保存，未保存的素材可以重试。'),
     geo: t('内容有地区限制'), unavailable: t('帖子已失效或不可访问。'), interrupted: t('服务重启，请重新读取链接'),
     blocked: t('来源平台拒绝了请求'), timeout: t('读取超时，请重试'),
     not_found: t('任务已过期，请重新读取链接'), live: t('暂不支持正在直播的内容'),
     privacy_denied: t('保存需要同意隐私保护指引。你可以查看指引后再次点击保存。'),
+    privacy_missing: t('微信未开放相册写入，请联系维护者检查小程序隐私声明。'),
     upgrade: t('请更新微信版本后重试。'),
     storage_full: t('设备存储空间不足，请清理空间后再次保存。'),
     expired: t('任务已过期，请重新读取链接'),
@@ -67,12 +74,22 @@ function message(code) {
   return names[code] || t('操作未完成，请稍后重试')
 }
 const pending = ['probe_queued', 'probing', 'download_queued', 'downloading']
+const startupRetries = [600, 1600]
+
+// Only the first shared URL leaves the device. The server still decides the route.
+function shareLink(text) {
+  return text.match(/https?:\/\/[^\s<>"【】「」，。！？、]+/)?.[0] || ''
+}
+function usesAWS(link) {
+  return /^https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|threads\.(?:com|net)|(?:(?:vt|vm)\.)?tiktok\.com)\//i.test(link)
+}
 
 Page({
   data: {
-    text: '', focus: false, jobs: [], current: null, entries: [], selectedCount: 0, imageCount: 0,
+    text: '', overseas: false, focus: false, jobs: [], current: null, entries: [], selectedCount: 0, imageCount: 0,
     qualities: [], quality: 0, qualityOpen: false, downloading: false, failure: '', syncError: '',
-    authenticated: false, charging: false, paymentBlocked: false, busy: false, error: '', saving: '', saved: false, denied: false,
+    authenticated: false, charging: false, paymentBlocked: false, busy: false, error: '', saving: '', saved: false,
+    denied: false, systemDenied: false,
   },
   onLoad() {
     this.setData({ l: labels() })
@@ -86,18 +103,21 @@ Page({
   onShow() { this.visible = true; return this.refresh() },
   onHide() {
     this.visible = false
-    this.consentRequest = null
     this.version++
     this.lastShown = null
     this.autoImages = null
     clearTimeout(this.timer)
   },
   onUnload() { this.onHide(); this.unloaded = true },
-  input(e) { this.pendingRequest = null; this.setData({ text: e.detail.value }) },
+  input(e) {
+    const text = e.detail.value
+    this.pendingRequest = null
+    this.setData({ text, overseas: usesAWS(shareLink(text)) })
+  },
   blur() { this.setData({ focus: false }) },
   clearInput() {
     this.pendingRequest = null
-    this.setData({ text: '', focus: true, error: '' })
+    this.setData({ text: '', overseas: false, focus: true, error: '' })
   },
   selectJob(e) {
     const id = e.currentTarget.dataset.id
@@ -135,7 +155,7 @@ Page({
       saved: entries.length > 0 && entries.every(e => e.saved),
       qualities, qualityOpen, quality: qualityOpen && qualities[this.data.quality] ? this.data.quality : 0,
       failure: job?.error ? message(job.error) : '',
-      ...(changed ? { denied: false, error: '' } : {}),
+      ...(changed ? { denied: false, systemDenied: false, error: '' } : {}),
     })
     this.loadPreviews()
   },
@@ -190,10 +210,11 @@ Page({
     else selected.add(item.n)
     this.setData({ ['entries[' + index + '].selected']: !item.selected, selectedCount: selected.size })
   },
-  async refresh() {
+  async refresh(attempt = 0) {
     clearTimeout(this.timer)
     const version = ++this.version
     let delay = 0
+    let nextAttempt = 0
     try {
       const { jobs, billing } = await this.api.request('GET', '/jobs')
       if (!this.visible || version !== this.version) return
@@ -204,38 +225,38 @@ Page({
       if (jobs.some(j => pending.includes(j.state))) delay = 1500
       await this.savePendingImages()
     } catch (err) {
+      if (!this.visible || version !== this.version) return
+      // Only retry initial sign-in/list loading, never replay a write or payment.
+      if (!this.data.authenticated && err.message === 'domain_not_allowed' && startupRetries[attempt]) {
+        delay = startupRetries[attempt]
+        nextAttempt = attempt + 1
+        this.setData({ syncError: '' })
+        return
+      }
       if (err.retryable !== false && err.message !== 'missing_server') delay = 5000
-      if (this.visible && version === this.version) this.setData({ syncError: message(err.message),
+      this.setData({ syncError: message(err.message),
         ...(['login_failed', 'unauthorized'].includes(err.message) ? { authenticated: false } : {}) })
     } finally {
-      if (this.visible && version === this.version && delay) this.timer = setTimeout(() => this.refresh(), delay)
+      if (this.visible && version === this.version && delay) this.timer = setTimeout(() => this.refresh(nextAttempt), delay)
     }
   },
   async submit() {
-    if (!this.data.authenticated || this.data.paymentBlocked || this.data.busy || this.data.saving || this.data.qualityOpen) return
-    // Keep surrounding share text on the device. The API still validates and normalizes the URL.
-    const match = this.data.text.match(/https?:\/\/[^\s<>"【】「」，。！？、]+/)
-    if (!match) return this.setData({ error: message('invalid_link') })
+    if (!this.visible || !this.data.authenticated || this.data.paymentBlocked || this.data.busy || this.data.saving || this.data.qualityOpen) return
+    const text = shareLink(this.data.text)
+    if (!text) return this.setData({ error: message('invalid_link') })
     this.pendingRequest = this.pendingRequest || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
-    await this.action('/jobs', { text: match[0], requestId: this.pendingRequest })
+    const data = { text, requestId: this.pendingRequest }
+    if (this.data.overseas) data.overseasConsent = true
+    await this.action('/jobs', data)
   },
   async createJob(data) {
-    // Leaving the page invalidates the prompt, but keeps the idempotency key for retries.
-    this.consentRequest = data.requestId
     try {
       return await this.api.request('POST', '/jobs', data)
     } catch (err) {
-      if (err.message !== 'overseas_confirmation_required') throw err
+      // A new server route requires a fresh tap on the inline action.
+      if (err.message !== 'overseas_confirmation_required' || data.overseasConsent) throw err
+      if (this.visible && this.pendingRequest === data.requestId) this.setData({ overseas: true })
     }
-    const active = () => this.visible && this.consentRequest === data.requestId && this.pendingRequest === data.requestId
-    if (!active()) return
-    const l = this.data.l
-    const agreed = await new Promise((resolve, reject) => wx.showModal({
-      title: l.overseas, content: l.transfer, confirmText: l.agree, cancelText: l.cancel,
-      success: result => resolve(result.confirm), fail: () => reject(new Error('request_failed')),
-    }))
-    if (!agreed || !active()) return
-    return this.api.request('POST', '/jobs', { ...data, overseasConsent: true })
   },
   async pay() {
     if (this.data.busy || this.data.paymentBlocked || this.data.current?.state !== 'payment_required') return
@@ -292,7 +313,7 @@ Page({
       } else this.pendingRequest = null
       this.currentId = job.id
       this.autoImages = this.visible && images?.length ? new Set(images) : null
-      this.setData({ denied: false, qualityOpen: false })
+      this.setData({ denied: false, systemDenied: false, qualityOpen: false })
       this.render([job, ...Array.from(this.tasks.values()).filter(j => j.id !== job.id)])
       await this.refresh()
     } catch (err) { this.setData({ error: message(err.message) }) }
@@ -323,25 +344,39 @@ Page({
     if (!entries.length || this.data.saving) return
     const id = this.currentId
     const { saved } = this.memory.get(id)
-    this.setData({ saving: this.data.l.saving, error: '', denied: false })
+    this.setData({ saving: this.data.l.saving, error: '', denied: false, systemDenied: false })
     try {
-      if (!wx.requirePrivacyAuthorize) throw new Error('upgrade')
-      await new Promise((success, reject) => wx.requirePrivacyAuthorize({
-        success, fail: () => reject(new Error('privacy_denied')),
-      }))
-      for (const [i, item] of entries.entries()) {
-        if (!this.visible || this.currentId !== id) break
-        if (saved.has(item.n)) continue
-        this.setData({ saving: this.data.l.saving + ' ' + (i + 1) + '/' + entries.length })
-        await this.api.save(id, item.fileIndex, item.kind)
-        saved.add(item.n)
-        if (this.visible && this.currentId === id) this.markSaved(item.n)
-      }
+      await album.authorize(wx)
+      await this.writeFiles(id, entries, saved)
     } catch (err) {
-      const denied = /auth deny|auth denied|authorize:fail|permission denied/i.test(err.errMsg || '')
       this.autoImages = null
-      if (this.currentId === id) this.setData({ denied, error: denied ? this.data.l.settings : message(err.message) })
+      if (this.unloaded || this.currentId !== id) return
+      const code = album.reason(wx, err)
+      const detail = Number.isInteger(err.errno) ? ' (' + err.errno + ')' : ''
+      this.setData({ denied: code === 'album_denied', systemDenied: code === 'system_denied', error: message(code) + detail })
     } finally { if (!this.unloaded) this.setData({ saving: '' }) }
+  },
+  async writeFiles(id, entries, saved) {
+    let firstError
+    for (const [i, item] of entries.entries()) {
+      if (!this.visible || this.currentId !== id) break
+      if (saved.has(item.n)) continue
+      this.setData({ saving: this.data.l.saving + ' ' + (i + 1) + '/' + entries.length })
+      try {
+        await this.api.save(id, item.fileIndex, item.kind, item.mime)
+      } catch (error) {
+        if (!album.fileFailure(album.reason(wx, error))) throw error
+        firstError = firstError || error
+        continue
+      }
+      saved.add(item.n)
+      if (this.visible && this.currentId === id) this.markSaved(item.n)
+    }
+    if (firstError) throw firstError
+  },
+  openSystemSettings() {
+    if (!wx.openAppAuthorizeSetting) return this.setData({ error: message('system_denied') })
+    wx.openAppAuthorizeSetting({ fail: () => this.setData({ error: message('system_denied') }) })
   },
   settingsChanged(e) {
     if (e.detail.authSetting?.['scope.writePhotosAlbum']) this.setData({ denied: false, error: '' })

@@ -1,3 +1,5 @@
+const album = require('./album')
+
 function failure(code, errMsg = '') {
   const error = new Error(code)
   error.errMsg = errMsg
@@ -11,12 +13,15 @@ function nativeFailure(method, result) {
   if (method === 'requestPayment') code = /cancel/i.test(detail) ? 'payment_cancelled' : 'payment_failed'
   if (method === 'request' || method === 'downloadFile') {
     code = 'network'
-    if (/url not in domain list|domain.*not.*allowed/i.test(detail)) code = 'domain_not_allowed'
+    // NSURLErrorDomain also appears in ordinary iOS network failures.
+    if (/\burl not in domain list\b|\bdomain (?:is )?not allowed\b/i.test(detail)) code = 'domain_not_allowed'
     else if (/ssl|tls|certificat|hand[ -]?shake|-120[0-6]/i.test(detail)) code = 'tls_error'
     else if (/timeout|timed out/i.test(detail)) code = 'timeout'
   }
-  if (/no space|storage (?:limit|full)|disk full|quota exceeded|enospc/i.test(detail)) code = 'storage_full'
-  return failure(code, detail)
+  if (/no space|storage (?:limit|full)|disk full|quota exceeded|enospc|exceed.*file storage/i.test(detail)) code = 'storage_full'
+  const error = failure(code, detail)
+  if (Number.isInteger(result?.errno)) error.errno = result.errno
+  return error
 }
 
 function statusError(result) {
@@ -70,13 +75,15 @@ function createClient(wx, base, local) {
     }
     return result
   }
-  async function download(id, resource, index) {
+  async function download(id, resource, index, filePath) {
     const res = await authorized(t => invoke('downloadFile', {
       url: base.replace(/\/$/, '') + '/v1/jobs/' + id + '/' + resource + '/' + index,
       header: { Authorization: 'Bearer ' + t }, timeout: resource === 'previews' ? 25000 : 120000,
+      ...(filePath ? { filePath } : {}),
     }))
-    if (!res.tempFilePath) throw failure('invalid_response')
-    return res.tempFilePath
+    const localPath = res.filePath || res.tempFilePath
+    if (!localPath) throw failure('invalid_response')
+    return localPath
   }
   return {
     async request(method, path, data) {
@@ -93,10 +100,16 @@ function createClient(wx, base, local) {
       if (!result.paid) throw nativeError || failure('payment_pending')
     },
     preview(id, entry) { return download(id, 'previews', entry) },
-    async save(id, index, kind) {
+    async save(id, index, kind, mime) {
       if (kind !== 'image' && kind !== 'video') throw new Error('unsupported_media')
-      const filePath = await download(id, 'files', index)
-      await invoke(kind === 'image' ? 'saveImageToPhotosAlbum' : 'saveVideoToPhotosAlbum', { filePath })
+      const target = kind === 'image' ? album.imagePath(wx, mime) : undefined
+      try {
+        const filePath = await download(id, 'files', index, target)
+        if (kind === 'image') await album.writeImage(wx, invoke, filePath)
+        else await invoke('saveVideoToPhotosAlbum', { filePath })
+      } finally {
+        await album.removeImage(wx, target)
+      }
     },
   }
 }

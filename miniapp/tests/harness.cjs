@@ -8,13 +8,15 @@ function createPage(api = {}, native = {}) {
   const filename = path.resolve(__dirname, '../pages/download/index.js')
   const load = createRequire(filename)
   let page
+  let timer
   const scheduled = []
   const patches = []
   const wx = { setNavigationBarTitle() {}, requirePrivacyAuthorize({ success }) { success() }, ...native }
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
     wx, getApp: () => ({ api }), Page: value => { page = value },
     require: name => name === '../../lib/i18n' ? { t: key => key } : load(name),
-    clearTimeout() {}, setTimeout(fn, delay) { scheduled.push(delay) },
+    clearTimeout() { timer = null },
+    setTimeout(fn, delay) { scheduled.push(delay); timer = fn },
   }, { filename })
   page.setData = (changes, callback) => {
     patches.push(Object.keys(changes))
@@ -28,7 +30,7 @@ function createPage(api = {}, native = {}) {
   }
   page.onLoad()
   page.visible = true
-  return { page, patches, scheduled }
+  return { page, patches, scheduled, runTimer: () => timer?.() }
 }
 
 const tap = index => ({ currentTarget: { dataset: { index } } })

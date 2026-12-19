@@ -1,6 +1,9 @@
 <page-meta page-style="{{qualityOpen ? 'overflow: hidden;' : ''}}" />
 <view class="page">
-  <text class="title">{{l.title}}</text>
+  <view class="row">
+    <text class="title">{{l.title}}</text>
+    <navigator class="about" url="/pages/about/index">{{l.about}}</navigator>
+  </view>
   <text class="muted">{{l.platforms}}</text>
   <view class="panel">
     <view class="row">
@@ -13,7 +16,8 @@
     <text wx:if="{{paymentBlocked}}" class="error" role="alert">{{l.unavailable}}</text>
     <text wx:elif="{{authenticated}}" class="muted">{{l.loggedIn}} · {{charging ? l.fee : l.free}}</text>
     <text wx:elif="{{!syncError}}" class="muted">{{l.loggingIn}}</text>
-    <button class="primary" hover-class="pressed" disabled="{{busy || !authenticated || !text || !!saving || paymentBlocked}}" bindtap="submit">{{l.resolve}}</button>
+    <text wx:if="{{overseas}}" class="muted">{{l.transfer}}</text>
+    <button class="primary" hover-class="pressed" disabled="{{busy || !authenticated || !text || !!saving || paymentBlocked}}" bindtap="submit">{{overseas ? l.agree : l.resolve}}</button>
     <view wx:if="{{syncError}}" class="error" role="alert">{{syncError}}</view>
     <button wx:if="{{syncError}}" class="secondary" hover-class="pressed" bindtap="retry">{{l.retry}}</button>
   </view>
@@ -51,6 +55,7 @@
     </block>
     <view wx:if="{{error}}" class="error" role="alert">{{error}}</view>
     <button wx:if="{{denied}}" class="secondary" hover-class="pressed" open-type="openSetting" bindopensetting="settingsChanged">{{l.settings}}</button>
+    <button wx:if="{{systemDenied}}" class="secondary" hover-class="pressed" bindtap="openSystemSettings">{{l.systemSettings}}</button>
   </view>
   <view class="row recent">
     <text class="heading">{{l.jobs}}</text>
@@ -67,8 +72,6 @@
     <button class="secondary" hover-class="pressed" bindtap="privacy">{{l.privacy}}</button>
     <button class="secondary" hover-class="pressed" open-type="feedback">{{l.feedback}}</button>
   </view>
-  <text class="muted">{{l.source}} · Captae · AGPL-3.0-or-later</text>
-  <text class="muted source" user-select="true">https://github.com/michaelxiao0304/Captae/tree/codex/wechat-miniapp</text>
 </view>
 <view wx:if="{{qualityOpen}}" class="overlay">
   <view class="backdrop" bindtap="cancelQuality" />

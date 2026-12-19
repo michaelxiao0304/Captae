@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const vm = require('node:vm')
 const { createRequire } = require('node:module')
-const { createPage, tap, tick } = require('./harness.cjs')
+const { createPage, tap } = require('./harness.cjs')
 const { createClient } = require('../lib/client')
 
 const url = 'https://www.instagram.com/p/abc/?img_index=2'
@@ -39,56 +39,141 @@ test('未提供基础信息接口时界面仍可显示中文', () => {
   assert.equal(runModule('../lib/i18n').t('多媒体助手'), '多媒体助手')
 })
 
-function submission() {
-  const requests = []
-  let modal
-  const { page } = createPage({
-    async request(method, path, data) {
+function coldStart(failAt, times) {
+  const attempts = []
+  let logins = 0
+  const client = createClient({
+    login({ success }) { success({ code: 'code-' + ++logins }) },
+    request({ url, data, success, fail }) {
+      const session = url.endsWith('/session')
+      attempts.push(session ? data.code : 'jobs')
+      if (url.endsWith(failAt) && times-- > 0) return fail({ errMsg: 'request:fail url not in domain list' })
+      success({ statusCode: 200, data: session ? { token: 'test' } : { jobs: [] } })
+    },
+  }, 'https://techsync.cn', false)
+  return { ...createPage(client), attempts }
+}
+
+test('冷启动首次域名校验失败后自动恢复，登录重取凭据，任务列表复用已有登录', async () => {
+  for (const step of ['/session', '/jobs']) {
+    const { page, attempts, runTimer, scheduled } = coldStart(step, 1)
+    await page.onShow()
+    assert.equal(page.data.syncError, '')
+    assert.equal(page.data.authenticated, false)
+    assert.equal(scheduled.length, 1)
+    await runTimer()
+    assert.ok(page.data.authenticated)
+    assert.deepEqual(attempts, step === '/session' ? ['code-1', 'code-2', 'jobs'] : ['code-1', 'jobs', 'jobs'])
+    assert.equal(scheduled.length, 1)
+  }
+})
+
+test('持续校验失败时只重试两次，保留手动重试，进入后台取消重试', async () => {
+  const { page, attempts, runTimer, scheduled } = coldStart('/session', 3)
+  await page.onShow()
+  await runTimer()
+  await runTimer()
+  await runTimer()
+  assert.equal(attempts.length, 3)
+  assert.equal(scheduled.length, 2)
+  assert.match(page.data.syncError, /校验|访问/)
+  assert.doesNotMatch(page.data.syncError, /未登记|尚未/)
+  await page.retry()
+  assert.ok(page.data.authenticated)
+  const hidden = coldStart('/jobs', 1)
+  await hidden.page.onShow()
+  hidden.page.onHide()
+  await hidden.runTimer()
+  assert.equal(hidden.attempts.length, 2)
+  await hidden.page.onShow()
+  assert.ok(hidden.page.data.authenticated)
+})
+
+test('境外分享在点击前行内说明，点一次只发一次，不弹窗，不发送周围的文字', async () => {
+  for (const link of [url, 'https://www.threads.com/share/ABC', 'https://threads.net/t/a',
+    'https://x.com/abc/status/1', 'https://twitter.com/abc/status/2', 'https://vt.tiktok.com/abc/']) {
+    const requests = []
+    const { page } = createPage({ async request(method, path, data) {
       if (method === 'GET') return { jobs: [ready] }
       requests.push(data)
       if (!data.overseasConsent) throw new Error('overseas_confirmation_required')
       return ready
-    },
-  }, { showModal(opts) { modal = opts } })
-  page.data.authenticated = true
-  page.input({ detail: { value: '这里是私人文案 ' + url + '。复制后打开' } })
-  return { page, requests, getModal: () => modal }
-}
+    } }, { showModal() { assert.fail('unexpected modal') } })
+    page.data.authenticated = true
+    page.input({ detail: { value: '这里是私人文案 ' + link + '。复制后打开' } })
+    assert.equal(page.data.overseas, true)
+    assert.match(page.data.l.transfer, /新加坡/)
+    assert.equal(requests.length, 0)
+    await Promise.all([page.submit(), page.submit()])
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].text, link)
+    assert.equal(requests[0].overseasConsent, true)
+    assert.equal(page.data.current.id, 'one')
+    page.clearInput()
+    assert.equal(page.data.overseas, false)
+  }
+})
 
-test('只提交分享链接，确认境外处理前不自动重发，取消不会创建任务', async () => {
-  const { page, requests, getModal } = submission()
-  const pending = page.submit()
-  await tick()
-  assert.equal(requests.length, 1)
-  assert.equal(requests[0].text, url)
-  assert.match(getModal().content, /新加坡/)
+test('境内链接、伪装域名、清空和切后台不会得到境外确认', async () => {
+  const requests = []
+  const { page } = createPage({ async request(method, path, data) {
+    if (method === 'GET') return { jobs: [] }
+    requests.push(data)
+    return ready
+  } })
+  page.data.authenticated = true
+  for (const link of ['https://xhslink.cn/o/a', 'https://x.com.evil.example/', 'https://www.x.com@evil.example/',
+    'https://b23.tv/abc?to=https://instagram.com/']) {
+    page.input({ detail: { value: url } })
+    page.input({ detail: { value: link } })
+    assert.equal(page.data.overseas, false)
+    await page.submit()
+    assert.equal(requests.at(-1).overseasConsent, undefined)
+  }
+  page.input({ detail: { value: url } })
+  page.onHide()
   await page.submit()
-  getModal().success({ confirm: false })
-  await pending
+  assert.equal(requests.length, 4)
+})
+
+test('服务端要求确认新站点时只更新按钮，不自动授权重发', async () => {
+  const requests = []
+  const { page } = createPage({ async request(method, path, data) {
+    if (method === 'GET') return { jobs: [ready] }
+    requests.push(data)
+    if (!data.overseasConsent) throw new Error('overseas_confirmation_required')
+    return ready
+  } })
+  page.data.authenticated = true
+  page.input({ detail: { value: 'https://new.example/p/one' } })
+  await page.submit()
   assert.equal(requests.length, 1)
-  assert.equal(page.data.busy, false)
-  assert.equal(page.data.current, null)
+  assert.equal(requests[0].overseasConsent, undefined)
+  assert.ok(page.data.overseas)
+  await page.submit()
+  assert.equal(requests[1].overseasConsent, true)
+  assert.equal(requests[0].requestId, requests[1].requestId)
+})
+
+test('迟到的境外路由校验不改变新粘贴的境内链接', async () => {
+  let reject
+  const { page } = createPage({ request() { return new Promise((_, fail) => { reject = fail }) } })
+  page.data.authenticated = true
+  page.input({ detail: { value: 'https://new.example/post' } })
+  const submitted = page.submit()
+  page.input({ detail: { value: 'https://v.douyin.com/abc/' } })
+  reject(new Error('overseas_confirmation_required'))
+  await submitted
+  assert.equal(page.data.overseas, false)
   assert.equal(page.data.error, '')
 })
 
-test('确认仅限当前链接，切后台或更换输入后不沿用此前确认', async () => {
-  for (const action of ['confirm', 'edit', 'hide', 'return']) {
-    const { page, requests, getModal } = submission()
-    const pending = page.submit()
-    await tick()
-    if (action === 'edit') page.clearInput()
-    if (action === 'hide' || action === 'return') page.onHide()
-    if (action === 'return') await page.onShow()
-    getModal().success({ confirm: true })
-    await pending
-    assert.equal(requests.length, action === 'confirm' ? 2 : 1)
-    if (action === 'confirm') {
-      assert.equal(requests[1].overseasConsent, true)
-      assert.equal(requests[0].requestId, requests[1].requestId)
-      assert.equal(requests[0].text, requests[1].text)
-      assert.equal(page.data.current.id, 'one')
-    }
-  }
+test('下载首页不展示源码和仓库链接，关于页保留许可证及源码入口', () => {
+  const home = fs.readFileSync(require.resolve('../pages/download/index.wxml'), 'utf8')
+  assert.doesNotMatch(home, /github\.com|AGPL|l\.source/)
+  assert.match(home, /pages\/about\/index/)
+  assert.ok(require('../app.json').pages.includes('pages/about/index'))
+  assert.match(fs.readFileSync(require.resolve('../pages/about/index.wxml'), 'utf8'), /github\.com\/michaelxiao0304\/Captae/)
 })
 
 test('支付未配置时阻止提交，切回免费模式后恢复，空链接不发请求', async () => {

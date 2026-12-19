@@ -56,6 +56,7 @@ test('保留开发者工具 IP 调试和手机 HTTPS 域名请求', async () => 
 test('微信原生失败保留原因，并区分域名、证书、超时与登录错误', async () => {
   for (const [native, expected, retryable] of [
     ['request:fail url not in domain list', 'domain_not_allowed', false],
+    ['request:fail NSURLErrorDomain Code=-1009 Internet connection is not allowed.', 'network', true],
     ['request:fail ssl hand shake error', 'tls_error', false],
     ['request:fail -1202 The certificate for this server is invalid.', 'tls_error', false],
     ['request:fail timeout', 'timeout', true],
@@ -130,7 +131,8 @@ test('页面用到的每条中文都有英文词条，原生页面文件齐全',
   for (const page of app.pages) {
     const source = fs.readFileSync(path.join(root, page + '.js'), 'utf8')
     const markup = fs.readFileSync(path.join(root, page + '.wxml'), 'utf8')
-    assert.ok(markup.includes('bindtap='))
+    if (page === 'pages/download/index') assert.ok(markup.includes('bindtap='))
+    else assert.ok(markup.includes('user-select="true"'))
     for (const [, key] of source.matchAll(/\bt\('([^']+)'\)/g)) assert.ok(en[key], key)
   }
 })

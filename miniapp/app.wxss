@@ -14,7 +14,8 @@ page {
 .heading { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; }
 .muted, .state, .error, .fallback { color: #56565f; font-size: 14px; }
 .muted, .error { margin-top: 8px; }
-.source { margin-top: 2px; word-break: break-all; }
+.about { min-width: 44px; line-height: 44px; text-align: right; font-size: 14px; color: #56565f; }
+.source { word-break: break-all; }
 .error { color: #962f1b; }
 .panel { margin-top: 16px; padding: 16px; background: #fff; border: 1px solid #e3e3e8; border-radius: 20px; }
 .row { display: flex; align-items: center; justify-content: space-between; }

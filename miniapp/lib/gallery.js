@@ -38,7 +38,8 @@ function cards(job, memory, l) {
     return {
       n, kind, key: job.id + ':' + n, label: entry.title || type + ' ' + (n || 1),
       preview: preview || '', src: path || '', previewFailed: !preview || path === '',
-      ready, fileIndex: ready ? fileIndex : -1, pending, saved: ready && memory.saved.has(n),
+      ready, fileIndex: ready ? fileIndex : -1, mime: ready ? job.files[fileIndex].mime || '' : '',
+      pending, saved: ready && memory.saved.has(n),
       selected: !ready && !pending && memory.selected.has(n),
       failed: !ready && !pending && !!job.downloadErrors?.[n],
     }

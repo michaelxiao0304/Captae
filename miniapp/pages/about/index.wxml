@@ -1,0 +1,8 @@
+<view class="page">
+  <text class="title">{{title}}</text>
+  <view class="panel">
+    <text class="heading">{{source}}</text>
+    <text class="muted">Captae · AGPL-3.0-or-later</text>
+    <text class="muted source" user-select="true">https://github.com/michaelxiao0304/Captae/tree/codex/wechat-miniapp</text>
+  </view>
+</view>
