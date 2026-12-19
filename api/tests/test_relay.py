@@ -41,7 +41,70 @@ class Routing(unittest.TestCase):
         self.bob = call(self.app, "POST", "/session", {"code": "bob"})[1]["token"]
 
     def create(self, text, request="request-12345678"):
-        return call(self.app, "POST", "/jobs", {"text": text, "requestId": request}, self.alice)
+        return call(self.app, "POST", "/jobs", {"text": text, "requestId": request, "overseasConsent": True}, self.alice)
+
+    def test_miniapp_confirms_before_overseas_processing_and_creation(self):
+        body = {'text': '分享 https://www.instagram.com/p/abc/?ref=private', 'requestId': 'confirm-request'}
+        for value in [None, False, 1, 'true']:
+            data = {**body, 'overseasConsent': value} if value is not None else body
+            self.assertEqual(call(self.app, 'POST', '/jobs', data, self.alice),
+                             (409, {'error': 'overseas_confirmation_required'}))
+        self.assertEqual(self.store.list_jobs('alice'), [])
+        self.assertIsNone(self.store.claim('aws'))
+        confirmed = {**body, 'overseasConsent': True}
+        status, job = call(self.app, 'POST', '/jobs', confirmed, self.alice)
+        self.assertEqual(status, 202)
+        self.assertEqual(call(self.app, 'POST', '/jobs', confirmed, self.alice)[1]['id'], job['id'])
+        self.assertEqual(self.store.claim('aws')['url'], 'https://www.instagram.com/p/abc')
+        domestic = {'text': 'https://www.bilibili.com/opus/123', 'requestId': 'domestic-request'}
+        self.assertEqual(call(self.app, 'POST', '/jobs', domestic, self.alice)[0], 202)
+
+    def test_each_overseas_job_uses_a_distinct_alias_for_all_phases(self):
+        client = self.app.relay = unittest.mock.Mock()
+        relay = RelayWorker(self.store, client)
+        ids = set()
+        for i in range(2):
+            job = self.create('https://x.com/demo/status/123', 'private-request-' + str(i))[1]
+            path = '/jobs/' + job['id']
+            client.create.return_value = {'id': 'a' * 32, 'state': 'select', 'album': True,
+                                          'entries': [{'n': 1, 'kind': 'image', 'preview': 'image'}]}
+            relay.step()
+            alias = client.create.call_args.args[0]
+            self.assertNotIn('alice', alias)
+            self.assertNotIn(alias, json.dumps(self.store.list_jobs('alice')))
+            ids.add(alias)
+            client.preview.return_value = (self.store.root / 'missing.jpg', 'image/jpeg')
+            self.assertEqual(self.app.route({'PATH_INFO': '/v1' + path + '/previews/1', 'REQUEST_METHOD': 'GET',
+                                             'HTTP_AUTHORIZATION': 'Bearer ' + self.alice})[0], 200)
+            self.assertEqual(client.preview.call_args.args[0], alias)
+            self.assertEqual(call(self.app, 'POST', path + '/download', {'entries': [1]}, self.alice)[0], 202)
+            client.download.return_value = {**client.create.return_value, 'state': 'ready',
+                                            'files': [{'entry': 1, 'kind': 'image'}]}
+            relay.step()
+            self.assertEqual(client.download.call_args.args[0], alias)
+            env = {'PATH_INFO': '/v1' + path + '/files/0', 'REQUEST_METHOD': 'GET',
+                   'HTTP_AUTHORIZATION': 'Bearer ' + self.alice}
+            self.assertEqual(self.app.route(env)[0], 200)
+            self.assertEqual(client.file.call_args.args[0], alias)
+            self.assertEqual(call(self.app, 'GET', path + '/files/0', token=self.bob)[0], 404)
+        self.assertEqual(len(ids), 2)
+
+    def test_missing_payment_config_prevents_creating_unusable_miniapp_jobs(self):
+        self.store.billing.set_enabled(True)
+        self.assertEqual(self.create('https://www.bilibili.com/opus/123'), (503, {'error': 'payment_unavailable'}))
+        self.assertEqual(self.store.list_jobs('alice'), [])
+        self.app.payments = unittest.mock.Mock()
+        self.assertEqual(self.create('https://www.bilibili.com/opus/123')[0], 202)
+
+    def test_existing_remote_file_keeps_its_binding_after_upgrade(self):
+        job = self.create('https://x.com/demo/status/123')[1]
+        with self.store.connect() as db:
+            db.execute("UPDATE jobs SET relay_owner='', state='ready', remote_id=?, files=? WHERE id=?",
+                       ('b' * 32, json.dumps([{'entry': 1, 'kind': 'image'}]), job['id']))
+        self.app.relay = unittest.mock.Mock()
+        self.app.route({'PATH_INFO': '/v1/jobs/' + job['id'] + '/files/0', 'REQUEST_METHOD': 'GET',
+                        'HTTP_AUTHORIZATION': 'Bearer ' + self.alice})
+        self.app.relay.file.assert_called_once_with('alice', 'b' * 32, 0, None)
 
     def test_platforms_and_short_links_are_classified_before_network_access(self):
         for url in ["https://b23.tv/abc", "https://www.bilibili.com/video/BV17x411w7KC",

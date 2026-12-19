@@ -20,6 +20,11 @@ def backend_for_url(url):
                                "douyin.com", "v.douyin.com", "iesdouyin.com", "weibo.com"} else "aws"
 
 
+def remote_owner(job):
+    # Jobs created before the migration keep their original binding until expiry.
+    return job["relay_owner"] or job["owner"]
+
+
 def sign_owner(owner, key):
     payload = json.dumps({"owner": owner, "expires": int(time.time()) + 60}, separators=(",", ":")).encode()
     encoded = base64.urlsafe_b64encode(payload).decode().rstrip("=")
@@ -185,17 +190,19 @@ class RelayWorker:
         if not job:
             return False
         try:
+            owner = remote_owner(job)
             if job["state"] == "probe_queued":
-                remote = self.client.create(job["owner"], job["url"], "relay-" + job["id"]) if not job["remote_id"] else self.client.get(job["owner"], job["remote_id"])
+                remote = (self.client.get(owner, job["remote_id"]) if job["remote_id"] else
+                          self.client.create(owner, job["url"], "relay-" + job["id"]))
                 RelayClient.path(remote.get("id"))
                 self.store.update(job["id"], remote_id=remote["id"])
-                remote = self.wait(job["owner"], remote, "select", 480)
+                remote = self.wait(owner, remote, "select", 480)
             else:
-                remote = self.client.download(job['owner'], job['remote_id'], job['entry'], job['quality'], requested(job))
+                remote = self.client.download(owner, job['remote_id'], job['entry'], job['quality'], requested(job))
                 def progress(value):
                     self.store.update(job['id'], files=json.dumps(value.get('files', [])),
                                       download_errors=json.dumps(value.get('downloadErrors', {})))
-                remote = self.wait(job['owner'], remote, 'ready', 2400, progress)
+                remote = self.wait(owner, remote, 'ready', 2400, progress)
             choices = {key: remote[key] for key in ("entries", "qualities", "album") if key in remote}
             self.store.update(job["id"], state=remote["state"], title=remote.get("title", ""),
                               choices=json.dumps(choices), files=json.dumps(remote.get('files', [])), error=remote.get('error', ''),

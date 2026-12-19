@@ -92,7 +92,9 @@ class RelayHTTP(unittest.TestCase):
                         self.assertEqual(call(app, 'GET', path + '/files/2', token=alice), (200, b'\xff\xd8fixture-image'))
                         jobs.append(job["id"])
                     self.assertEqual(len(call(app, "GET", "/jobs", token=alice)[1]["jobs"]), 3)
-                    self.assertEqual(len(origin_store.list_jobs(owner)), 2)
+                    self.assertEqual(origin_store.list_jobs(owner), [])
+                    with origin_store.connect() as db:
+                        self.assertEqual(db.execute('SELECT count(DISTINCT owner) FROM jobs').fetchone()[0], 2)
                     self.assertEqual(call(Application(origin_store, lambda code: code), 'POST', '/session', {'code': 'any'})[0], 403)
                     if charged:
                         self.assertTrue(all(t['state'] == 'used' for t in store.billing.tokens()))

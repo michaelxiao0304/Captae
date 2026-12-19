@@ -19,7 +19,7 @@ from urllib.request import urlopen
 from wsgiref.simple_server import WSGIServer, make_server
 
 from worker import Engine, Failure, Worker, source_url
-from relay import RelayClient, RelayWorker, RemoteFile, backend_for_url, verify_owner
+from relay import RelayClient, RelayWorker, RemoteFile, backend_for_url, remote_owner, verify_owner
 from files import local_file
 from billing import Billing, AMOUNT, allowed, require_access
 from security import require_secure
@@ -48,7 +48,8 @@ class Store:
             db.execute("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL)")
             db.execute("BEGIN IMMEDIATE")
             columns = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
-            for name, default in (("backend", "local"), ("remote_id", ""), ("charge", "free"), ("download_entries", "[]"), ("download_errors", "{}")):
+            for name, default in (("backend", "local"), ("remote_id", ""), ("relay_owner", ""), ("charge", "free"),
+                                  ("download_entries", "[]"), ("download_errors", "{}")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")
 
@@ -82,7 +83,7 @@ class Store:
             raise Failure("unauthorized", 401)
         return row[0]
 
-    def create(self, owner, data):
+    def create(self, owner, data, *, payment_ready=True):
         url = source_url(data.get("text"))
         request = data.get("requestId")
         if not isinstance(request, str) or not re.fullmatch(r"[\w-]{8,80}", request, re.ASCII):
@@ -101,9 +102,18 @@ class Store:
             job = secrets.token_hex(16)
             now = int(time.time())
             backend = backend_for_url(url) if self.routing else "local"
+            alias = ""
+            if backend == "aws":
+                if not owner.startswith("web:") and data.get("overseasConsent") is not True:
+                    raise Failure("overseas_confirmation_required", 409)
+                # Keep membership, per-user limits and payment identity on this gateway.
+                alias = "job:" + secrets.token_hex(16)
             charge = self.billing.reserve(db, job, owner, data.get('accessToken'))
-            db.execute("INSERT INTO jobs(id,owner,request,url,state,created,expires,backend,charge) VALUES(?,?,?,?,'probe_queued',?,?,?,?)",
-                       (job, owner, request, url, now, now + TTL, backend, charge))
+            if charge == 'wechat' and not payment_ready:
+                raise Failure('payment_unavailable', 503)
+            db.execute("INSERT INTO jobs(id,owner,request,url,state,created,expires,backend,charge,relay_owner) "
+                       "VALUES(?,?,?,?,'probe_queued',?,?,?,?,?)",
+                       (job, owner, request, url, now, now + TTL, backend, charge, alias))
             return public_job(self.get(db, job, owner))
 
     @staticmethod
@@ -249,7 +259,7 @@ class Application:
         if path == "/v1/config" and method == "GET":
             return 200, self.billing_config()
         if path == "/v1/jobs" and method == "POST":
-            return 202, self.store.create(owner, self.body(env))
+            return 202, self.store.create(owner, self.body(env), payment_ready=bool(self.payments))
         if path == "/v1/jobs" and method == "GET":
             return 200, {"jobs": self.store.list_jobs(owner), "billing": self.billing_config()}
         match = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})(?:/(download|payment|payment-status|(?:files|previews)/([0-9]{1,3})))?", path)
@@ -275,7 +285,7 @@ class Application:
             if row['backend'] == 'aws':
                 if self.relay is None:
                     raise Failure('network', 503)
-                return 200, self.relay.preview(owner, row['remote_id'], int(index))
+                return 200, self.relay.preview(remote_owner(row), row['remote_id'], int(index))
             return 200, (self.store.root / job / f'preview-{int(index)}.jpg', 'image/jpeg')
         if method == "GET" and action and action.startswith("files/") and index is not None:
             files = json.loads(row["files"])
@@ -283,7 +293,7 @@ class Application:
                 if row["backend"] == "aws":
                     if self.relay is None:
                         raise Failure("network", 503)
-                    return 200, self.relay.file(owner, row["remote_id"], int(index), env.get('HTTP_RANGE'))
+                    return 200, self.relay.file(remote_owner(row), row["remote_id"], int(index), env.get('HTTP_RANGE'))
                 file = files[int(index)]
                 return 200, (self.store.root / job / file["name"], file["mime"])
         raise Failure("not_found", 404)
