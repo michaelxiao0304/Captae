@@ -3,6 +3,7 @@ export default {
   "清空分享链接": "Clear shared link",
   "小红书": "Xiaohongshu",
   "抖音": "Douyin",
+  "微博图片": "Weibo photos",
   "已下载": "Ready",
   "点击保存": "Save",
   "多媒体助手": "Multimedia Assistant",

@@ -28,7 +28,11 @@ def make_previews(info, entries, url, directory, run):
         if source.get('url'):
             candidates.append((source['url'], 'frame' if source.get('kind') == 'video' else 'image'))
         if isinstance(cover, str) and cover:
-            candidates.append((cover, 'cover'))
+            if site(url) == 'weibo.com':
+                # Weibo originals can exceed 30 MP. Decode a small copy first.
+                candidates.insert(0, (cover, 'image'))
+            else:
+                candidates.append((cover, 'cover'))
         original = directory / f'preview-source-{n}'
         target = directory / f'preview-{n}.jpg'
         for remote, kind in candidates:

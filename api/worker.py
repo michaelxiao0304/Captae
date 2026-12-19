@@ -28,9 +28,12 @@ POSTS = {
     "threads.com": r"/(?:@[A-Za-z0-9_.]+/post|t)/[A-Za-z0-9_-]+",
     "tiktok.com": r"/@[A-Za-z0-9_.-]+/(?:video|photo)/[0-9]+",
     "douyin.com": r"/(?:video|note)/[0-9]{1,20}",
+    "weibo.com": r"/(?:[0-9]{1,20}|detail|status)/(?:[0-9]{10,20}|[A-Za-z0-9]{8,12})",
     "xiaohongshu.com": r"/(?:explore|discovery/item|search_result|user/profile/[0-9a-fA-F]{24})/[0-9a-fA-F]{24}",
 }
-ALIASES = {"threads.net": "threads.com", "twitter.com": "x.com", "rednote.com": "xiaohongshu.com", "m.bilibili.com": "bilibili.com"}
+ALIASES = {"threads.net": "threads.com", "twitter.com": "x.com", "rednote.com": "xiaohongshu.com",
+           "m.bilibili.com": "bilibili.com", "m.weibo.cn": "weibo.com", "m.weibo.com": "weibo.com",
+           "weibo.cn": "weibo.com"}
 XHS_SHORT_PATH = r"/(?:[A-Za-z0-9]+/)?[A-Za-z0-9]+"
 SHORT = {"b23.tv": r"/[A-Za-z0-9]+", "xhslink.com": XHS_SHORT_PATH, "xhslink.cn": XHS_SHORT_PATH,
          "v.douyin.com": r"/[A-Za-z0-9_-]{1,128}",
@@ -67,7 +70,7 @@ def source_url(text):
     # Only preserve fields used to identify the media or its share permission.
     fields = {"bilibili.com": {"p"}, "xiaohongshu.com": {"xsec_token", "xsec_source"}}.get(host, set())
     query = [(k, v) for k, v in parse_qsl(u.query) if k in fields and len(v) <= 512]
-    return urlunsplit(("https", host if host == "x.com" else "www." + host, path, urlencode(query), ""))
+    return urlunsplit(("https", host if host in ("x.com", "weibo.com") else "www." + host, path, urlencode(query), ""))
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -150,7 +153,7 @@ def run_command(args, directory, env, timeout, error):
             try:
                 result = json.loads(payload)
                 code = result.get("code") or next((i["error"]["code"] for i in result.get("items", []) if i.get("error")), error)
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, AttributeError):
                 code = error
             raise Failure(code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code) else error)
         return payload
@@ -179,24 +182,38 @@ class Engine:
             raise Failure("download_failed")
         return result
 
+    @staticmethod
+    def gallery(url, directory):
+        tool = os.environ.get("GALLERY_DL_BIN", "gallery-dl")
+        if site(url) == "weibo.com":
+            # The directory record already contains the whole post. Avoid
+            # repeating that metadata for every URL in a long album.
+            options = ["--range", "1", "-o", "extractor.weibo.videos=false",
+                       "-o", "extractor.weibo.livephoto=false", "-o", "extractor.weibo.retweets=false"]
+        else:
+            options = ["--range", "1-49", "-o", "extractor.twitter.retweets=false", "-o", "extractor.instagram.videos=merged",
+                       "-o", "extractor.tiktok.audio=false", "-o", "extractor.tiktok.covers=false"]
+        raw = run_command([tool, "--config-ignore", "--no-input", "--retries", "1", *options, "-j", url],
+                          directory, {"PATH": os.environ["PATH"], "HOME": str(directory)}, 90, "unavailable")
+        return gallery_media(json.loads(raw), url)
+
     def probe(self, url, directory):
         platform = site(url)
         if platform == "douyin.com":
             return douyin_resolve(url)
         album = []
         detail_error = None
-        if platform in ("x.com", "instagram.com", "tiktok.com") or "/opus/" in url or "/read/cv" in url:
+        if platform in ("weibo.com", "x.com", "instagram.com", "tiktok.com") or "/opus/" in url or "/read/cv" in url:
             try:
-                tool = os.environ.get("GALLERY_DL_BIN", "gallery-dl")
-                raw = run_command([tool, "--config-ignore", "--no-input", "--retries", "1", "--range", "1-49",
-                                   "-o", "extractor.twitter.retweets=false", "-o", "extractor.instagram.videos=merged",
-                                   "-o", "extractor.tiktok.audio=false", "-o", "extractor.tiktok.covers=false", "-j", url],
-                                  directory, {"PATH": os.environ["PATH"], "HOME": str(directory)}, 90, "unavailable")
-                album = gallery_media(json.loads(raw), url)
+                album = self.gallery(url, directory)
             except Failure as err:
                 detail_error = err
             except FileNotFoundError:
-                pass
+                if platform == "weibo.com":
+                    raise Failure("unavailable") from None
+        if platform == "weibo.com" and not album:
+            # Never use a video or its cover as a substitute for Weibo photos.
+            raise detail_error or Failure("no_media")
         if not album:
             try:
                 album = public_album(url)
@@ -297,6 +314,8 @@ class Engine:
     def fetch_media(url, target, referer, remaining, deadline):
         size = 0
         with response(url, CDNS[site(referer)], referer) as stream, target.open('wb') as dest:
+            if site(referer) == "weibo.com" and urlsplit(stream.geturl()).path != urlsplit(url).path:
+                raise Failure("unsupported_media")
             while chunk := stream.read(256 * 1024):
                 if time.monotonic() >= deadline:
                     raise Failure('timeout')
@@ -339,7 +358,7 @@ class Engine:
                 name, mime = f"{n}.mp4", "video/mp4"
                 self.compatible_video(source, directory, directory / name)
             else:
-                name, mime = self.save_image(source, n, directory)
+                name, mime = self.save_image(source, n, directory, original_only=site(url) == "weibo.com")
             source.unlink(missing_ok=True)
             files.append({"name": name, "kind": item["kind"], "mime": mime})
         if not files or sum((directory / f["name"]).stat().st_size for f in files) > MAX_FILE:
@@ -347,7 +366,7 @@ class Engine:
         return files
 
     @staticmethod
-    def save_image(source, n, directory):
+    def save_image(source, n, directory, *, original_only=False):
         env = {"PATH": os.environ["PATH"], "HOME": str(directory)}
         allowed = "image2,jpeg_pipe,png_pipe,apng,webp_pipe,gif,heif,mov,avif"
         flags = ["-protocol_whitelist", "file,pipe", "-format_whitelist", allowed]
@@ -368,6 +387,8 @@ class Engine:
         elif codec == "mjpeg" and magic.startswith(bytes.fromhex("ffd8ff")):
             name, mime = f"{n}.jpg", "image/jpeg"
             source.rename(directory / name)
+        elif original_only:
+            raise Failure("unsupported_media")
         else:
             name, mime = f"{n}.jpg", "image/jpeg"
             run_command(["ffmpeg", "-nostdin", "-y", "-v", "error", *flags, "-i", str(source), "-frames:v", "1",

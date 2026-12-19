@@ -1,5 +1,5 @@
 module.exports = {
-  "支持 B 站、X、Instagram、小红书、抖音、Threads 和 TikTok": "Supports Bilibili, X, Instagram, Xiaohongshu, Douyin, Threads and TikTok",
+  "支持 B 站、X、Instagram、小红书、抖音、微博图片、Threads 和 TikTok": "Supports Bilibili, X, Instagram, Xiaohongshu, Douyin, Weibo photos, Threads and TikTok",
   "多媒体助手": "Multimedia Assistant",
   "粘贴帖子分享链接或整段分享文案": "Paste a post link or its share text",
   "读取链接": "Read link",

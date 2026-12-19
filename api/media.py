@@ -24,6 +24,7 @@ CDNS = {
     "threads.com": META_CDNS + THREADS_STICKER_CDNS,
     "tiktok.com": ("tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktok.com", "tiktokv.com"),
     "douyin.com": DOUYIN_IMAGES + DOUYIN_VIDEO,
+    "weibo.com": ("sinaimg.cn",),
     "bilibili.com": ("hdslb.com", "biliimg.com", "bilivideo.com", "bilivideo.cn"),
     "xiaohongshu.com": ("xhscdn.com", "rednotecdn.com", "xhscdn.net"),
 }
@@ -94,6 +95,40 @@ def asset(kind, url, thumbnail=None):
     return {"kind": kind, "url": url, **({'thumbnail': thumbnail} if isinstance(thumbnail, str) and thumbnail else {})}
 
 
+def weibo_original(pic):
+    # "original" and "large" can point at orj1080 and orj960, respectively.
+    # Only the /large/ file from "largest" is the full public image.
+    largest = pic.get("largest") if isinstance(pic, dict) else None
+    url = largest.get("url") if isinstance(largest, dict) else None
+    if not isinstance(url, str):
+        raise Failure("unsupported_media")
+    url = safe_remote(url, CDNS["weibo.com"])
+    if not re.fullmatch(r"/large/[^/]+\.(?:jpe?g|png|gif)", urlsplit(url).path, re.I):
+        raise Failure("unsupported_media")
+    preview = pic.get("bmiddle") or pic.get("thumbnail")
+    return asset("image", url, preview.get("url") if isinstance(preview, dict) else None)
+
+
+def weibo_media(status, ref):
+    author, post_id = ref[-2:]
+    if (status.get("ok") != 1 or "retweeted_status" in status or "ori_mid" in status
+            or post_id not in (str(status.get("idstr") or status.get("id")), status.get("mblogid"))
+            or (author.isdigit() and author != str((status.get("user") or {}).get("id")))):
+        raise Failure("unavailable")
+    mixed = status.get("mix_media_info")
+    if mixed:
+        photos = [item.get("data") for item in mixed["items"] if item.get("type") == "pic"]
+    else:
+        ids = status.get("pic_ids") or []
+        if str(status.get("pic_num", len(ids))) != str(len(ids)):
+            raise Failure("unavailable")
+        infos = status.get("pic_infos") or {}
+        photos = [infos.get(pid) for pid in ids]
+    if status.get("count", len(photos)) != len(photos):
+        raise Failure("unavailable")
+    return [weibo_original(pic) for pic in photos]
+
+
 def gallery_media(records, post):
     """gallery-dl -j messages: URL=3, Directory=2, Queue=6 (do not follow unrelated posts)."""
     out = []
@@ -109,6 +144,13 @@ def gallery_media(records, post):
             if "403" in error:
                 raise Failure("blocked")
             raise Failure("unavailable")
+        if site(post) == "weibo.com":
+            if len(record) == 2 and record[0] == 2:
+                try:
+                    return weibo_media(record[1], ref)
+                except (KeyError, TypeError, AttributeError):
+                    raise Failure("unavailable") from None
+            continue
         if len(record) != 3 or record[0] != 3:
             continue
         _, url, meta = record
