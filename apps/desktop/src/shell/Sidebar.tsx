@@ -4,6 +4,7 @@ import {
   AiBrain01Icon,
   Album02Icon,
   Download04Icon,
+  RssIcon,
   FileVideoIcon,
   Folder01Icon,
   Image01Icon,
@@ -23,6 +24,7 @@ import { shortcut } from "@/lib/os";
 import { go, useRoute, type Page } from "@/lib/route";
 import { isActive, useApp } from "@/lib/store";
 import { CaptaeLogo, Icon, MiniRing, type HugeIcon } from "@/parts";
+import { useSubsNew } from "@/pages/subs/store";
 import { Checklist } from "@/dialogs/Onboarding";
 import { downloadSniffed, openDialog } from "./actions";
 import { UpdateRow } from "./AppUpdate";
@@ -72,9 +74,12 @@ export function Sidebar({ onToggle }: { onToggle: () => void }) {
     };
   }, [jobs]);
 
+  // 订阅：还没处理的新视频有几个
+  const subsNew = useSubsNew();
   const nav: [Page, HugeIcon, string, number | ""][] = [
     ["downloads", Download04Icon, t("下载§侧栏、顶栏里的页面名（Downloads）"), open || ""],
     ["library", Album02Icon, t("素材库"), libraryCount || ""],
+    ["subs", RssIcon, t("订阅"), subsNew || ""],
     ["agent", AiBrain01Icon, t("AI 助手"), ""],
     ["extension", PuzzleIcon, t("浏览器插件"), ""],
   ];
