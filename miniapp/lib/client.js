@@ -20,6 +20,7 @@ function nativeFailure(method, result) {
   }
   if (/no space|storage (?:limit|full)|disk full|quota exceeded|enospc|exceed.*file storage/i.test(detail)) code = 'storage_full'
   const error = failure(code, detail)
+  error.method = method
   if (Number.isInteger(result?.errno)) error.errno = result.errno
   return error
 }

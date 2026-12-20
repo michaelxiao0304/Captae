@@ -89,7 +89,7 @@ test('持续校验失败时只重试两次，保留手动重试，进入后台�
   assert.ok(hidden.page.data.authenticated)
 })
 
-test('境外分享在点击前行内说明，点一次只发一次，不弹窗，不发送周围的文字', async () => {
+test('境外分享保留确认按钮，点一次只发一次，不弹窗，不发送周围的文字', async () => {
   for (const link of [url, 'https://www.threads.com/share/ABC', 'https://threads.net/t/a',
     'https://x.com/abc/status/1', 'https://twitter.com/abc/status/2', 'https://vt.tiktok.com/abc/']) {
     const requests = []
@@ -102,7 +102,7 @@ test('境外分享在点击前行内说明，点一次只发一次，不弹窗�
     page.data.authenticated = true
     page.input({ detail: { value: '这里是私人文案 ' + link + '。复制后打开' } })
     assert.equal(page.data.overseas, true)
-    assert.match(page.data.l.transfer, /新加坡/)
+    assert.equal(page.data.l.agree, '同意并读取链接')
     assert.equal(requests.length, 0)
     await Promise.all([page.submit(), page.submit()])
     assert.equal(requests.length, 1)
@@ -172,6 +172,10 @@ test('下载首页不展示源码和仓库链接，关于页保留许可证及�
   const home = fs.readFileSync(require.resolve('../pages/download/index.wxml'), 'utf8')
   assert.doesNotMatch(home, /github\.com|AGPL|l\.source/)
   assert.match(home, /pages\/about\/index/)
+  assert.doesNotMatch(home, /l\.(loggedIn|free|transfer)|AWS|新加坡/)
+  assert.match(home, /authenticated && charging/)
+  assert.match(home, /disabled="{{reading \|\| busy .*}}" bindtap="submit"/)
+  assert.match(fs.readFileSync(require.resolve('../pages/about/index.wxml'), 'utf8'), /{{transfer}}/)
   assert.ok(require('../app.json').pages.includes('pages/about/index'))
   assert.match(fs.readFileSync(require.resolve('../pages/about/index.wxml'), 'utf8'), /github\.com\/michaelxiao0304\/Captae/)
 })

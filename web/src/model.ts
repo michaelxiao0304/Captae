@@ -70,6 +70,20 @@ function update(next: Partial<State>) { state = { ...state, ...next }; listeners
 let timer: ReturnType<typeof setTimeout> | undefined, version = 0, syncing = false, resync = false, running = false
 let requestId = ''
 export const resetRequest = () => { requestId = '' }
+// A POST accepts a task, not its result. History selection is independent of this lock.
+let activeRead: { jobId: string } | undefined
+export function clearRead() {
+  resetRequest()
+  activeRead = undefined
+  update({ reading: false, error: '' })
+}
+function stillReading(jobs: Job[]) {
+  if (activeRead?.jobId) {
+    const job = jobs.find(j => j.id === activeRead?.jobId)
+    if (job?.state !== 'probe_queued' && job?.state !== 'probing') activeRead = undefined
+  }
+  return !!activeRead
+}
 export const setCurrent = (currentId: string) => update({ currentId })
 export async function refresh() {
   clearTimeout(timer)
@@ -81,10 +95,13 @@ export async function refresh() {
     const result = await api<{ jobs: Job[]; billing?: Billing }>('GET', '/jobs')
     if (before !== version) { resync = true; return }
     const jobs = result.jobs || []
-    update({ jobs, billing: result.billing || state.billing, error: '',
+    update({ jobs, billing: result.billing || state.billing, error: '', reading: stillReading(jobs),
       currentId: jobs.some(j => j.id === state.currentId) ? state.currentId : jobs[0]?.id || '' })
     if (jobs.some(j => pending.has(j.state))) delay = 1800
-  } catch (error) { update({ error: message(error) }); delay = 6000 }
+  } catch (error) {
+    if (before === version) update({ error: message(error) })
+    delay = 6000
+  }
   finally {
     syncing = false
     if (running && !document.hidden && (resync || delay)) timer = setTimeout(refresh, resync ? 0 : delay)
@@ -101,15 +118,23 @@ export function start() {
 }
 export async function read(text: string, token: string) {
   if (state.reading || !text.trim()) return
+  const attempt = { jobId: '' }
+  activeRead = attempt
   update({ reading: true, error: '' })
-  requestId ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
   try {
+    requestId ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
     const job = await api<Job>('POST', '/jobs', { text, requestId, accessToken: token.trim() })
+    if (activeRead !== attempt) return
     version++; requestId = ''
-    update({ currentId: job.id, jobs: [job, ...state.jobs.filter(j => j.id !== job.id)] })
+    attempt.jobId = job.id
+    update({ currentId: job.id, reading: stillReading([job]), jobs: [job, ...state.jobs.filter(j => j.id !== job.id)] })
     await refresh()
-  } catch (error) { update({ error: message(error) }); throw error }
-  finally { update({ reading: false }) }
+  } catch (error) {
+    if (activeRead !== attempt) return
+    activeRead = undefined
+    update({ reading: false, error: message(error) })
+    throw error
+  }
 }
 export async function prepare(job: Job, entries: number[], quality: string) {
   if (state.preparing) return false

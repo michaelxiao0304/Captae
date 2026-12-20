@@ -165,3 +165,36 @@ test('下载失败清理指定路径，不把服务器错误当作已保存', as
   assert.equal(saved.length, 0)
   assert.equal(page.data.imageCount, 4)
 })
+
+test('隐私声明缺失保留微信 112 和失败步骤，不误判用户拒绝，配置修复后可续存', async () => {
+  let declared = false
+  const { page, events, saved } = album({
+    authorize({ success, fail }) {
+      if (declared) success()
+      else fail({ errno: 112, errMsg: 'authorize:fail api scope is not declared in the privacy agreement' })
+    },
+  })
+  await page.saveImages()
+  assert.match(page.data.error, /相册（仅写入）/)
+  assert.match(page.data.error, /112/)
+  assert.match(page.data.error, /authorize/)
+  assert.equal(page.data.denied, false)
+  assert.deepEqual(events, ['privacy'])
+  assert.equal(page.data.imageCount, 4)
+  declared = true
+  await page.saveImages()
+  assert.equal(saved.length, 4)
+})
+
+test('微信仅返回 112 也识别为缺少声明，停止整批且不换接口重试', async () => {
+  let calls = 0
+  const { page } = album({
+    saveImageToPhotosAlbum({ fail }) { calls++; fail({ errno: 112, errMsg: 'saveImageToPhotosAlbum:fail' }) },
+    saveMediaToPhotosAlbum() { assert.fail('must not retry') },
+  })
+  await page.saveImages()
+  assert.equal(calls, 1)
+  assert.equal(page.data.imageCount, 4)
+  assert.match(page.data.error, /相册（仅写入）/)
+  assert.match(page.data.error, /112/)
+})

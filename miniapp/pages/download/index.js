@@ -5,14 +5,13 @@ const { t } = require('../../lib/i18n')
 function labels() {
   return {
     pay: t('支付 ¥0.50 并查看内容'), checkPayment: t('已付款？查询结果'),
-    loggingIn: t('正在微信自动登录'), loggedIn: t('已通过微信登录'),
+    loggingIn: t('正在微信自动登录'),
     fee: t('确认有素材后需支付 ¥0.50，与是否下载无关；无素材不收费。'),
-    free: t('当前免费使用'), paymentInfo: t('已发现可下载内容，支付后展示素材。'),
+    paymentInfo: t('已发现可下载内容，支付后展示素材。'),
     title: t('多媒体助手'), placeholder: t('粘贴帖子分享链接或整段分享文案'),
     platforms: t('支持 B 站、X、Instagram、小红书、抖音、微博图片、Threads 和 TikTok'),
     rights: t('请仅保存自己创作或已获授权的公开内容。'),
     notice: t('微信用户标识用于登录和区分个人任务。提交时只发送链接，保存时才请求相册写入权限。'),
-    transfer: t('本次链接、随机任务编号和素材由新加坡 AWS 处理，用于读取和下载，约 1 小时后过期。'),
     agree: t('同意并读取链接'), feedback: t('问题与侵权反馈'), about: t('关于'),
     unavailable: t('付费服务暂不可用，暂时无法读取新链接。'),
     link: t('分享链接'), clear: t('清空'), resolve: t('读取链接'), jobs: t('最近的任务'), refresh: t('刷新'),
@@ -63,7 +62,7 @@ function message(code) {
     blocked: t('来源平台拒绝了请求'), timeout: t('读取超时，请重试'),
     not_found: t('任务已过期，请重新读取链接'), live: t('暂不支持正在直播的内容'),
     privacy_denied: t('保存需要同意隐私保护指引。你可以查看指引后再次点击保存。'),
-    privacy_missing: t('微信未开放相册写入，请联系维护者检查小程序隐私声明。'),
+    privacy_missing: t('小程序隐私声明缺少「相册（仅写入）」权限，请联系维护者配置后再保存。'),
     upgrade: t('请更新微信版本后重试。'),
     storage_full: t('设备存储空间不足，请清理空间后再次保存。'),
     expired: t('任务已过期，请重新读取链接'),
@@ -89,7 +88,7 @@ Page({
     text: '', overseas: false, focus: false, jobs: [], current: null, entries: [], selectedCount: 0, imageCount: 0,
     qualities: [], quality: 0, qualityOpen: false, downloading: false, failure: '', syncError: '',
     authenticated: false, charging: false, paymentBlocked: false, busy: false, error: '', saving: '', saved: false,
-    denied: false, systemDenied: false,
+    denied: false, systemDenied: false, reading: false,
   },
   onLoad() {
     this.setData({ l: labels() })
@@ -112,12 +111,21 @@ Page({
   input(e) {
     const text = e.detail.value
     this.pendingRequest = null
+    if (!text.trim()) this.releaseRead()
     this.setData({ text, overseas: usesAWS(shareLink(text)) })
   },
   blur() { this.setData({ focus: false }) },
   clearInput() {
     this.pendingRequest = null
+    this.releaseRead()
     this.setData({ text: '', overseas: false, focus: true, error: '' })
+  },
+  releaseRead() {
+    if (!this.readAttempt) return
+    // Only the creation POST owns busy. A later download or payment can own it instead.
+    const creating = !this.readAttempt.id
+    this.readAttempt = null
+    this.setData({ reading: false, ...(creating ? { busy: false } : {}) })
   },
   selectJob(e) {
     const id = e.currentTarget.dataset.id
@@ -127,6 +135,10 @@ Page({
   render(jobs) {
     const list = jobs.map(gallery.displayJob)
     this.tasks = new Map(list.map(job => [job.id, job]))
+    if (this.readAttempt?.id) {
+      const state = this.tasks.get(this.readAttempt.id)?.state
+      if (state !== 'probe_queued' && state !== 'probing') this.releaseRead()
+    }
     for (const id of this.memory.keys()) if (!this.tasks.has(id)) this.memory.delete(id)
     // Keep the history small. Previews and file receipts belong to the active gallery only.
     this.setData({ jobs: list.map(job => ({
@@ -241,21 +253,29 @@ Page({
     }
   },
   async submit() {
-    if (!this.visible || !this.data.authenticated || this.data.paymentBlocked || this.data.busy || this.data.saving || this.data.qualityOpen) return
+    if (this.readAttempt || !this.visible || !this.data.authenticated || this.data.paymentBlocked || this.data.busy || this.data.saving || this.data.qualityOpen) return
     const text = shareLink(this.data.text)
     if (!text) return this.setData({ error: message('invalid_link') })
     this.pendingRequest = this.pendingRequest || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
     const data = { text, requestId: this.pendingRequest }
     if (this.data.overseas) data.overseasConsent = true
-    await this.action('/jobs', data)
-  },
-  async createJob(data) {
+    const attempt = {}
+    this.readAttempt = attempt
+    this.setData({ busy: true, reading: true, error: '' })
     try {
-      return await this.api.request('POST', '/jobs', data)
+      const job = await this.api.request('POST', '/jobs', data)
+      if (this.unloaded || this.readAttempt !== attempt) return
+      this.pendingRequest = null
+      attempt.id = job.id
+      this.setData({ busy: false })
+      await this.acceptJob(job)
     } catch (err) {
+      if (this.unloaded || this.readAttempt !== attempt) return
+      this.releaseRead()
       // A new server route requires a fresh tap on the inline action.
-      if (err.message !== 'overseas_confirmation_required' || data.overseasConsent) throw err
-      if (this.visible && this.pendingRequest === data.requestId) this.setData({ overseas: true })
+      if (err.message === 'overseas_confirmation_required' && !data.overseasConsent) {
+        if (this.visible && this.pendingRequest === data.requestId) this.setData({ overseas: true })
+      } else this.setData({ error: message(err.message) })
     }
   },
   async pay() {
@@ -295,29 +315,27 @@ Page({
     this.cancelQuality()
     return this.download(this.data.entries.filter(e => e.selected), quality)
   },
-  download(selected, quality) {
+  async download(selected, quality) {
     if (!selected.length || this.data.busy || this.data.saving || this.data.downloading) return
     const entries = selected.map(e => e.n)
     const images = selected.filter(e => e.kind === 'image').map(e => e.n)
-    return this.action('/jobs/' + this.currentId + '/download', { entries, quality }, images)
-  },
-  async action(path, data, images) {
     this.setData({ busy: true, error: '' })
     try {
-      const job = path === '/jobs' ? await this.createJob(data) : await this.api.request('POST', path, data)
-      if (!job || this.unloaded) return
-      this.version++
-      if (images) {
-        const memory = this.memory.get(job.id)
-        for (const n of data.entries) memory?.selected.delete(n)
-      } else this.pendingRequest = null
-      this.currentId = job.id
-      this.autoImages = this.visible && images?.length ? new Set(images) : null
-      this.setData({ denied: false, systemDenied: false, qualityOpen: false })
-      this.render([job, ...Array.from(this.tasks.values()).filter(j => j.id !== job.id)])
-      await this.refresh()
+      const job = await this.api.request('POST', '/jobs/' + this.currentId + '/download', { entries, quality })
+      if (this.unloaded) return
+      const memory = this.memory.get(job.id)
+      for (const n of entries) memory?.selected.delete(n)
+      await this.acceptJob(job, images)
     } catch (err) { this.setData({ error: message(err.message) }) }
     finally { if (!this.unloaded) this.setData({ busy: false }) }
+  },
+  async acceptJob(job, images) {
+    this.version++
+    this.currentId = job.id
+    this.autoImages = this.visible && images?.length ? new Set(images) : null
+    this.setData({ denied: false, systemDenied: false, qualityOpen: false })
+    this.render([job, ...Array.from(this.tasks.values()).filter(j => j.id !== job.id)])
+    await this.refresh()
   },
   saveImages() {
     if (this.data.busy || this.data.downloading || this.data.qualityOpen) return
@@ -352,7 +370,10 @@ Page({
       this.autoImages = null
       if (this.unloaded || this.currentId !== id) return
       const code = album.reason(wx, err)
-      const detail = Number.isInteger(err.errno) ? ' (' + err.errno + ')' : ''
+      const diagnostics = []
+      if (code === 'privacy_missing' && err.method) diagnostics.push(err.method)
+      if (Number.isInteger(err.errno)) diagnostics.push(err.errno)
+      const detail = diagnostics.length ? ' (' + diagnostics.join(' · ') + ')' : ''
       this.setData({ denied: code === 'album_denied', systemDenied: code === 'system_denied', error: message(code) + detail })
     } finally { if (!this.unloaded) this.setData({ saving: '' }) }
   },

@@ -13,6 +13,11 @@ export function App() {
   const state = useSyncExternalStore(model.subscribe, model.snapshot)
   const [text, setText] = useState(''), [token, setToken] = useState('')
   const shareInput = useRef<HTMLInputElement>(null)
+  function changeLink(value: string) {
+    setText(value)
+    if (value.trim()) model.resetRequest()
+    else model.clearRead()
+  }
   const [selections, setSelections] = useState<Record<string, number[]>>({})
   const [modal, setModalState] = useState<(Modal & { instance: number }) | null>(null)
   const modalSequence = useRef(0)
@@ -68,11 +73,11 @@ export function App() {
       void model.read(text, token).catch(() => {})
     }}>
       <div className="share-input-row">
-        <TextField ref={shareInput} id="share" label={t('分享链接')} value={text} onValueChange={value => { setText(value); model.resetRequest() }}
+        <TextField ref={shareInput} id="share" label={t('分享链接')} value={text} onValueChange={changeLink}
           clearable={false} placeholder={t('粘贴链接，或包含链接的完整分享文案')}
           maxLength={4096} required inputMode="url" autoCapitalize="off" spellCheck={false} />
         <Button type="button" aria-label={t('清空分享链接')} disabled={!text} onClick={() => {
-          setText(''); model.resetRequest(); shareInput.current?.focus({ preventScroll: true })
+          changeLink(''); shareInput.current?.focus({ preventScroll: true })
         }}>{t('清空')}</Button>
       </div>
       {state.billing.enabled && <div id="token-field" className="form-field">
@@ -80,7 +85,7 @@ export function App() {
           onValueChange={value => { setToken(value); model.resetRequest() }} />
         <small>{t('请向提供方获取 token。首次提交绑定此浏览器；读取出素材即消耗，与是否下载无关，无素材不消耗。')}</small></div>}
       <div className="composer-bottom"><small>{t('可读取公开帖子，受限内容以平台返回结果为准。')}</small>
-        <Button id="read" primary type="submit" disabled={state.reading}>{t('读取链接')}</Button></div>
+        <Button id="read" primary type="submit" disabled={state.reading} aria-busy={state.reading}>{t('读取链接')}</Button></div>
     </form>
     {state.error && <p id="error" className="error" role="alert">{state.error}</p>}
     <div className="workspace"><Panel className="result"><div id="result" data-job-id={job?.id}>

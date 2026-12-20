@@ -289,3 +289,80 @@ test('手动保存旧视频时新一批图片就绪，等待相册空闲后自�
   await saving
   assert.deepEqual(saved, [['album', 0, 'video'], ['album', 1, 'image']])
 })
+
+test('读取锁跟随提交的任务，轮询、切换历史和回到前台都不能重复提交，解析完成后解锁', async () => {
+  let posts = 0
+  const previous = { id: 'previous', state: 'downloading' }
+  const job = { id: 'active', state: 'probe_queued' }
+  const { page, runTimer } = createPage({ async request(method) {
+    if (method === 'GET') return { jobs: [{ ...job }, previous] }
+    posts++
+    return { ...job }
+  } })
+  page.data.authenticated = true
+  page.input({ detail: { value: 'https://www.threads.com/share/demo' } })
+  await page.submit()
+  assert.equal(page.data.reading, true)
+  page.selectJob({ currentTarget: { dataset: { id: 'previous' } } })
+  job.state = 'probing'
+  await runTimer()
+  page.onHide()
+  await page.onShow()
+  await page.submit()
+  assert.equal(posts, 1)
+  assert.ok(page.data.reading)
+  job.state = 'payment_required'
+  await runTimer()
+  assert.equal(page.data.reading, false)
+  await page.submit()
+  assert.equal(posts, 2)
+})
+
+test('清空后可立即读新链接，旧请求迟到或失败不会解除新锁、覆盖新任务', async () => {
+  for (const late of ['success', 'failure']) {
+    let resolveOld, rejectOld, posts = 0
+    const current = { id: 'new', state: 'probing' }
+    const { page } = createPage({ async request(method) {
+      if (method === 'GET') return { jobs: [current] }
+      if (++posts === 1) return new Promise((resolve, reject) => { resolveOld = resolve; rejectOld = reject })
+      return current
+    } })
+    page.data.authenticated = true
+    page.input({ detail: { value: 'https://x.com/a/status/1' } })
+    const first = page.submit()
+    page.clearInput()
+    assert.equal(page.data.busy, false)
+    assert.equal(page.data.reading, false)
+    page.input({ detail: { value: 'https://x.com/a/status/2' } })
+    await page.submit()
+    if (late === 'success') resolveOld({ id: 'old', state: 'failed' })
+    else rejectOld(new Error('timeout'))
+    await first
+    assert.equal(page.data.current.id, 'new')
+    assert.equal(page.data.reading, true)
+    assert.equal(page.data.error, '')
+    page.input({ detail: { value: '' } })
+    assert.equal(page.data.reading, false)
+  }
+})
+
+test('创建失败能重试，复用请求号；解析失败或过期后解锁', async () => {
+  const ids = []
+  const job = { id: 'active', state: 'probing' }
+  const { page, runTimer } = createPage({ async request(method, path, body) {
+    if (method === 'GET') return { jobs: [job] }
+    ids.push(body.requestId)
+    if (ids.length === 1) throw new Error('timeout')
+    return job
+  } })
+  page.data.authenticated = true
+  page.input({ detail: { value: 'https://x.com/a/status/1' } })
+  await page.submit()
+  assert.equal(page.data.reading, false)
+  await page.submit()
+  assert.equal(ids[0], ids[1])
+  assert.equal(page.data.reading, true)
+  job.state = 'failed'
+  await runTimer()
+  assert.equal(page.data.reading, false)
+})

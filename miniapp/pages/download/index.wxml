@@ -14,10 +14,9 @@
     <view wx:else class="share">{{text}}</view>
     <text class="muted">{{l.rights}}</text>
     <text wx:if="{{paymentBlocked}}" class="error" role="alert">{{l.unavailable}}</text>
-    <text wx:elif="{{authenticated}}" class="muted">{{l.loggedIn}} · {{charging ? l.fee : l.free}}</text>
-    <text wx:elif="{{!syncError}}" class="muted">{{l.loggingIn}}</text>
-    <text wx:if="{{overseas}}" class="muted">{{l.transfer}}</text>
-    <button class="primary" hover-class="pressed" disabled="{{busy || !authenticated || !text || !!saving || paymentBlocked}}" bindtap="submit">{{overseas ? l.agree : l.resolve}}</button>
+    <text wx:elif="{{authenticated && charging}}" class="muted">{{l.fee}}</text>
+    <text wx:elif="{{!authenticated && !syncError}}" class="muted">{{l.loggingIn}}</text>
+    <button class="primary" hover-class="pressed" disabled="{{reading || busy || !authenticated || !!saving || paymentBlocked}}" bindtap="submit">{{overseas ? l.agree : l.resolve}}</button>
     <view wx:if="{{syncError}}" class="error" role="alert">{{syncError}}</view>
     <button wx:if="{{syncError}}" class="secondary" hover-class="pressed" bindtap="retry">{{l.retry}}</button>
   </view>

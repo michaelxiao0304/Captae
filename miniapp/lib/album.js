@@ -23,8 +23,9 @@ function systemDenied(wx) {
   catch (_) { return false }
 }
 
-function permissionIssue(wx, detail, fallback) {
-  if (/declared.*privacy|privacy.*not declared|隐私.*未声明/i.test(detail)) return 'privacy_missing'
+function permissionIssue(wx, error, fallback) {
+  const detail = error?.errMsg || error?.message || ''
+  if (error?.errno === 112 || /(?:not|needs? to be) declared.*privacy|privacy.*not declared|未声明.*隐私|隐私.*未声明/i.test(detail)) return 'privacy_missing'
   if (fallback === 'privacy_denied' || /privacy|隐私/i.test(detail)) return 'privacy_denied'
   if (/system (?:deny|denied|permission)|系统.*权限/i.test(detail) || systemDenied(wx)) return 'system_denied'
   if (/cancel|取消/i.test(detail)) return 'save_cancelled'
@@ -35,7 +36,7 @@ function permissionIssue(wx, detail, fallback) {
 function reason(wx, err) {
   if (err.message !== 'save_failed') return err.message
   const detail = err.errMsg || ''
-  const issue = permissionIssue(wx, detail)
+  const issue = permissionIssue(wx, err)
   if (issue) return issue
   if (/invalid (?:file|image)|file (?:not found|type|format)|no such file|decode/i.test(detail)) return 'album_file'
   return 'save_failed'
@@ -45,7 +46,12 @@ async function authorize(wx) {
   if (!wx.requirePrivacyAuthorize) throw new Error('upgrade')
   function request(method, fallback, options = {}) {
     return new Promise((success, reject) => wx[method]({
-      ...options, success, fail: result => reject(new Error(permissionIssue(wx, result?.errMsg || '', fallback))),
+      ...options, success, fail(result) {
+        const error = new Error(permissionIssue(wx, result, fallback))
+        error.method = method
+        if (Number.isInteger(result?.errno)) error.errno = result.errno
+        reject(error)
+      },
     }))
   }
   await request('requirePrivacyAuthorize', 'privacy_denied')

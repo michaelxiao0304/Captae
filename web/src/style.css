@@ -21,6 +21,12 @@ h1 { font-size: clamp(26px, 3vw, 40px); font-weight: 700; letter-spacing: -.04em
 .field-label { font-size: 14px; font-weight: 600; }
 :is(button, a)[data-glass-host]:focus-visible, .app-dialog button:focus-visible { outline: 2px solid #3291ff; outline-offset: 2px; }
 button[data-glass-host]:is(:disabled, [aria-disabled="true"]) { opacity: .65; }
+#read:is(:disabled, [aria-disabled="true"]) {
+  background-color: #e9ebef; color: #565965; opacity: 1; cursor: not-allowed;
+}
+@media (prefers-color-scheme: dark) {
+  #read:is(:disabled, [aria-disabled="true"]) { background-color: #3a3a3e; color: #c4c5cb; }
+}
 .composer-bottom, .section-head, .billing-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 small, .muted, footer { color: #737378; line-height: 1.7; }
 small, .fine-print { font-size: 12px; }

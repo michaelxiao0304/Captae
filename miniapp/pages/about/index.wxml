@@ -1,5 +1,6 @@
 <view class="page">
   <text class="title">{{title}}</text>
+  <text class="muted">{{transfer}}</text>
   <view class="panel">
     <text class="heading">{{source}}</text>
     <text class="muted">Captae · AGPL-3.0-or-later</text>
