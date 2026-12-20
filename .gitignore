@@ -26,6 +26,11 @@ apps/desktop/dist-site/
 *.crx
 .env
 .env.*
+# AWS 独立 X OAuth 测试配置和本地记录
+.captae-x-oauth-test/
+oauth.json
+/scripts/x_oauth/posts.json
+/scripts/x_oauth/result-*.json
 # Claude Code 的本机设置
 .claude/settings.local.json
 apps/ios/*.xcodeproj/
