@@ -27,10 +27,13 @@ python3 api/tests/serve_browser_fixture.py
 
 ```sh
 uv run --with playwright python web/tests/browser_flow.py
+uv run --with playwright python web/tests/read_flow.py
 uv run --with playwright python web/tests/glass_flow.py
 uv run --with playwright python web/tests/button_labels_flow.py
 CAPTAE_TEST_BROWSER=webkit uv run --with playwright python web/tests/button_labels_flow.py
 ```
+
+`read_flow.py` 需要 Chrome 和 Playwright 对应的 WebKit。覆盖桌面和手机尺寸的读取按钮，包含排队、解析中切换历史、重复提交、清空后旧请求迟到，以及解析成功或失败后恢复。
 
 `button_labels_flow.py` 使用本机页面和独立的测试任务，暂停按钮内部动画，检查浅色和深色主题下文字与按钮底色的像素差。覆盖第 1 至 8 张的下载序号、末项禁用、选中数量、分享、电脑批量下载和控制台。它只记录下载点击，实际文件由 `image_save_flow.py` 和真实链接回归核对。
 
