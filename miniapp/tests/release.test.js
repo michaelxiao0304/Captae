@@ -202,35 +202,50 @@ test('下载首页不展示源码和仓库链接，关于页保留许可证及�
   assert.doesNotMatch(home, /github\.com|AGPL|l\.source/)
   assert.match(home, /pages\/about\/index/)
   assert.doesNotMatch(home, /l\.(loggedIn|free|transfer)|AWS|新加坡/)
-  assert.match(home, /authenticated && charging/)
-  assert.match(home, /disabled="{{reading \|\| busy .*}}" bindtap="submit"/)
+  assert.match(home, /!authenticated && !syncError/)
+  assert.match(home, /disabled="{{reading \|\| busy \|\| !authenticated \|\| !!saving}}" bindtap="submit"/)
   assert.match(fs.readFileSync(require.resolve('../pages/about/index.wxml'), 'utf8'), /{{transfer}}/)
   assert.ok(require('../app.json').pages.includes('pages/about/index'))
   assert.match(fs.readFileSync(require.resolve('../pages/about/index.wxml'), 'utf8'), /github\.com\/michaelxiao0304\/Captae/)
 })
 
-test('支付未配置时阻止提交，切回免费模式后恢复，空链接不发请求', async () => {
-  const requests = []
-  let enabled = true
-  const { page } = createPage({ async request(method, path, data) {
-    if (method === 'GET') return { jobs: [], billing: { enabled, paymentReady: false } }
-    requests.push(data)
-    return { id: 'local', state: 'probing' }
-  } })
-  await page.refresh()
-  page.input({ detail: { value: 'https://b23.tv/abc' } })
-  await page.submit()
-  assert.equal(requests.length, 0)
-  assert.equal(page.data.paymentBlocked, true)
-  enabled = false
-  await page.refresh()
-  await page.submit()
-  assert.equal(requests.length, 1)
-  assert.equal(requests[0].overseasConsent, undefined)
-  page.input({ detail: { value: '内容中没有链接' } })
-  await page.submit()
-  assert.equal(requests.length, 1)
-  assert.match(page.data.error, /链接/)
+test('发布包不包含支付入口、下单接口或收费文案', () => {
+  const root = path.resolve(__dirname, '..')
+  const blocked = /request(?:Virtual)?Payment|\/payment\b|payment_|checkPayment|charging|billing|支付|付款|收费|付费|购买|[¥￥]|\b(?:pay|paid|payment)\b/i
+  for (const file of fs.readdirSync(root, { recursive: true })) {
+    if (file.startsWith('tests' + path.sep) || !/\.(?:js|json|wxml|wxs|wxss)$/.test(file)) continue
+    assert.doesNotMatch(fs.readFileSync(path.join(root, file), 'utf8'), blocked, file)
+  }
+  const { page } = createPage()
+  assert.equal(page.pay, undefined)
+  assert.equal(page.checkPayment, undefined)
+})
+
+test('网页开关与旧版服务配置不影响微信登录、免费读取与无效链接校验', async () => {
+  for (const billing of [undefined, { enabled: false }, { enabled: true, paymentReady: false }, { enabled: true, paymentReady: true }]) {
+    const requests = []
+    const jobs = []
+    const { page } = createPage({ async request(method, path, data) {
+      assert.equal(path, '/jobs')
+      if (method === 'GET') return { jobs, billing }
+      requests.push(data)
+      jobs.push({ id: 'local', state: 'select', entries: [{ n: 1, kind: 'image' }] })
+      return jobs[0]
+    } })
+    page.input({ detail: { value: 'https://b23.tv/abc' } })
+    await page.submit()
+    assert.equal(requests.length, 0)
+    await page.refresh()
+    await page.submit()
+    assert.equal(requests.length, 1)
+    assert.deepEqual(Object.keys(requests[0]).sort(), ['requestId', 'text'])
+    assert.equal(page.data.entries.length, 1)
+    assert.equal(page.data.reading, false)
+    page.input({ detail: { value: '内容中没有链接' } })
+    await page.submit()
+    assert.equal(requests.length, 1)
+    assert.match(page.data.error, /链接/)
+  }
 })
 
 test('隐私拒绝不会打开相册权限设置，重新同意后可保存', async () => {

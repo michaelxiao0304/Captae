@@ -21,7 +21,7 @@ from wsgiref.simple_server import WSGIServer, make_server
 from worker import Engine, Failure, Worker, source_url
 from relay import RelayClient, RelayWorker, RemoteFile, backend_for_url, remote_owner, verify_owner
 from files import local_file
-from billing import Billing, AMOUNT, allowed, require_access
+from billing import Billing, allowed, require_access
 from security import require_secure
 from downloads import completed, requested, selection, failure_fields
 
@@ -83,7 +83,7 @@ class Store:
             raise Failure("unauthorized", 401)
         return row[0]
 
-    def create(self, owner, data, *, payment_ready=True):
+    def create(self, owner, data):
         url = source_url(data.get("text"))
         request = data.get("requestId")
         if not isinstance(request, str) or not re.fullmatch(r"[\w-]{8,80}", request, re.ASCII):
@@ -109,8 +109,6 @@ class Store:
                 # Keep membership, per-user limits and payment identity on this gateway.
                 alias = "job:" + secrets.token_hex(16)
             charge = self.billing.reserve(db, job, owner, data.get('accessToken'))
-            if charge == 'wechat' and not payment_ready:
-                raise Failure('payment_unavailable', 503)
             db.execute("INSERT INTO jobs(id,owner,request,url,state,created,expires,backend,charge,relay_owner) "
                        "VALUES(?,?,?,?,'probe_queued',?,?,?,?,?)",
                        (job, owner, request, url, now, now + TTL, backend, charge, alias))
@@ -186,8 +184,10 @@ class Store:
 
 def public_job(row):
     if not allowed(row):
-        state = 'payment_required' if row['state'] == 'select' and row['charge'] == 'wechat' else row['state']
-        return {'id': row['id'], 'state': state, 'title': '', 'error': row['error'], 'files': [], 'amount': AMOUNT}
+        # Retired WeChat jobs keep their original access checks. New jobs are free.
+        legacy = row['charge'] == 'wechat'
+        return {'id': row['id'], 'state': 'failed' if legacy else row['state'], 'title': '',
+                'error': 'task_unavailable' if legacy else row['error'], 'files': []}
     return {"id": row["id"], "state": row["state"], "title": row["title"], "error": row["error"],
             "files": json.loads(row["files"]), "downloadEntries": requested(row) if row["state"] in ("download_queued", "downloading") else [],
             "downloadErrors": json.loads(row["download_errors"]), **json.loads(row["choices"])}
@@ -214,7 +214,7 @@ class Application:
         self.enforce_secure = False
 
     def billing_config(self):
-        return {'enabled': self.store.billing.enabled(), 'amount': AMOUNT, 'paymentReady': bool(self.payments)}
+        return {'enabled': self.store.billing.enabled()}
 
     @staticmethod
     def body(env):
@@ -257,22 +257,21 @@ class Application:
             return 200, {"token": self.store.login(self.exchange(code))}
         owner = self.store.owner(env.get("HTTP_AUTHORIZATION", ""))
         if path == "/v1/config" and method == "GET":
-            return 200, self.billing_config()
+            return 200, self.billing_config() if self.store.billing.applies_to(owner) else {'enabled': False}
         if path == "/v1/jobs" and method == "POST":
-            return 202, self.store.create(owner, self.body(env), payment_ready=bool(self.payments))
+            return 202, self.store.create(owner, self.body(env))
         if path == "/v1/jobs" and method == "GET":
-            return 200, {"jobs": self.store.list_jobs(owner), "billing": self.billing_config()}
-        match = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})(?:/(download|payment|payment-status|(?:files|previews)/([0-9]{1,3})))?", path)
+            result = {"jobs": self.store.list_jobs(owner)}
+            if self.store.billing.applies_to(owner):
+                result['billing'] = self.billing_config()
+            return 200, result
+        match = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})(?:/(download|(?:files|previews)/([0-9]{1,3})))?", path)
         if not match:
             raise Failure("not_found", 404)
         job, action, index = match.groups()
         with self.store.connect() as db:
             row = self.store.get(db, job, owner)
         self.check_transport(env, row['charge'] != 'free')
-        if action in ('payment', 'payment-status') and method == 'POST':
-            if not self.payments: raise Failure('payment_unavailable', 503)
-            operation = self.payments.prepay if action == 'payment' else self.payments.confirm
-            return 200, operation(owner, job)
         if action == 'download' and method == 'POST':
             return 202, self.store.select(owner, job, self.body(env))
         if method == "GET" and not action:

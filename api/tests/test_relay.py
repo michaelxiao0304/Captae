@@ -89,12 +89,42 @@ class Routing(unittest.TestCase):
             self.assertEqual(call(self.app, 'GET', path + '/files/0', token=self.bob)[0], 404)
         self.assertEqual(len(ids), 2)
 
-    def test_missing_payment_config_prevents_creating_unusable_miniapp_jobs(self):
+    def test_web_switch_never_blocks_or_charges_miniapp(self):
+        issued = self.store.billing.issue(1, '')[0]
+        for i, enabled in enumerate((False, True, True, False)):
+            self.store.billing.set_enabled(enabled)
+            self.app.payments = unittest.mock.Mock() if i >= 2 else None
+            self.assertEqual(call(self.app, 'GET', '/config', token=self.alice), (200, {'enabled': False}))
+            body = {'text': 'https://www.bilibili.com/opus/123', 'requestId': f'wx-request-{i}',
+                    'accessToken': issued['token'], 'charge': 'wechat'}
+            status, job = call(self.app, 'POST', '/jobs', body, self.alice)
+            self.assertEqual(status, 202)
+            self.assertEqual(call(self.app, 'POST', '/jobs', body, self.alice)[1]['id'], job['id'])
+            self.assertEqual(self.store.claim()['charge'], 'free')
+            self.store.update(job['id'], state='select', choices=json.dumps({'entries': [{'n': 1, 'kind': 'image'}]}))
+            listing = call(self.app, 'GET', '/jobs', token=self.alice)[1]
+            self.assertNotIn('billing', listing)
+            path = '/jobs/' + job['id']
+            view = call(self.app, 'GET', path, token=self.alice)[1]
+            self.assertEqual(view['state'], 'select')
+            self.assertNotIn('amount', view)
+            self.assertEqual(view['entries'][0]['kind'], 'image')
+            self.assertEqual(call(self.app, 'POST', path + '/download', {'entries': [1]}, self.bob)[0], 404)
+            self.assertEqual(call(self.app, 'POST', path + '/download', {'entries': [1]}, self.alice)[0], 202)
+            self.store.update(job['id'], state='ready')
+        self.assertEqual(self.store.billing.tokens()[0]['state'], 'available')
+        with self.store.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM payment_orders').fetchone()[0], 0)
+
+    def test_retired_miniapp_routes_never_contact_provider(self):
         self.store.billing.set_enabled(True)
-        self.assertEqual(self.create('https://www.bilibili.com/opus/123'), (503, {'error': 'payment_unavailable'}))
-        self.assertEqual(self.store.list_jobs('alice'), [])
-        self.app.payments = unittest.mock.Mock()
-        self.assertEqual(self.create('https://www.bilibili.com/opus/123')[0], 202)
+        provider = self.app.payments = unittest.mock.Mock()
+        provider.prepay.return_value = provider.confirm.return_value = {}
+        job = self.create('https://x.com/demo/status/123')[1]
+        for method in ('payment', 'payment-status'):
+            path = '/jobs/' + job['id'] + '/' + method
+            self.assertEqual(call(self.app, 'POST', path, {}, self.alice), (404, {'error': 'not_found'}))
+        self.assertEqual(provider.mock_calls, [])
 
     def test_existing_remote_file_keeps_its_binding_after_upgrade(self):
         job = self.create('https://x.com/demo/status/123')[1]

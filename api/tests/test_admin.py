@@ -30,6 +30,18 @@ class AdminSecurity(BrowserFlow):
         self.secure('POST', 'logout', {}, cookie)
         self.assertEqual(self.secure('GET', 'settings', cookie=cookie)[0], 401)
 
+    def test_web_token_switch_still_protects_browser_when_miniapp_is_free(self):
+        admin = self.login()
+        browser = self.session()
+        secure = {'REMOTE_ADDR': '127.0.0.1', 'HTTP_X_FORWARDED_PROTO': 'https', 'HTTP_ORIGIN': 'https://example.test'}
+        response = self.secure('POST', 'settings', {'enabled': True}, admin)
+        self.assertEqual(json.loads(response[2]), {'enabled': True})
+        self.assertEqual(json.loads(self.call('GET', '/captae/api/jobs', cookie=browser, **secure)[2])['billing'], {'enabled': True})
+        data = {'requestId': 'request-no-override', 'text': 'https://b23.tv/abc', 'charge': 'free', 'client': 'miniapp'}
+        status, _, result = self.call('POST', '/captae/api/jobs', data, browser, **secure)
+        self.assertEqual((status, json.loads(result)), (402, {'error': 'token_required'}))
+        self.assertEqual(self.call('POST', '/v1/jobs', data, browser, **secure)[0], 401)
+
     def test_issue_list_revoke_and_hash_only_storage(self):
         cookie = self.login()
         status, _, data = self.secure('POST', 'tokens', {'count': 2, 'note': '<script>'}, cookie)

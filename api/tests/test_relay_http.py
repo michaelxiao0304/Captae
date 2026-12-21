@@ -27,10 +27,11 @@ class PlainConnection(http.client.HTTPConnection):
 @unittest.skipUnless(os.environ.get("CAPTAE_TEST_RELAY_HTTP"), "requires loopback HTTP")
 class RelayHTTP(unittest.TestCase):
     def test_two_workers_keep_one_user_contract_and_stream_remote_files(self):
-        for charged in (False, True):
-            with self.subTest(charged=charged): self.exercise(charged)
+        for owner in ('web:alice', 'wx-alice'):
+            for enabled in (False, True):
+                with self.subTest(owner=owner, enabled=enabled): self.exercise(owner, enabled)
 
-    def exercise(self, charged):
+    def exercise(self, owner, enabled):
         class Engine:
             def probe(self, url, directory):
                 return {"title": url, "media": [{"kind": "image", "url": "https://example.test/fixture.jpg"} for _ in range(3)]}
@@ -60,8 +61,8 @@ class RelayHTTP(unittest.TestCase):
                     relay = RelayClient("https://127.0.0.1:" + str(origin.server_port), key)
                     store = Store(Path(tmp) / "gateway", routing=True)
                     app = Application(store, lambda code: code, relay)
-                    store.billing.set_enabled(charged)
-                    owner = 'web:alice'
+                    store.billing.set_enabled(enabled)
+                    charged = enabled and owner == 'web:alice'
                     alice, bob = store.login(owner), store.login('web:bob')
                     domestic_worker, remote_worker = Worker(store, Engine()), RelayWorker(store, relay)
                     jobs = []
@@ -71,7 +72,10 @@ class RelayHTTP(unittest.TestCase):
                         ("tiktok-request", "https://www.tiktok.com/@nasa/photo/7701866987609197837", remote_worker),
                     ]:
                         token = store.billing.issue(1, '')[0]['token'] if charged else ''
-                        status, job = call(app, "POST", "/jobs", {"text": url, "requestId": request, 'accessToken': token}, alice)
+                        body = {"text": url, "requestId": request}
+                        if charged: body['accessToken'] = token
+                        if owner == 'wx-alice' and worker is remote_worker: body['overseasConsent'] = True
+                        status, job = call(app, "POST", "/jobs", body, alice)
                         self.assertEqual(status, 202)
                         path = "/jobs/" + job["id"]
                         worker.step()

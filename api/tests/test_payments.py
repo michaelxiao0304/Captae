@@ -24,7 +24,8 @@ class PaymentsSecurity(unittest.TestCase):
                                  {'PUB_KEY_ID_TEST': public}, 'https://example.test/v1/payments/notify')
         self.pay = Payments(self.store, self.provider)
         self.job = self.store.create('openid-alice', {'text': 'https://x.com/jack/status/20', 'requestId': 'payment-001'})['id']
-        self.store.update(self.job, state='select', choices=json.dumps({'entries': [{'n': 0, 'kind': 'video'}]}))
+        # Legacy fixture only. Current mini program jobs cannot create orders.
+        self.store.update(self.job, charge='wechat', state='select', choices=json.dumps({'entries': [{'n': 0, 'kind': 'video'}]}))
 
     def prepay(self):
         with patch.object(self.provider, 'request', return_value={'prepay_id': 'wx-prepay'}) as call:
@@ -68,7 +69,7 @@ class PaymentsSecurity(unittest.TestCase):
         for key, value in [('Wechatpay-Serial', 'UNKNOWN'), ('Wechatpay-Timestamp', '1'), ('Wechatpay-Signature', 'WECHATPAY/SIGNTEST/invalid')]:
             with self.assertRaises(Failure): self.pay.notify(raw, {**headers, key: value})
         with self.assertRaises(Failure): self.pay.notify(raw + b' ', headers)
-        self.assertEqual(self.store.list_jobs('openid-alice')[0]['state'], 'payment_required')
+        self.assertEqual(self.store.list_jobs('openid-alice')[0]['error'], 'task_unavailable')
 
     def test_signed_wrong_amount_owner_merchant_app_and_transaction_rejected(self):
         order = self.prepay()['orderId']
@@ -76,7 +77,7 @@ class PaymentsSecurity(unittest.TestCase):
                              ('mchid', 'other'), ('appid', 'other'), ('trade_type', 'NATIVE'), ('transaction_id', '')]:
             transaction = {**self.transaction(order), field: value}
             with self.assertRaises(Failure): self.pay.notify(*self.notification(transaction))
-        self.assertEqual(self.store.list_jobs('openid-alice')[0]['state'], 'payment_required')
+        self.assertEqual(self.store.list_jobs('openid-alice')[0]['error'], 'task_unavailable')
 
     def test_cross_owner_and_empty_jobs_cannot_pay(self):
         with self.assertRaises(Failure): self.pay.prepay('openid-bob', self.job)

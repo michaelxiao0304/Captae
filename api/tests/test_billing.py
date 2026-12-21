@@ -20,13 +20,13 @@ class BillingFlow(unittest.TestCase):
     def create(self, owner='web:alice', token='', request='request-0001'):
         return self.store.create(owner, {'text': 'https://x.com/jack/status/20', 'requestId': request, 'accessToken': token})
 
-    def fail(self, code, fn):
+    def expect_failure(self, code, fn):
         with self.assertRaises(Failure) as caught: fn()
         self.assertEqual(caught.exception.code, code)
 
     def test_no_token_cannot_create_or_client_override_fee(self):
-        self.fail('token_required', lambda: self.create())
-        self.fail('token_required', lambda: self.store.create('web:alice', {
+        self.expect_failure('token_required', lambda: self.create())
+        self.expect_failure('token_required', lambda: self.store.create('web:alice', {
             'text': 'https://x.com/jack/status/20', 'requestId': 'override-123', 'billing': 'free', 'granted': True}))
 
     def test_consumed_by_probe_without_download_and_retry_is_idempotent(self):
@@ -36,7 +36,7 @@ class BillingFlow(unittest.TestCase):
         self.store.update(job['id'], state='select', choices=CHOICES)
         self.store.update(job['id'], state='select', choices=CHOICES)
         self.assertEqual(self.billing.tokens()[0]['state'], 'used')
-        self.fail('token_invalid', lambda: self.create(token=token, request='request-0002'))
+        self.expect_failure('token_invalid', lambda: self.create(token=token, request='request-0002'))
         self.assertEqual(self.store.select('web:alice', job['id'], {})['state'], 'download_queued')
 
     def test_empty_or_failed_probe_releases_token_but_keeps_owner_binding(self):
@@ -44,7 +44,7 @@ class BillingFlow(unittest.TestCase):
         job = self.create(token=token)
         self.store.update(job['id'], state='failed', error='no_media')
         self.assertEqual(self.billing.tokens()[0]['state'], 'available')
-        self.fail('token_invalid', lambda: self.create('web:bob', token, 'request-0002'))
+        self.expect_failure('token_invalid', lambda: self.create('web:bob', token, 'request-0002'))
         self.create(token=token, request='request-0003')
 
     def test_parallel_token_reservations_only_one_succeeds(self):
@@ -69,19 +69,19 @@ class BillingFlow(unittest.TestCase):
         self.store.cleanup()
         self.assertEqual(self.billing.tokens()[0]['state'], 'available')
 
-    def test_unpaid_miniapp_cannot_see_or_fetch_media_even_when_switch_off(self):
+    def test_legacy_unpaid_job_stays_private_without_offering_payment(self):
         job = self.create('openid-alice')
-        self.store.update(job['id'], state='select', choices=CHOICES, title='secret')
+        self.store.update(job['id'], charge='wechat', state='select', choices=CHOICES, title='secret')
         self.billing.set_enabled(False)
         view = self.store.list_jobs('openid-alice')[0]
-        self.assertEqual(view['state'], 'payment_required')
-        self.assertEqual(view['amount'], 50)
+        self.assertEqual((view['state'], view['error']), ('failed', 'task_unavailable'))
+        self.assertNotIn('amount', view)
         for field in ('entries', 'qualities', 'title'): self.assertFalse(view.get(field))
-        self.fail('payment_required', lambda: self.store.select('openid-alice', job['id'], {}))
+        self.expect_failure('task_unavailable', lambda: self.store.select('openid-alice', job['id'], {}))
         auth = 'Bearer ' + self.store.login('openid-alice')
         app = Application(self.store, lambda code: 'openid-alice')
         for suffix in ('/previews/0', '/files/0'):
-            self.fail('payment_required', lambda: app.route({'PATH_INFO': '/v1/jobs/' + job['id'] + suffix,
+            self.expect_failure('task_unavailable', lambda: app.route({'PATH_INFO': '/v1/jobs/' + job['id'] + suffix,
                 'REQUEST_METHOD': 'GET', 'HTTP_AUTHORIZATION': auth, 'HTTP_RANGE': 'bytes=0-1'}))
 
     def test_switch_off_and_preexisting_jobs_keep_free_entitlement(self):
@@ -93,9 +93,9 @@ class BillingFlow(unittest.TestCase):
 
     def test_aws_is_delegation_only_including_old_sessions(self):
         aws = Store(Path(self.tmp.name) / 'aws', delegation_key='s' * 40)
-        self.fail('unauthorized', lambda: aws.owner('Bearer ' + aws.login('openid-alice')))
+        self.expect_failure('unauthorized', lambda: aws.owner('Bearer ' + aws.login('openid-alice')))
         app = Application(aws, lambda code: 'openid-alice')
-        self.fail('forbidden', lambda: app.route({'PATH_INFO': '/v1/session', 'REQUEST_METHOD': 'POST'}))
+        self.expect_failure('forbidden', lambda: app.route({'PATH_INFO': '/v1/session', 'REQUEST_METHOD': 'POST'}))
 
     def test_restart_releases_reserved_tokens_and_signed_origin_misconfig_fails_closed(self):
         from unittest.mock import patch
@@ -114,7 +114,7 @@ class BillingFlow(unittest.TestCase):
         token = self.store.login('openid-alice')
         env = {'PATH_INFO': '/v1/jobs', 'REQUEST_METHOD': 'GET', 'HTTP_AUTHORIZATION': 'Bearer ' + token,
                'wsgi.url_scheme': 'http', 'REMOTE_ADDR': '198.51.100.1', 'HTTP_X_FORWARDED_PROTO': 'https'}
-        self.fail('https_required', lambda: app.route(env))
+        self.expect_failure('https_required', lambda: app.route(env))
         self.assertEqual(app.route({**env, 'REMOTE_ADDR': '127.0.0.1'})[0], 200)
 
     def test_unpaid_browser_cannot_get_archive_by_reusing_miniapp_identity(self):
@@ -123,5 +123,5 @@ class BillingFlow(unittest.TestCase):
         self.store.update(job['id'], state='select', choices=CHOICES)
         api = Application(self.store, lambda code: 'openid-alice')
         web = WebApplication(api, {'example.test'})
-        self.fail('not_found', lambda: web.archive({'REQUEST_METHOD': 'GET',
+        self.expect_failure('not_found', lambda: web.archive({'REQUEST_METHOD': 'GET',
             'HTTP_AUTHORIZATION': 'Bearer ' + self.store.login('openid-alice')}, job['id']))

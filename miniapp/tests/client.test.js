@@ -137,36 +137,10 @@ test('页面用到的每条中文都有英文词条，原生页面文件齐全',
   }
 })
 
-test('支付价格和参数来自服务端，前端支付成功仍须服务器确认', async () => {
-  let confirmed = false, calls = []
-  const wx = {
-    login: ({ success }) => success({ code: 'wx-code' }),
-    request: ({ url, data, success }) => {
-      calls.push(url.split('/').pop())
-      if (url.endsWith('/session')) return success({ statusCode: 200, data: { token: 'token' } })
-      if (url.endsWith('/payment')) {
-        assert.deepEqual(data, {})
-        return success({ statusCode: 200, data: { payment: { timeStamp: '123', nonceStr: 'nonce', package: 'prepay_id=wx', signType: 'RSA', paySign: 'signature' } } })
-      }
-      success({ statusCode: 200, data: { paid: confirmed } })
-    },
-    requestPayment: options => { assert.equal(options.package, 'prepay_id=wx'); options.success({}) },
-  }
-  const client = createClient(wx, 'https://test.example', false)
-  await assert.rejects(client.pay('job'), /payment_pending/)
-  confirmed = true
-  await client.pay('job')
-  assert.deepEqual(calls.slice(-2), ['payment', 'payment-status'])
-})
-
-test('取消支付仍核对服务端结果；未付款保持锁定', async () => {
-  const wx = {
-    login: ({ success }) => success({ code: 'wx-code' }),
-    request: ({ url, success }) => success({ statusCode: 200, data: url.endsWith('/session') ? { token: 'token' }
-      : url.endsWith('/payment') ? { payment: {} } : { paid: false } }),
-    requestPayment: ({ fail }) => fail({ errMsg: 'requestPayment:fail cancel' }),
-  }
-  await assert.rejects(createClient(wx, 'https://test.example', false).pay('job'), /payment_cancelled/)
+test('登录客户端只提供请求、预览和保存，不再暴露下单方法', () => {
+  const client = createClient({}, 'https://test.example', false)
+  assert.equal(client.pay, undefined)
+  for (const name of ['request', 'preview', 'save']) assert.equal(typeof client[name], 'function')
 })
 
 test('缩略图使用带鉴权的独立通道，过期重登，临时文件不包含登录信息', async () => {

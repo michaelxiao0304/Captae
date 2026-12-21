@@ -7,7 +7,7 @@ export type Job = {
   entries?: Entry[]; files: MediaFile[]; qualities?: { label: string }[];
   downloadEntries?: number[]; downloadErrors?: Record<number, string>
 }
-export type Billing = { enabled: boolean; paymentReady?: boolean }
+export type Billing = { enabled: boolean }
 export type Modal = { kind: 'quality'; job: Job; entries: number[] }
   | { kind: 'single'; job: Job; index: number }
   | { kind: 'images'; job: Job; images: ImageFile[]; missing?: boolean }

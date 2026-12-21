@@ -16,10 +16,8 @@
     <textarea wx:if="{{!qualityOpen}}" class="share" maxlength="4096" value="{{text}}" focus="{{focus}}" bindblur="blur" bindinput="input" placeholder="{{l.placeholder}}" />
     <view wx:else class="share">{{text}}</view>
     <text class="muted">{{l.rights}}</text>
-    <text wx:if="{{paymentBlocked}}" class="error" role="alert">{{l.unavailable}}</text>
-    <text wx:elif="{{authenticated && charging}}" class="muted">{{l.fee}}</text>
-    <text wx:elif="{{!authenticated && !syncError}}" class="muted">{{l.loggingIn}}</text>
-    <button class="primary" hover-class="pressed" disabled="{{reading || busy || !authenticated || !!saving || paymentBlocked}}" bindtap="submit">{{overseas ? l.agree : l.resolve}}</button>
+    <text wx:if="{{!authenticated && !syncError}}" class="muted">{{l.loggingIn}}</text>
+    <button class="primary" hover-class="pressed" disabled="{{reading || busy || !authenticated || !!saving}}" bindtap="submit">{{overseas ? l.agree : l.resolve}}</button>
     <view wx:if="{{syncError}}" class="error" role="alert">{{syncError}}</view>
     <button wx:if="{{syncError}}" class="secondary" hover-class="pressed" bindtap="retry">{{l.retry}}</button>
   </view>
@@ -27,12 +25,7 @@
   <view wx:if="{{current}}" class="panel">
     <text class="heading">{{current.title || current.label}}</text>
     <text wx:if="{{failure || current.title}}" class="{{failure ? 'error' : 'muted'}}">{{failure || current.label}}</text>
-    <view wx:if="{{current.state === 'payment_required'}}">
-      <text class="muted">{{l.paymentInfo}}</text>
-      <button class="primary" hover-class="pressed" disabled="{{busy || paymentBlocked}}" bindtap="pay">{{l.pay}}</button>
-      <button class="secondary" hover-class="pressed" disabled="{{busy}}" bindtap="checkPayment">{{l.checkPayment}}</button>
-    </view>
-    <block wx:elif="{{entries.length}}">
+    <block wx:if="{{entries.length}}">
       <text class="muted">{{l.guide}}</text>
       <view class="grid">
         <button wx:for="{{entries}}" wx:key="key" class="card {{item.selected ? 'selected' : ''}}" hover-class="pressed"

@@ -1,8 +1,43 @@
 """Local browser acceptance: CAPTAE_BILLING_FIXTURE=1 fixture server on 8791."""
-import asyncio, os
+import asyncio, os, secrets
 from playwright.async_api import async_playwright, expect
 
 BASE = 'http://127.0.0.1:8791/captae/'
+
+
+async def check_miniapp_free(p):
+    # Same isolated gateway as the admin session. The fixture substitutes wx.login.
+    api = await p.request.new_context(base_url=BASE)
+    try:
+        session = await api.post('/v1/session', data={'code': 'local-simulator'})
+        auth = {'Authorization': 'Bearer ' + (await session.json())['token']}
+        result = await api.post('/v1/jobs', headers=auth, data={
+            'requestId': secrets.token_hex(16), 'text': 'https://www.bilibili.com/opus/123456'})
+        assert result.status == 202
+        path = '/v1/jobs/' + (await result.json())['id']
+
+        async def wait_for(state):
+            for _ in range(100):
+                job = await (await api.get(path, headers=auth)).json()
+                assert job['state'] != 'failed', job
+                if job['state'] == state:
+                    return job
+                await asyncio.sleep(.1)
+            raise AssertionError(job)
+
+        job = await wait_for('select')
+        assert len(job['entries']) == 3 and 'amount' not in job
+        assert (await api.post(path + '/payment', headers=auth, data={})).status == 404
+        assert (await api.post(path + '/download', headers=auth, data={'entries': [1, 2, 3]})).status == 202
+        ready = await wait_for('ready')
+        assert len(ready['files']) == 3
+        for i, mime in enumerate(('image/jpeg', 'image/gif', 'video/mp4')):
+            file = await api.get(f'{path}/files/{i}', headers=auth)
+            assert file.ok and file.headers['content-type'] == mime and len(await file.body()) > 100
+    finally:
+        await api.dispose()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True, executable_path=os.environ.get('CHROME_BIN', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'))
@@ -19,7 +54,8 @@ async def main():
             await switch.click()
             alert = admin.get_by_role('alertdialog')
             await expect(alert).to_be_visible()
-            await expect(alert).to_contain_text('小程序将暂停读取新链接')
+            await expect(alert).to_contain_text('仅对网页新任务生效')
+            await expect(alert).to_contain_text('小程序继续免费使用')
             await alert.get_by_role('button', name='取消', exact=True).click()
             await expect(alert).to_have_count(0)
             await expect(switch).not_to_be_checked()
@@ -27,6 +63,7 @@ async def main():
             await admin.get_by_role('button', name='确认开启', exact=True).click()
             await expect(admin.locator('[role=alertdialog]')).to_have_count(0)
             await admin.get_by_text('收费已开启', exact=True).wait_for()
+            await check_miniapp_free(p)
             await admin.get_by_label('数量（1–100）').fill('2')
             await admin.get_by_label('备注（选填）').fill('<script>not executable</script>')
             await admin.get_by_role('button', name='生成 token', exact=True).click()

@@ -7,7 +7,7 @@ import { t } from '../i18n.js'
 import type { Billing } from './types'
 
 type Token = { id: string; prefix: string; state: string; bound: boolean; note: string; created: number }
-type Order = { id: string; reconciliation: boolean; state: string; created: number }
+type Order = { id: string; amount: number; reconciliation: boolean; state: string; created: number }
 const errors: Record<string, string> = {
   login_failed: t('用户名或密码错误。'), unauthorized: t('请先登录管理控制台。'),
   https_required: t('管理和收费功能需要 HTTPS，或通过本机 SSH 隧道访问。'),
@@ -49,14 +49,14 @@ export function Admin() {
       <TextField label={t('密码')} type="password" value={password} onValueChange={setPassword} autoComplete="current-password" required maxLength={128} />
       <Button primary type="submit" disabled={busy}>{t('登录')}</Button>
     </form> : <div id="console" className="admin-grid">
-      <Panel className="admin-form wide"><div className="section-head"><h2>{t('收费开关')}</h2><Button size="md" disabled={busy} onClick={() => run(async () => { await api('POST', 'logout', {}); logout() })}>{t('退出登录')}</Button></div>
+      <Panel className="admin-form wide"><div className="section-head"><h2>{t('网页收费开关')}</h2><Button size="md" disabled={busy} onClick={() => run(async () => { await api('POST', 'logout', {}); logout() })}>{t('退出登录')}</Button></div>
         <div className="billing-row"><p id="charging-state" role="status">{config.enabled ? t('收费已开启') : t('收费已关闭')}</p>
           <Switch checked={config.enabled || confirm} disabled={busy} label={config.enabled ? t('关闭收费') : t('开启收费')} onChange={value => {
             if (value) setConfirm(true)
             else void run(async () => { await api('POST', 'settings', { enabled: false }); await refresh() })
           }} /></div>
-        <p>{t('开关仅作用于新任务。无素材不计费；有素材的链接按次计费，与是否下载无关。')}</p>
-        <p className="muted">{config.paymentReady ? t('微信支付凭据已配置，仍需完成真实支付验收。') : t('尚未配置微信支付。收费开启期间，小程序无法读取新链接。')}</p>
+        <p>{t('网页读取到可下载的素材时消耗一个 token，无素材不消耗。')}</p>
+        <p className="muted">{t('开关仅影响网页新任务，小程序始终免费。')}</p>
       </Panel>
       <form className="panel admin-form" id="issue-form" onSubmit={e => { e.preventDefault(); void run(async () => {
         const result = await api<{ tokens: { token: string }[] }>('POST', 'tokens', { count: Number(count), note })
@@ -82,14 +82,12 @@ export function Admin() {
           {['available', 'reserved'].includes(token.state) && <Button size="md" disabled={busy} onClick={() => run(async () => { await api('POST', `tokens/${token.id}/revoke`, {}); await refresh() })}>{t('撤销')}</Button>}
         </div>) : <p className="muted">{t('暂无 token。')}</p>}</div>
       </Panel>
-      <Panel><h2>{t('最近 100 笔支付订单')}</h2><div className="admin-list" id="order-list">{orders.length ? orders.map(order => <div className="admin-item" key={order.id}><div><strong>{order.id}</strong>
-        <p className="muted">¥0.50 · {order.reconciliation ? t('已收款，任务不可用，请核对并在商户平台退款。') : order.state === 'paid' ? t('已支付') : t('待确认支付')} · {new Date(order.created * 1000).toLocaleString()}</p>
-      </div></div>) : <p className="muted">{t('暂无支付订单。')}</p>}</div></Panel>
+      {orders.length > 0 && <Panel><h2>{t('最近 100 笔历史订单')}</h2><div className="admin-list" id="order-list">{orders.map(order => <div className="admin-item" key={order.id}><div><strong>{order.id}</strong>
+        <p className="muted">¥{(order.amount / 100).toFixed(2)} · {order.reconciliation ? t('已收款，任务不可用，请核对并在商户平台退款。') : order.state === 'paid' ? t('已支付') : t('待确认支付')} · {new Date(order.created * 1000).toLocaleString()}</p>
+      </div></div>)}</div></Panel>}
     </div>}
   </main><GlassDialog alert open={confirm} onOpenChange={setConfirm}><DialogContent>
-    <GlassDialogTitle>{t('开启收费')}</GlassDialogTitle><GlassDialogDescription className="dialog-description">{config.paymentReady
-      ? t('开启后，网页读取需要 token。小程序确认有素材后需支付 ¥0.50。')
-      : t('开启后，网页读取需要 token。由于尚未配置微信支付，小程序将暂停读取新链接。')}</GlassDialogDescription>
+    <GlassDialogTitle>{t('开启收费')}</GlassDialogTitle><GlassDialogDescription className="dialog-description">{t('开启后，读取链接需要 token。仅对网页新任务生效，小程序继续免费使用。')}</GlassDialogDescription>
     <GlassDialogFooter><GlassDialogClose className="dialog-dismiss">{t('取消')}</GlassDialogClose><GlassDialogClose variant="solid" className="dialog-confirm" disabled={busy} action={() => run(async () => { await api('POST', 'settings', { enabled: true }); await refresh() })}>{t('确认开启')}</GlassDialogClose></GlassDialogFooter>
   </DialogContent></GlassDialog></>
 }

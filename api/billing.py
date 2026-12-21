@@ -19,7 +19,9 @@ def allowed(row):
 
 def require_access(row):
     if not allowed(row):
-        raise Failure('payment_required' if row['charge'] == 'wechat' else 'token_required', 402)
+        if row['charge'] == 'wechat':
+            raise Failure('task_unavailable', 403)
+        raise Failure('token_required', 402)
 
 
 class Billing:
@@ -86,9 +88,12 @@ class Billing:
             if not changed: raise Failure('conflict', 409)
             self.event(db, 'token_revoked', ident)
 
+    def applies_to(self, owner):
+        # Only a server-issued browser identity is subject to the token switch.
+        return not self.store.delegation_key and owner.startswith('web:')
+
     def reserve(self, db, job, owner, token):
-        if self.store.delegation_key or not self.enabled_in(db): return 'free'
-        if not owner.startswith('web:'): return 'wechat'
+        if not self.applies_to(owner) or not self.enabled_in(db): return 'free'
         if not isinstance(token, str) or not token: raise Failure('token_required', 402)
         if len(token) > 100: raise Failure('token_invalid', 402)
         row = db.execute('SELECT * FROM access_tokens WHERE hash=?', (digest(token),)).fetchone()

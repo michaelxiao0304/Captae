@@ -4,16 +4,12 @@ const { t } = require('../../lib/i18n')
 
 function labels() {
   return {
-    pay: t('支付 ¥0.50 并查看内容'), checkPayment: t('已付款？查询结果'),
     loggingIn: t('正在微信自动登录'),
-    fee: t('确认有素材后需支付 ¥0.50，与是否下载无关；无素材不收费。'),
-    paymentInfo: t('已发现可下载内容，支付后展示素材。'),
     title: t('存图咪'), placeholder: t('粘贴帖子分享链接或整段分享文案'),
     platforms: t('支持 B 站、X、Instagram、小红书、抖音、微博图片、Threads 和 TikTok'),
     rights: t('请仅保存自己创作或已获授权的公开内容。'),
     notice: t('微信用户标识用于登录和区分个人任务。提交时只发送链接，保存时才请求相册写入权限。'),
     agree: t('同意并读取链接'), feedback: t('问题与侵权反馈'), about: t('关于'),
-    unavailable: t('付费服务暂不可用，暂时无法读取新链接。'),
     link: t('分享链接'), clear: t('清空'), resolve: t('读取链接'), jobs: t('最近的任务'), refresh: t('刷新'),
     get: t('下载所选素材'), best: t('自动选择'), image: t('图片'), video: t('视频'),
     frame: t('视频首帧'), cover: t('视频封面'), loading: t('加载预览中'), noPreview: t('预览暂不可用'),
@@ -30,17 +26,13 @@ function stateName(state) {
   return {
     probe_queued: t('等待读取'), probing: t('正在读取帖子'), select: t('可以选择内容'),
     download_queued: t('等待下载'), downloading: t('服务器正在准备文件'),
-    payment_required: t('待支付 ¥0.50'), ready: t('文件已就绪'), failed: t('下载失败'),
+    ready: t('文件已就绪'), failed: t('下载失败'),
   }[state]
 }
 function message(code) {
   const names = {
     conflict: t('任务已变化，请刷新后重试。'), bad_selection: t('请重新选择素材或清晰度。'),
-    payment_unavailable: t('微信支付尚未开通，请稍后使用或联系提供方。'),
-    payment_pending: t('支付结果确认中，请点击查询结果，不要重复创建任务。'),
-    payment_cancelled: t('已取消支付，内容尚未解锁。'), payment_failed: t('支付未完成，请重试。'),
-    payment_expired: t('支付订单已超时，请重新读取链接。'),
-    https_required: t('收费模式需要有效的 HTTPS 服务地址。'),
+    task_unavailable: t('此任务暂不可用，请重新读取链接。'),
     need_login: t('来源平台要求登录'), need_verify: t('来源平台要求验证'), drm: t('内容受 DRM 保护'),
     unsupported: t('暂时不支持这个分享链接'), no_media: t('未发现可下载的图片、动图或视频，请尝试其他链接。'),
     xhs_images_unavailable: t('未能从小红书分享页读取到可下载的图片或视频。请确认笔记可公开访问，重新复制分享链接后再试。'),
@@ -98,7 +90,7 @@ Page({
   data: {
     text: '', overseas: false, focus: false, jobs: [], current: null, entries: [], selectedCount: 0, imageCount: 0,
     qualities: [], quality: 0, qualityOpen: false, downloading: false, failure: '', syncError: '',
-    authenticated: false, charging: false, paymentBlocked: false, busy: false, error: '', saving: '', saved: false,
+    authenticated: false, busy: false, error: '', saving: '', saved: false,
     denied: false, systemDenied: false, reading: false,
   },
   onLoad() {
@@ -133,7 +125,7 @@ Page({
   },
   releaseRead() {
     if (!this.readAttempt) return
-    // Only the creation POST owns busy. A later download or payment can own it instead.
+    // Only the creation POST owns busy. A later download can own it instead.
     const creating = !this.readAttempt.id
     this.readAttempt = null
     this.setData({ reading: false, ...(creating ? { busy: false } : {}) })
@@ -239,17 +231,15 @@ Page({
     let delay = 0
     let nextAttempt = 0
     try {
-      const { jobs, billing } = await this.api.request('GET', '/jobs')
+      const { jobs } = await this.api.request('GET', '/jobs')
       if (!this.visible || version !== this.version) return
       this.render(jobs)
-      this.setData({ syncError: '', authenticated: true, ...(billing ? {
-        charging: billing.enabled, paymentBlocked: billing.enabled && !billing.paymentReady,
-      } : {}) })
+      this.setData({ syncError: '', authenticated: true })
       if (jobs.some(j => pending.includes(j.state))) delay = 1500
       await this.savePendingImages()
     } catch (err) {
       if (!this.visible || version !== this.version) return
-      // Only retry initial sign-in/list loading, never replay a write or payment.
+      // Only retry initial sign-in/list loading, never replay a write.
       if (!this.data.authenticated && err.message === 'domain_not_allowed' && startupRetries[attempt]) {
         delay = startupRetries[attempt]
         nextAttempt = attempt + 1
@@ -264,7 +254,7 @@ Page({
     }
   },
   async submit() {
-    if (this.readAttempt || !this.visible || !this.data.authenticated || this.data.paymentBlocked || this.data.busy || this.data.saving || this.data.qualityOpen) return
+    if (this.readAttempt || !this.visible || !this.data.authenticated || this.data.busy || this.data.saving || this.data.qualityOpen) return
     const text = shareLink(this.data.text)
     if (!text) return this.setData({ error: message('invalid_link') })
     this.pendingRequest = this.pendingRequest || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
@@ -288,23 +278,6 @@ Page({
         if (this.visible && this.pendingRequest === data.requestId) this.setData({ overseas: true })
       } else this.setData({ error: message(err.message) })
     }
-  },
-  async pay() {
-    if (this.data.busy || this.data.paymentBlocked || this.data.current?.state !== 'payment_required') return
-    this.setData({ busy: true, error: '' })
-    try { await this.api.pay(this.currentId); await this.refresh() }
-    catch (err) { this.setData({ error: message(err.message) }) }
-    finally { this.setData({ busy: false }) }
-  },
-  async checkPayment() {
-    if (this.data.busy) return
-    this.setData({ busy: true, error: '' })
-    try {
-      const result = await this.api.request('POST', '/jobs/' + this.currentId + '/payment-status', {})
-      if (!result.paid) this.setData({ error: message('payment_pending') })
-      await this.refresh()
-    } catch (err) { this.setData({ error: message(err.message) }) }
-    finally { this.setData({ busy: false }) }
   },
   prepare() {
     const selected = this.data.entries.filter(e => e.selected)

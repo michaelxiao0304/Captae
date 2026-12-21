@@ -213,9 +213,14 @@ test('单视频编号 0 保留，只有自动选项也需确认，未付款和�
   assert.deepEqual(requests[0][1], { entries: [0], quality: '' })
   await complete([{ entry: 0, kind: 'video' }])
   assert.equal(modals.length, 0)
-  for (const state of ['payment_required', 'failed']) {
+  for (const state of ['payment_required', 'unknown', 'failed']) {
     page.render([{ ...single, state, id: state, files: [{ entry: 0, kind: 'video' }] }])
     assert.equal(page.data.entries.length, 0)
+    assert.equal(page.data.current.state, 'failed')
+    if (state !== 'failed') {
+      assert.equal(page.data.current.title, '')
+      assert.match(page.data.failure, /重新读取/)
+    }
     await page.tapEntry(tap(0)); await page.prepare(); await page.saveImages()
   }
   assert.equal(requests.length, 1)
@@ -370,7 +375,8 @@ test('读取锁跟随提交的任务，轮询、切换历史和回到前台都�
   await page.submit()
   assert.equal(posts, 1)
   assert.ok(page.data.reading)
-  job.state = 'payment_required'
+  job.state = 'select'
+  job.entries = [{ n: 1, kind: 'image' }]
   await runTimer()
   assert.equal(page.data.reading, false)
   await page.submit()

@@ -5,7 +5,11 @@ const isMedia = item => item.kind === 'image' || item.kind === 'video'
 
 function displayJob(job) {
   if (!downloading(job.state) && job.state !== 'select' && job.state !== 'ready') {
-    return { id: job.id, state: job.state, error: job.error, title: job.state === 'payment_required' ? '' : job.title }
+    // Unsupported states from other server versions must never expose media.
+    if (!['probe_queued', 'probing', 'failed'].includes(job.state)) {
+      return { id: job.id, state: 'failed', error: 'task_unavailable' }
+    }
+    return { id: job.id, state: job.state, error: job.error, title: job.title }
   }
   const files = job.files || []
   const entries = (job.entries || []).filter(isMedia)

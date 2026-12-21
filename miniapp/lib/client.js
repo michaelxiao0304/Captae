@@ -10,7 +10,6 @@ function failure(code, errMsg = '') {
 function nativeFailure(method, result) {
   const detail = result && (result.errMsg || result.message) || ''
   let code = method === 'login' ? 'login_failed' : 'save_failed'
-  if (method === 'requestPayment') code = /cancel/i.test(detail) ? 'payment_cancelled' : 'payment_failed'
   if (method === 'request' || method === 'downloadFile') {
     code = 'network'
     // NSURLErrorDomain also appears in ordinary iOS network failures.
@@ -90,15 +89,6 @@ function createClient(wx, base, local) {
     async request(method, path, data) {
       const res = await authorized(t => call(method, path, data, t))
       return res.data
-    },
-    async pay(id) {
-      const order = await this.request('POST', '/jobs/' + id + '/payment', {})
-      if (order.paid) return
-      let nativeError
-      try { await invoke('requestPayment', order.payment) } catch (error) { nativeError = error }
-      // The native callback is UX only. Server verification is the authority, also on cancel/timeout.
-      const result = await this.request('POST', '/jobs/' + id + '/payment-status', {})
-      if (!result.paid) throw nativeError || failure('payment_pending')
     },
     preview(id, entry) { return download(id, 'previews', entry) },
     async save(id, index, kind, mime) {
