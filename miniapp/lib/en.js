@@ -27,6 +27,8 @@ module.exports = {
   "隐私保护指引": "Privacy policy",
   "正在保存": "Saving",
   "已保存到相册": "Saved to album",
+  "图片保存结果": "Save results",
+  "本次待保存 {total} 张，成功保存 {saved} 张。": "Saved {saved} of {total} to your photo album.",
   "等待读取": "Waiting to read",
   "正在读取帖子": "Reading post",
   "可以选择内容": "Choose what to download",

@@ -11,7 +11,11 @@ function createPage(api = {}, native = {}) {
   let timer
   const scheduled = []
   const patches = []
-  const wx = { setNavigationBarTitle() {}, requirePrivacyAuthorize({ success }) { success() }, ...native }
+  const modals = []
+  const wx = {
+    setNavigationBarTitle() {}, requirePrivacyAuthorize({ success }) { success() },
+    showModal(options) { modals.push(options) }, ...native,
+  }
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
     wx, getApp: () => ({ api }), Page: value => { page = value },
     require: name => name === '../../lib/i18n' ? { t: key => key } : load(name),
@@ -30,7 +34,7 @@ function createPage(api = {}, native = {}) {
   }
   page.onLoad()
   page.visible = true
-  return { page, patches, scheduled, runTimer: () => timer?.() }
+  return { page, patches, scheduled, modals, runTimer: () => timer?.() }
 }
 
 const tap = index => ({ currentTarget: { dataset: { index } } })

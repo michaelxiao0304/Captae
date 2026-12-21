@@ -83,6 +83,17 @@ function usesAWS(link) {
   return /^https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|threads\.(?:com|net)|(?:(?:vt|vm)\.)?tiktok\.com)\//i.test(link)
 }
 
+function showImageResult(total, saved, error) {
+  const summary = t('本次待保存 {total} 张，成功保存 {saved} 张。')
+    .replace('{total}', total).replace('{saved}', saved)
+  const hint = saved < total ? error || message('download_failed') : ''
+  wx.showModal({
+    title: t('图片保存结果'),
+    content: hint ? summary + '\n' + hint : summary,
+    showCancel: false,
+  })
+}
+
 Page({
   data: {
     text: '', overseas: false, focus: false, jobs: [], current: null, entries: [], selectedCount: 0, imageCount: 0,
@@ -339,14 +350,25 @@ Page({
   },
   saveImages() {
     if (this.data.busy || this.data.downloading || this.data.qualityOpen) return
-    return this.saveFiles(gallery.availableImages(this.data.entries))
+    return this.saveImageBatch(gallery.availableImages(this.data.entries))
   },
   savePendingImages() {
     // A previous file can still be in the native album dialog when a batch finishes.
     if (!this.autoImages || this.data.downloading || this.data.saving || !this.visible) return
     const batch = this.autoImages
     this.autoImages = null
-    return this.saveFiles(gallery.availableImages(this.data.entries).filter(entry => batch.has(entry.n)))
+    // Keep the original selection count even if some downloads failed.
+    const entries = gallery.availableImages(this.data.entries).filter(item => batch.has(item.n))
+    return this.saveImageBatch(entries, batch.size)
+  },
+  async saveImageBatch(entries, total = entries.length) {
+    if (!total || !this.visible || this.data.saving) return
+    const id = this.currentId
+    const { saved } = this.memory.get(id)
+    await this.saveFiles(entries)
+    if (!this.visible || this.currentId !== id) return
+    const count = entries.filter(item => saved.has(item.n)).length
+    showImageResult(total, count, entries.length ? this.data.error : this.data.failure)
   },
   markSaved(n) {
     const entries = this.data.entries

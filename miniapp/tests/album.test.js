@@ -34,17 +34,17 @@ function album(overrides = {}, types = ['jpeg', 'png', 'gif', 'jpeg']) {
     },
     ...overrides,
   }
-  const { page } = createPage(createClient(wx, 'https://techsync.cn', false), wx)
+  const { page, modals } = createPage(createClient(wx, 'https://techsync.cn', false), wx)
   page.render([{ id: 'photos', state: 'ready',
     entries: types.map((_, n) => ({ n, kind: 'image' })),
     files: types.map((type, entry) => ({ entry, kind: 'image', mime: 'image/' + type })).reverse(),
   }])
-  return { page, events, disk, saved }
+  return { page, events, disk, saved, modals }
 }
 
 test('四张图按回执使用正确的后缀，逐张落盘、写入、清理，只授权一次', async () => {
-  const { page, events, disk, saved } = album()
-  await page.saveImages()
+  const { page, events, disk, saved, modals } = album()
+  await Promise.all([page.saveImages(), page.saveImages()])
   assert.deepEqual(saved, ['jpg', 'png', 'gif', 'jpg'])
   assert.deepEqual(events, ['privacy', 'scope.writePhotosAlbum', '3', 'unlink', '2', 'unlink', '1', 'unlink', '0', 'unlink'])
   assert.ok(page.data.saved)
@@ -52,14 +52,17 @@ test('四张图按回执使用正确的后缀，逐张落盘、写入、清理�
   assert.equal(disk.size, 0)
   await page.saveImages()
   assert.equal(saved.length, 4)
+  assert.deepEqual(modals.map(m => m.content), ['本次待保存 4 张，成功保存 4 张。'])
 })
 
 test('相册授权被拒时不下载原图，保留四张待保存项', async () => {
-  const { page, events } = album({ authorize({ fail }) { fail({ errMsg: 'authorize:fail auth deny' }) } })
+  const { page, events, modals } = album({ authorize({ fail }) { fail({ errMsg: 'authorize:fail auth deny' }) } })
   await page.saveImages()
   assert.deepEqual(events, ['privacy'])
   assert.equal(page.data.denied, true)
   assert.equal(page.data.imageCount, 4)
+  assert.equal(modals.length, 1)
+  assert.match(modals[0].content, /^本次待保存 4 张，成功保存 0 张。.*相册权限/s)
 })
 
 test('微信未声明隐私能力时不会错误引导用户去更改相册权限', async () => {
@@ -121,7 +124,7 @@ test('单张旧写入接口失败时使用支持的媒体接口，原文件不�
 
 test('批量中单张写入失败不阻塞后续项，再试只保存失败项，错误只带数值码', async () => {
   let writes = 0
-  const { page, disk } = album({
+  const { page, disk, modals } = album({
     saveImageToPhotosAlbum({ success, fail }) {
       if (++writes === 2) return fail({ errMsg: 'saveImageToPhotosAlbum:fail wxfile://private', errno: 1234 })
       success()
@@ -132,9 +135,13 @@ test('批量中单张写入失败不阻塞后续项，再试只保存失败项�
   assert.equal(page.data.entries[1].saved, false)
   assert.match(page.data.error, /1234/)
   assert.doesNotMatch(page.data.error, /private/)
+  assert.match(modals[0].content, /^本次待保存 4 张，成功保存 3 张。/)
+  assert.doesNotMatch(modals[0].content, /private/)
   assert.equal(disk.size, 0)
   await page.saveImages()
   assert.equal(writes, 5)
+  assert.equal(modals.length, 2)
+  assert.equal(modals[1].content, '本次待保存 1 张，成功保存 1 张。')
   assert.ok(page.data.saved)
   assert.equal(page.data.error, '')
 })

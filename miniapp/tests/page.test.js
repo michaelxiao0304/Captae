@@ -130,8 +130,62 @@ test('纯图片直接准备原图，按实际文件索引保存，同一任务�
   assert.deepEqual(saved, [['album', 0, 'image'], ['album', 1, 'image']])
 })
 
+test('自动保存等最后一张写入后仅提示一次，轮询和上批已保存图片不影响本次数量', async () => {
+  const { page, complete, modals } = fixture()
+  page.tapEntry(tap(0))
+  await page.prepare()
+  const first = { entry: 1, kind: 'image' }
+  await complete([first])
+  assert.equal(modals.length, 1)
+  assert.equal(modals[0].title, '图片保存结果')
+  assert.equal(modals[0].showCancel, false)
+  assert.equal(modals[0].content, '本次待保存 1 张，成功保存 1 张。')
+  page.tapEntry(tap(1))
+  await page.prepare()
+  let finish
+  page.api.save = () => new Promise(resolve => { finish = resolve })
+  const saving = complete([first, { entry: 2, kind: 'image' }])
+  await tick()
+  await page.refresh()
+  assert.equal(modals.length, 1)
+  finish()
+  await saving
+  await page.refresh()
+  assert.equal(modals.length, 2)
+  assert.equal(modals[1].content, modals[0].content)
+})
+
+test('图片没有下载成功也计入本次总数，只有微信实际写入的图片计入成功数', async () => {
+  const { page, complete, modals } = fixture()
+  page.tapEntry(tap(0)); page.tapEntry(tap(1))
+  await page.prepare()
+  await complete([{ entry: 2, kind: 'image' }], { 1: 'network' })
+  assert.equal(modals.length, 1)
+  assert.match(modals[0].content, /^本次待保存 2 张，成功保存 1 张。/)
+  assert.match(modals[0].content, /重新选择/)
+  page.tapEntry(tap(0))
+  await page.prepare()
+  await complete([{ entry: 2, kind: 'image' }], { 1: 'network' })
+  assert.match(modals[1].content, /^本次待保存 1 张，成功保存 0 张。/)
+})
+
+test('自动保存中切到后台不弹出过期结果，回到前台后单独保存没有批量提示', async () => {
+  const { page, complete, modals } = fixture()
+  page.tapEntry(tap(0)); page.tapEntry(tap(1))
+  await page.prepare()
+  page.api.save = async () => page.onHide()
+  await complete([{ entry: 1, kind: 'image' }, { entry: 2, kind: 'image' }])
+  await page.onShow()
+  assert.equal(modals.length, 0)
+  assert.equal(page.data.imageCount, 1)
+  page.api.save = async () => {}
+  await page.tapEntry(tap(1))
+  assert.ok(page.data.entries[1].saved)
+  assert.equal(modals.length, 0)
+})
+
 test('图视频混选，取消画质保留选择，确认后只自动保存图片，视频单独保存', async () => {
-  const { page, requests, complete, saved } = fixture()
+  const { page, requests, complete, saved, modals } = fixture()
   page.tapEntry(tap(0)); page.tapEntry(tap(2)); await page.prepare()
   assert.equal(page.data.qualityOpen, true)
   page.chooseQuality({ detail: { value: '2' } })
@@ -148,14 +202,17 @@ test('图视频混选，取消画质保留选择，确认后只自动保存图�
   assert.equal(page.data.entries[2].ready, true)
   await page.tapEntry(tap(2))
   assert.deepEqual(saved[1], ['album', 0, 'video'])
+  assert.deepEqual(modals.map(m => m.content), ['本次待保存 1 张，成功保存 1 张。'])
 })
 
 test('单视频编号 0 保留，只有自动选项也需确认，未付款和受限任务不能展示或下载', async () => {
   const single = { ...album(), entries: [{ n: 0, kind: 'video', preview: 'frame' }], qualities: [] }
-  const { page, requests, previews, saved } = fixture(single)
+  const { page, requests, previews, saved, complete, modals } = fixture(single)
   page.tapEntry(tap(0)); await page.prepare()
   await page.confirmQuality()
   assert.deepEqual(requests[0][1], { entries: [0], quality: '' })
+  await complete([{ entry: 0, kind: 'video' }])
+  assert.equal(modals.length, 0)
   for (const state of ['payment_required', 'failed']) {
     page.render([{ ...single, state, id: state, files: [{ entry: 0, kind: 'video' }] }])
     assert.equal(page.data.entries.length, 0)
@@ -167,7 +224,7 @@ test('单视频编号 0 保留，只有自动选项也需确认，未付款和�
 })
 
 test('逐项保存被拒后可续存，避免重复写入成功的原图', async () => {
-  const { page, complete, saved } = fixture()
+  const { page, complete, saved, modals } = fixture()
   page.tapEntry(tap(1)); page.tapEntry(tap(0))
   await page.prepare()
   const save = page.api.save
@@ -177,11 +234,13 @@ test('逐项保存被拒后可续存，避免重复写入成功的原图', async
   }
   await complete([{ entry: 1, kind: 'image' }, { entry: 2, kind: 'image' }])
   assert.equal(page.data.denied, true)
+  assert.match(modals[0].content, /^本次待保存 2 张，成功保存 1 张。.*相册权限/s)
   assert.equal(page.data.imageCount, 1)
   page.api.save = save
   await page.saveImages()
   assert.equal(page.data.imageCount, 0)
   assert.deepEqual(saved, [['album', 0, 'image'], ['album', 1, 'image']])
+  assert.equal(modals[1].content, '本次待保存 1 张，成功保存 1 张。')
 })
 
 test('部分下载失败只重试失败项，切到后台或重新打开任务不自动保存', async () => {
