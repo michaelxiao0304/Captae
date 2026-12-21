@@ -1,6 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const path = require('node:path')
 const vm = require('node:vm')
 const { createRequire } = require('node:module')
 const { createPage, tap } = require('./harness.cjs')
@@ -49,6 +50,22 @@ test('存图咪默认导航、首页标题和本地头像一致，未提供基�
   }
   const icon = fs.readFileSync(require.resolve('../logo.png'))
   assert.deepEqual([icon.readUInt32BE(16), icon.readUInt32BE(20)], [144, 144])
+})
+
+test('小程序目录内待打包的图片和音频合计不超过 200 KiB', () => {
+  const root = path.resolve(__dirname, '..')
+  const { ignore } = require('../project.config.json').packOptions
+  const assets = []
+  let bytes = 0
+  for (const file of fs.readdirSync(root, { recursive: true })) {
+    if (!/\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|mp3|wav|aac|m4a|ogg|flac)$/i.test(file)) continue
+    const name = file.split(path.sep).join('/')
+    if (ignore.some(({ type, value }) => type === 'folder' ? name.startsWith(value + '/') : name === value)) continue
+    const size = fs.statSync(path.join(root, file)).size
+    bytes += size
+    assets.push(name + ' (' + size + ' B)')
+  }
+  assert.ok(bytes <= 200 * 1024, '请将设计原图移出 miniapp，当前共 ' + bytes + ' B\n' + assets.join('\n'))
 })
 
 function coldStart(failAt, times) {
