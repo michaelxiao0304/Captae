@@ -32,6 +32,6 @@ export function Panel({ children, className = '' }: { children: ReactNode; class
 }
 export function Header({ admin = false }: { admin?: boolean }) {
   return <header className="site-header"><a className="brand" href="/captae/">
-    <img src="/captae/logo.png" alt="" width="36" height="36" /><span>{t('多媒体助手')}</span></a>
+    <img src="/captae/logo.png?v=71a38b2f" alt="" width="36" height="36" /><span>{t('存图咪')}</span></a>
     <span className="header-caption">{admin ? t('控制台') : t('网页下载')}</span></header>
 }

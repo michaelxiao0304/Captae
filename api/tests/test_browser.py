@@ -1,5 +1,7 @@
+import hashlib
 import io
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -137,10 +139,20 @@ class BrowserFlow(unittest.TestCase):
             self.assertNotIn('Content-Disposition', headers)
         self.assertEqual(self.call('GET', path, cookie=alice, HTTP_RANGE='bytes=20-')[0], 416)
 
+    def test_both_pages_use_the_same_versioned_icon_as_the_miniapp(self):
+        status, headers, logo = self.call('GET', '/captae/logo.png')
+        self.assertEqual((status, headers['Content-Type']), (200, 'image/png'))
+        self.assertEqual(logo, (Path(__file__).resolve().parents[2] / 'miniapp/logo.png').read_bytes())
+        icon_url = b'/captae/logo.png?v=' + hashlib.sha256(logo).hexdigest()[:8].encode()
+        for path in ('/captae/', '/captae/admin/'):
+            body = self.call('GET', path)[2]
+            self.assertIn('<title>存图咪</title>'.encode(), body)
+            for rel in (b'icon', b'apple-touch-icon'):
+                self.assertRegex(body, rb'<link rel="' + rel + rb'"[^>]*href="' + re.escape(icon_url) + rb'"')
+
     def test_frontend_is_served_with_security_headers(self):
         status, headers, body = self.call('GET', '/captae/')
         self.assertEqual(status, 200)
-        self.assertIn('多媒体助手'.encode(), body)
         self.assertIn(b'/captae/app.js', body)
         self.assertIn("frame-ancestors 'none'", headers['Content-Security-Policy'])
         self.assertIn("script-src 'self';", headers['Content-Security-Policy'])

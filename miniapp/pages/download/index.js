@@ -8,7 +8,7 @@ function labels() {
     loggingIn: t('正在微信自动登录'),
     fee: t('确认有素材后需支付 ¥0.50，与是否下载无关；无素材不收费。'),
     paymentInfo: t('已发现可下载内容，支付后展示素材。'),
-    title: t('多媒体助手'), placeholder: t('粘贴帖子分享链接或整段分享文案'),
+    title: t('存图咪'), placeholder: t('粘贴帖子分享链接或整段分享文案'),
     platforms: t('支持 B 站、X、Instagram、小红书、抖音、微博图片、Threads 和 TikTok'),
     rights: t('请仅保存自己创作或已获授权的公开内容。'),
     notice: t('微信用户标识用于登录和区分个人任务。提交时只发送链接，保存时才请求相册写入权限。'),

@@ -14,7 +14,7 @@ module.exports = {
   "文件下载失败，请重新选择素材后重试。": "Download failed. Select the media and try again.",
   "微信登录已过期，请刷新重试。": "Your WeChat session expired. Refresh and try again.",
   "支持 B 站、X、Instagram、小红书、抖音、微博图片、Threads 和 TikTok": "Supports Bilibili, X, Instagram, Xiaohongshu, Douyin, Weibo photos, Threads and TikTok",
-  "多媒体助手": "Multimedia Assistant",
+  "存图咪": "存图咪",
   "粘贴帖子分享链接或整段分享文案": "Paste a post link or its share text",
   "读取链接": "Read link",
   "最近的任务": "Recent tasks",

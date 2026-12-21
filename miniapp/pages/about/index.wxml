@@ -1,5 +1,8 @@
 <view class="page">
-  <text class="title">{{title}}</text>
+  <view class="title">
+    <image src="/logo.png" mode="aspectFit" aria-hidden="true" />
+    <text>{{title}}</text>
+  </view>
   <text class="muted">{{transfer}}</text>
   <view class="panel">
     <text class="heading">{{source}}</text>

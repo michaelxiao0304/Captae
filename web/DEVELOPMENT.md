@@ -8,7 +8,9 @@ npm run build --prefix web
 npm test --prefix web
 ```
 
-构建生成 `web/dist/index.html`、`app.js`、`style.css`，三者一起提交、一起部署。API 只提供这三个构建文件与原 logo 的固定路由，不公开源码或依赖目录。控制台使用同一入口文件，通过路径选择页面。开发时先启动 `api/tests/serve_browser_fixture.py`，再 `npm run dev --prefix web`；Vite 将同源 API 请求代理到本机 8791。
+构建生成 `web/dist/index.html`、`app.js`、`style.css`，三者一起提交、一起部署。API 只提供这三个构建文件与 `web/logo.png` 的固定路由，不公开源码或依赖目录。控制台使用同一入口文件，通过路径选择页面。开发时先启动 `api/tests/serve_browser_fixture.py`，再 `npm run dev --prefix web`；Vite 将同源 API 请求代理到本机 8791。
+
+存图咪的页眉、标签页和主屏幕图标共用 `/captae/logo.png`。换图时同步替换 `web/logo.png` 和 `miniapp/logo.png`，将 `index.html` 和 `src/ui.tsx` 中的 `?v=` 更新为新文件 SHA-256 的前八位，重新构建后连同图片一起部署。
 
 ## Liquid Glass
 

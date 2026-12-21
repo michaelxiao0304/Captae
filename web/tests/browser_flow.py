@@ -28,8 +28,11 @@ async def main():
                     assert history['x'] >= result['x'] + result['width'], 'Wide screens keep history alongside media'
                 assert (await page.locator('main').bounding_box())['width'] <= 1280
             await page.set_viewport_size({'width':1440,'height':900})
-            assert await page.title() == '多媒体助手'
-            assert await page.locator('.brand').inner_text() == '多媒体助手'
+            assert await page.title() == '存图咪'
+            assert await page.locator('.brand').inner_text() == '存图咪'
+            logo = page.locator('.brand img')
+            assert await logo.evaluate('img => img.naturalWidth === 144 && img.naturalHeight === 144')
+            assert await page.locator('link[rel="icon"]').get_attribute('href') == await logo.get_attribute('src')
             # Multi-selection uses checkboxes; arrows move focus without changing selection.
             await page.get_by_role('checkbox').first.focus()
             await page.keyboard.press('Space')
@@ -115,7 +118,7 @@ async def main():
                     await phone.set_viewport_size({'width':width,'height':844})
                     assert not await phone.evaluate('document.documentElement.scrollWidth > innerWidth')
                     assert await phone.locator('#share').evaluate('e=>parseFloat(getComputedStyle(e).fontSize)') >= 16
-                assert await phone.title() == '多媒体助手'
+                assert await phone.title() == '存图咪'
                 await phone.screenshot(path='/tmp/captae-'+device+'-gallery.png', full_page=True)
                 await phone.set_viewport_size({'width':844,'height':390})
                 for box in await phone.get_by_role('checkbox').all(): await box.click()

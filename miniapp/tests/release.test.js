@@ -35,8 +35,20 @@ test('正式包在没有设备详情接口的微信中也能启动并走 HTTPS �
   assert.deepEqual((await app.api.request('GET', '/jobs')).jobs, [])
 })
 
-test('未提供基础信息接口时界面仍可显示中文', () => {
-  assert.equal(runModule('../lib/i18n').t('多媒体助手'), '多媒体助手')
+test('存图咪默认导航、首页标题和本地头像一致，未提供基础信息时仍能显示', () => {
+  const name = '存图咪'
+  assert.equal(runModule('../lib/i18n').t(name), name)
+  assert.equal(require('../app.json').window.navigationBarTitleText, name)
+  let title
+  const { page } = createPage({}, { setNavigationBarTitle(options) { title = options.title } })
+  assert.equal(title, name)
+  assert.equal(page.data.l.title, name)
+  for (const path of require('../app.json').pages) {
+    const markup = fs.readFileSync(require.resolve('../' + path + '.wxml'), 'utf8')
+    assert.match(markup, /<image[^>]+src="\/logo\.png"/)
+  }
+  const icon = fs.readFileSync(require.resolve('../logo.png'))
+  assert.deepEqual([icon.readUInt32BE(16), icon.readUInt32BE(20)], [144, 144])
 })
 
 function coldStart(failAt, times) {

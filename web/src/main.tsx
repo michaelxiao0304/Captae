@@ -5,6 +5,6 @@ import { t } from '../i18n.js'
 import './style.css'
 
 const admin = location.pathname.startsWith('/captae/admin')
-document.title = admin ? t('多媒体助手 · 控制台') : t('多媒体助手')
+document.title = admin ? t('存图咪 · 控制台') : t('存图咪')
 document.documentElement.lang = navigator.language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en'
 createRoot(document.getElementById('root')!).render(admin ? <Admin /> : <App />)

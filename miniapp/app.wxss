@@ -9,8 +9,9 @@ page {
   padding-bottom: calc(32px + env(safe-area-inset-bottom));
   margin: 0 auto;
 }
-.title, .heading, .muted, .name, .state { display: block; }
-.title { font-size: 26px; font-weight: 700; }
+.heading, .muted, .name, .state { display: block; }
+.title { display: flex; align-items: center; font-size: 26px; font-weight: 700; }
+.title image { width: 38px; height: 38px; margin-right: 10px; border-radius: 50%; }
 .heading { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; }
 .muted, .state, .error, .fallback { color: #56565f; font-size: 14px; }
 .muted, .error { margin-top: 8px; }

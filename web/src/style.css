@@ -6,7 +6,7 @@ body { margin: 0; min-width: 320px; }
 a { color: inherit; }
 .site-header { max-width: 1280px; margin: auto; padding: max(20px, env(safe-area-inset-top)) 40px 20px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .brand { display: inline-flex; align-items: center; gap: 12px; text-decoration: none; font-weight: 700; font-size: 21px; letter-spacing: -.5px; }
-.brand img { flex-shrink: 0; }
+.brand img { flex-shrink: 0; border-radius: 50%; }
 .header-caption { font-size: 13px; color: #737378; }
 main { max-width: 1280px; margin: auto; padding: 24px 40px max(40px, env(safe-area-inset-bottom)); }
 .intro { padding: 12px 0 32px; }
