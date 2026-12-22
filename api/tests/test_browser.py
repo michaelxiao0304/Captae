@@ -25,7 +25,7 @@ class BrowserFlow(unittest.TestCase):
     def call(self, method, path, data=None, cookie='', **headers):
         env = {}
         setup_testing_defaults(env)
-        body = json.dumps(data or {}).encode()
+        body = data if isinstance(data, bytes) else json.dumps(data or {}).encode()
         env.update(REQUEST_METHOD=method, PATH_INFO=path, HTTP_HOST='example.test',
                    HTTP_COOKIE=cookie, HTTP_X_CAPTAE_REQUEST='1', HTTP_ORIGIN='http://example.test',
                    CONTENT_LENGTH=str(len(body)))

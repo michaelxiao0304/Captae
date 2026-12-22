@@ -51,6 +51,10 @@ class WebApplication:
 
     @staticmethod
     def respond(start, status, data, headers=()):
+        if isinstance(data, bytes):
+            start('200 OK', [('Content-Type', 'image/jpeg'), ('Content-Length', str(len(data))),
+                  ('Cache-Control', 'no-store'), ('X-Content-Type-Options', 'nosniff')])
+            return [data]
         body = json.dumps(data).encode()
         start(f'{status} {HTTPStatus(status).phrase}', [('Content-Type', 'application/json'),
               ('Content-Length', str(len(body))), ('Cache-Control', 'no-store'), *headers])
@@ -113,7 +117,7 @@ class WebApplication:
 
     def __call__(self, env, start):
         path, method = env['PATH_INFO'], env['REQUEST_METHOD']
-        if not path.startswith('/captae'):
+        if not path.startswith('/captae') and not path.startswith('/v1/promotions'):
             return self.api(env, start)
         try:
             host = env.get('HTTP_HOST', '')
@@ -121,6 +125,10 @@ class WebApplication:
                     env.get('REMOTE_ADDR') in ('127.0.0.1', '::1') and 'HTTP_X_FORWARDED_PROTO' not in env and
                     urlsplit('//' + host).hostname in ('localhost', '127.0.0.1', '::1')):
                 raise Failure('forbidden', 403)
+            if method == 'GET' and path == '/v1/promotions':
+                return self.respond(start, 200, self.admin.promotions.public(env.get('QUERY_STRING', '')))
+            if method == 'GET' and path.startswith('/v1/promotions/images/'):
+                return self.respond(start, 200, self.admin.promotions.image(path.removeprefix('/v1/promotions/images/')))
             if path.startswith('/captae/admin/api/'):
                 status, data, headers = self.admin.route(env)
                 return self.respond(start, status, data, headers)

@@ -11,6 +11,7 @@ from http.cookies import SimpleCookie, CookieError
 from billing import digest
 from security import LOOPBACK, scheme, require_secure, require_same_origin
 from worker import Failure
+from promotions import Promotions
 
 COOKIE = 'captae_admin'
 PASSWORD_LOCK = threading.Lock()
@@ -36,6 +37,7 @@ def verify_password(password, encoded):
 class Admin:
     def __init__(self, api, bootstrap_hash=''):
         self.api, self.store = api, api.store
+        self.promotions = Promotions(self.store)
         with self.store.connect() as db:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS admin_account (id INTEGER PRIMARY KEY CHECK(id=1), password TEXT NOT NULL);
@@ -93,6 +95,12 @@ class Admin:
         path = env['PATH_INFO'].removeprefix('/captae/admin/api/')
         if path == 'login' and method == 'POST': return self.login(env, self.api.body(env))
         session = self.session(env)
+        if path == 'promotions/upload' and method == 'POST':
+            return 201, self.promotions.upload(env), []
+        if path == 'promotions' and method in ('GET', 'POST'):
+            return 200, self.promotions.manage(self.api.body(env) if method == 'POST' else None), []
+        if path.startswith('promotions/images/') and method == 'GET':
+            return 200, self.promotions.image(path.removeprefix('promotions/images/'), admin=True), []
         if path == 'logout' and method == 'POST':
             with self.store.connect() as db: db.execute('DELETE FROM admin_sessions WHERE hash=?', (session,))
             return 200, {'ok': True}, [self.cookie('', env, 0)]
