@@ -1,9 +1,14 @@
 const gallery = require('../../lib/gallery')
 const album = require('../../lib/album')
 const { t } = require('../../lib/i18n')
+const { createPromotions } = require('../../lib/promotions')
+const config = require('../../config')
 
 function labels() {
   return {
+    ad: t('广告'), closeAd: t('关闭广告'), details: t('查看详情'), enter: t('进入下载主页'),
+    intro: t('粘贴分享链接，预览并保存所选素材到相册。'), tool: t('图片与视频保存'),
+    back: t('返回存图咪'),
     loggingIn: t('正在微信自动登录'),
     title: t('存图咪'), placeholder: t('粘贴帖子分享链接或整段分享文案'),
     platforms: t('支持 B 站、X、Instagram、小红书、抖音、微博图片、Threads 和 TikTok'),
@@ -88,12 +93,13 @@ function showImageResult(total, saved, error) {
 
 Page({
   data: {
+    promoEntry: null, promoTop: null, promoDetail: null,
     text: '', overseas: false, focus: false, jobs: [], current: null, entries: [], selectedCount: 0, imageCount: 0,
     qualities: [], quality: 0, qualityOpen: false, downloading: false, failure: '', syncError: '',
     authenticated: false, busy: false, error: '', saving: '', saved: false,
     denied: false, systemDenied: false, reading: false,
   },
-  onLoad() {
+  onLoad(query) {
     this.setData({ l: labels() })
     wx.setNavigationBarTitle({ title: this.data.l.title })
     this.api = getApp().api
@@ -101,9 +107,29 @@ Page({
     this.memory = new Map()
     this.activePreviews = 0
     this.version = 0
+    if (wx.request && !Object.keys(query || {}).length) {
+      const base = (config.apiBase || config.simulatorBase).replace(/\/$/, '')
+      this.promos = createPromotions({
+        read: key => wx.getStorageSync(key), write: (key, value) => wx.setStorageSync(key, value),
+        fetchConfig: () => new Promise((resolve, reject) => wx.request({
+          method: 'GET', url: base + '/v1/promotions?channel=miniapp', timeout: 2000, fail: reject,
+          success: res => res.statusCode === 200 ? resolve(res.data) : reject(),
+        })),
+        preload: path => new Promise((resolve, reject) => wx.downloadFile({
+          url: base + path, timeout: 2000, fail: reject,
+          success: res => res.statusCode === 200 ? resolve(res.tempFilePath) : reject(),
+        })),
+        render: patch => { if (this.visible && !this.unloaded) this.setData(patch) },
+      })
+    }
   },
-  onShow() { this.visible = true; return this.refresh() },
+  enterTool() { this.promos?.enter() },
+  dismissBanner() { this.promos?.dismiss() },
+  promoInfo(e) { this.promos?.info(e.currentTarget.dataset.slot) },
+  touchTool() { this.promos?.touch() },
+  onShow() { this.visible = true; this.promos?.show(); return this.refresh() },
   onHide() {
+    this.promos?.hide()
     this.visible = false
     this.version++
     this.lastShown = null
@@ -112,6 +138,7 @@ Page({
   },
   onUnload() { this.onHide(); this.unloaded = true },
   input(e) {
+    this.touchTool()
     const text = e.detail.value
     this.pendingRequest = null
     if (!text.trim()) this.releaseRead()

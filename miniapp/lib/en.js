@@ -1,4 +1,7 @@
 module.exports = {
+  "广告": "Ad", "关闭广告": "Close ad", "查看详情": "View details", "进入下载主页": "Open downloader",
+  "图片与视频保存": "Save pictures and videos", "返回存图咪": "Back to Cuntumi",
+  "粘贴分享链接，预览并保存所选素材到相册。": "Paste a link to preview and save selected media to your album.",
   "开源代码": "Source code",
   "请仅保存自己创作或已获授权的公开内容。": "Only save public content you created or have permission to use.",
   "微信用户标识用于登录和区分个人任务。提交时只发送链接，保存时才请求相册写入权限。": "Your WeChat ID is used to sign in and keep your tasks separate. Only the link is submitted. Album access is requested when saving.",

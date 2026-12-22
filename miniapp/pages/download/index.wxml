@@ -1,5 +1,31 @@
 <page-meta page-style="{{qualityOpen ? 'overflow: hidden;' : ''}}" />
-<view class="page">
+<view wx:if="{{promoDetail || promoEntry}}" class="page">
+  <view class="row">
+    <view class="title"><image src="/logo.png" mode="aspectFit" aria-hidden="true" /><text>{{l.title}}</text></view>
+    <button class="small" hover-class="pressed" bindtap="enterTool">{{l.closeAd}}</button>
+  </view>
+  <view wx:if="{{promoDetail}}" class="panel promo-detail">
+    <text class="promo-label">{{l.ad}} · {{promoDetail.brand}}</text>
+    <image mode="widthFix" src="{{promoDetail.src}}" binderror="enterTool" />
+    <text class="heading">{{promoDetail.title}}</text>
+    <text class="muted">{{promoDetail.detail}}</text>
+    <button class="primary" hover-class="pressed" bindtap="enterTool">{{l.back}}</button>
+  </view>
+  <block wx:else>
+    <view class="promo-intro">
+      <text class="heading">{{l.tool}}</text><text class="muted">{{l.intro}}</text>
+      <button class="primary" hover-class="pressed" bindtap="enterTool">{{l.enter}}</button>
+    </view>
+    <view class="panel promo-card">
+      <image mode="aspectFill" src="{{promoEntry.src}}" binderror="enterTool" />
+      <view class="row">
+        <view class="promo-copy"><text class="promo-label">{{l.ad}} · {{promoEntry.brand}}</text><text class="heading">{{promoEntry.title}}</text></view>
+        <button wx:if="{{promoEntry.detail}}" data-slot="entry" class="promo-link" hover-class="pressed" bindtap="promoInfo">{{l.details}} ›</button>
+      </view>
+    </view>
+  </block>
+</view>
+<view class="page" hidden="{{!!promoDetail || !!promoEntry}}" bindtouchstart="touchTool">
   <view class="row">
     <view class="title">
       <image src="/logo.png" mode="aspectFit" aria-hidden="true" />
@@ -8,12 +34,20 @@
     <navigator class="about" url="/pages/about/index">{{l.about}}</navigator>
   </view>
   <text class="muted">{{l.platforms}}</text>
+  <view class="panel promo-card row promo-top" wx:if="{{promoTop && !promoEntry && !promoDetail}}">
+    <image mode="aspectFill" src="{{promoTop.src}}" binderror="dismissBanner" />
+    <view class="promo-copy">
+      <text class="promo-label">{{l.ad}} · {{promoTop.brand}}</text><text class="heading">{{promoTop.title}}</text>
+      <button wx:if="{{promoTop.detail}}" data-slot="home_top" class="promo-link" hover-class="pressed" bindtap="promoInfo">{{l.details}} ›</button>
+    </view>
+    <button class="promo-close" hover-class="pressed" aria-label="{{l.closeAd}}" bindtap="dismissBanner">×</button>
+  </view>
   <view class="panel">
     <view class="row">
       <text class="heading">{{l.link}}</text>
       <button class="small" hover-class="pressed" disabled="{{!text}}" bindtap="clearInput">{{l.clear}}</button>
     </view>
-    <textarea wx:if="{{!qualityOpen}}" class="share" maxlength="4096" value="{{text}}" focus="{{focus}}" bindblur="blur" bindinput="input" placeholder="{{l.placeholder}}" />
+    <textarea wx:if="{{!qualityOpen && !promoDetail && !promoEntry}}" class="share" maxlength="4096" value="{{text}}" focus="{{focus}}" bindfocus="touchTool" bindblur="blur" bindinput="input" placeholder="{{l.placeholder}}" />
     <view wx:else class="share">{{text}}</view>
     <text class="muted">{{l.rights}}</text>
     <text wx:if="{{!authenticated && !syncError}}" class="muted">{{l.loggingIn}}</text>
