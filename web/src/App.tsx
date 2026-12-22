@@ -6,10 +6,12 @@ import { isMobile, imageFiles, downloadImages } from '../save.js'
 import { Button, Header, Panel, TextField } from './ui'
 import { Gallery } from './Gallery'
 import { SavePanels } from './SavePanels'
+import { usePromotions } from './Promotions'
 import * as model from './model'
 import type { Job, Modal } from './types'
 
 export function App() {
+  const ads = usePromotions()
   const state = useSyncExternalStore(model.subscribe, model.snapshot)
   const [text, setText] = useState(''), [token, setToken] = useState('')
   const shareInput = useRef<HTMLInputElement>(null)
@@ -64,9 +66,10 @@ export function App() {
     if (job.entries?.filter(e => entries.includes(e.n)).every(e => e.kind === 'image')) void prepare(job, entries, '')
     else setModal({ kind: 'quality', job, entries })
   }
-  return <><Header /><main>
+  return <><Header />{ads.overlay}<main hidden={!!ads.overlay} onPointerDownCapture={ads.touch} onFocusCapture={ads.touch} onKeyDownCapture={ads.touch}>
     <section className="intro"><span className="eyebrow">Bilibili · X · Instagram · {t('小红书')} · {t('抖音')} · {t('微博图片')} · Threads · TikTok</span>
       <h1>{t('让喜欢的内容，留在手边。')}</h1><p>{t('粘贴分享链接，下载图片、动图与视频。')}</p></section>
+    {ads.banner}
     <form id="share-form" className="panel composer" onSubmit={event => {
       event.preventDefault()
       if (mobile) (document.activeElement as HTMLElement)?.blur()

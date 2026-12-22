@@ -34,9 +34,10 @@ export function displayJob(job?: Job): Job | undefined {
 export async function request<T>(base: string, method: string, path: string, data?: unknown): Promise<T> {
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 25000)
   try {
+    const file = typeof File !== 'undefined' && data instanceof File
     const response = await fetch(base + path, { method, credentials: 'same-origin', signal: controller.signal,
-      headers: { 'Content-Type': 'application/json', 'X-Captae-Request': '1' },
-      body: data === undefined ? undefined : JSON.stringify(data) })
+      headers: { 'Content-Type': file ? data.type : 'application/json', 'X-Captae-Request': '1' },
+      body: file ? data : data === undefined ? undefined : JSON.stringify(data) })
     const body = await response.json()
     if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'network')
     return body
