@@ -1,12 +1,1 @@
-<view class="page">
-  <view class="title">
-    <image src="/logo.png" mode="aspectFit" aria-hidden="true" />
-    <text>{{title}}</text>
-  </view>
-  <text class="muted">{{transfer}}</text>
-  <view class="panel">
-    <text class="heading">{{source}}</text>
-    <text class="muted">Captae · AGPL-3.0-or-later</text>
-    <text class="muted source" user-select="true">https://github.com/michaelxiao0304/Captae/tree/codex/wechat-miniapp</text>
-  </view>
-</view>
+<view class="page about-version"><text user-select="true">{{version}}</text></view>

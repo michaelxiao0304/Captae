@@ -44,10 +44,8 @@ test('存图咪默认导航、首页标题和本地头像一致，未提供基�
   const { page } = createPage({}, { setNavigationBarTitle(options) { title = options.title } })
   assert.equal(title, name)
   assert.equal(page.data.l.title, name)
-  for (const path of require('../app.json').pages) {
-    const markup = fs.readFileSync(require.resolve('../' + path + '.wxml'), 'utf8')
-    assert.match(markup, /<image[^>]+src="\/logo\.png"/)
-  }
+  const home = fs.readFileSync(require.resolve('../pages/download/index.wxml'), 'utf8')
+  assert.match(home, /<image[^>]+src="\/logo\.png"/)
   const icon = fs.readFileSync(require.resolve('../logo.png'))
   assert.deepEqual([icon.readUInt32BE(16), icon.readUInt32BE(20)], [144, 144])
 })
@@ -197,16 +195,46 @@ test('迟到的境外路由校验不改变新粘贴的境内链接', async () =>
   assert.equal(page.data.error, '')
 })
 
-test('下载首页不展示源码和仓库链接，关于页保留许可证及源码入口', () => {
+test('下载首页保留关于入口，不展示源码和仓库链接', () => {
   const home = fs.readFileSync(require.resolve('../pages/download/index.wxml'), 'utf8')
   assert.doesNotMatch(home, /github\.com|AGPL|l\.source/)
   assert.match(home, /pages\/about\/index/)
   assert.doesNotMatch(home, /l\.(loggedIn|free|transfer)|AWS|新加坡/)
   assert.match(home, /!authenticated && !syncError/)
   assert.match(home, /disabled="{{reading \|\| busy \|\| !authenticated \|\| !!saving}}" bindtap="submit"/)
-  assert.match(fs.readFileSync(require.resolve('../pages/about/index.wxml'), 'utf8'), /{{transfer}}/)
   assert.ok(require('../app.json').pages.includes('pages/about/index'))
-  assert.match(fs.readFileSync(require.resolve('../pages/about/index.wxml'), 'utf8'), /github\.com\/michaelxiao0304\/Captae/)
+})
+
+function openAbout(getAccountInfoSync) {
+  let page, title
+  const wx = { getAccountInfoSync, setNavigationBarTitle(options) { title = options.title } }
+  const load = createRequire(require.resolve('../pages/about/index'))
+  runModule('../pages/about/index', {
+    wx, Page(options) { page = options },
+    require: name => name === '../../lib/i18n' ? runModule('../lib/i18n', { wx }) : load(name),
+  })
+  page.setData = patch => { page.data = { ...page.data, ...patch } }
+  page.onLoad()
+  assert.equal(title, '关于')
+  return page.data.version
+}
+
+test('关于页正文只有版本号，正式版显示微信实际返回的版本', () => {
+  const markup = fs.readFileSync(require.resolve('../pages/about/index.wxml'), 'utf8')
+  assert.equal(markup.replace(/<[^>]+>/g, '').trim(), '{{version}}')
+  assert.doesNotMatch(markup, /<image|<navigator|github\.com/)
+  assert.equal(openAbout(() => ({ miniProgram: { envVersion: 'release', version: '3.0.1' } })), '3.0.1')
+})
+
+test('开发版、体验版及微信未能提供版本时显示随包版本号', () => {
+  const { buildVersion } = require('../config')
+  assert.match(buildVersion, /^\d+\.\d+\.\d+$/)
+  for (const envVersion of ['develop', 'trial']) {
+    assert.equal(openAbout(() => ({ miniProgram: { envVersion, version: '0.0.0' } })), buildVersion)
+  }
+  assert.equal(openAbout(() => ({ miniProgram: { envVersion: 'release', version: '' } })), buildVersion)
+  assert.equal(openAbout(), buildVersion)
+  assert.equal(openAbout(() => { throw new Error('unavailable') }), buildVersion)
 })
 
 test('发布包不包含支付入口、下单接口或收费文案', () => {

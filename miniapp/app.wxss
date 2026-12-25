@@ -16,7 +16,7 @@ page {
 .muted, .state, .error, .fallback { color: #56565f; font-size: 14px; }
 .muted, .error { margin-top: 8px; }
 .about { min-width: 44px; line-height: 44px; text-align: right; font-size: 14px; color: #56565f; }
-.source { word-break: break-all; }
+.about-version { padding-top: 32px; text-align: center; font-size: 18px; font-weight: 500; }
 .error { color: #962f1b; }
 .panel { margin-top: 16px; padding: 16px; background: #fff; border: 1px solid #e3e3e8; border-radius: 20px; }
 .row { display: flex; align-items: center; justify-content: space-between; }
