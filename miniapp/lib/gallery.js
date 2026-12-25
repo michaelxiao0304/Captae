@@ -54,10 +54,4 @@ function availableImages(entries) {
   return entries.filter(entry => entry.kind === 'image' && entry.ready && !entry.saved)
 }
 
-function qualityOptions(job, best) {
-  return [{ label: best, value: '' }, ...(job?.qualities || []).map(q => ({
-    label: q.label + (q.bytes ? ' · ' + Math.round(q.bytes / 1048576) + ' MB' : ''), value: q.label,
-  }))]
-}
-
-module.exports = { downloading, displayJob, session, cards, availableImages, qualityOptions }
+module.exports = { downloading, displayJob, session, cards, availableImages }

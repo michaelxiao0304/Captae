@@ -264,7 +264,7 @@ test('隐私拒绝不会打开相册权限设置，重新同意后可保存', as
   allow = true
   await page.saveImages()
   assert.equal(saves, 1)
-  assert.ok(page.data.saved)
+  assert.ok(page.data.entries[0].saved)
 })
 
 test('相册权限设置返回后提示用户重试，权限变更本身不自动写入', async () => {
@@ -280,7 +280,7 @@ test('相册权限设置返回后提示用户重试，权限变更本身不自�
   assert.equal(saves, 1)
   await page.tapEntry(tap(0))
   assert.equal(saves, 2)
-  assert.ok(page.data.saved)
+  assert.ok(page.data.entries[0].saved)
 })
 
 test('权限 API 不可用时有可执行的提示，不能直接尝试写相册', async () => {

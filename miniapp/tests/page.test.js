@@ -29,7 +29,7 @@ test('没有图片或视频时显示提示且不能准备或保存空任务', as
     await page.prepare()
     await page.saveImages()
     assert.equal(requested, false)
-    assert.equal(page.data.saved, false)
+    assert.equal(page.data.entries.some(item => item.saved), false)
   }
   page.render([{ id: 'empty', state: 'select', entries: [{ n: 1, kind: 'image' }] }])
   assert.equal(page.data.current.state, 'select', 'thumbnail failure must not hide a valid image/GIF')
@@ -193,8 +193,7 @@ test('图视频混选，取消画质保留选择，确认后只自动保存图�
   assert.equal(page.data.selectedCount, 2)
   assert.equal(requests.length, 0)
   await page.prepare()
-  assert.equal(page.data.quality, 0)
-  page.chooseQuality({ detail: { value: '1' } })
+  assert.equal(page.data.qualities[page.data.quality].value, '720p')
   await page.confirmQuality()
   assert.deepEqual(requests, [['/jobs/album/download', { entries: [1, 3], quality: '720p' }]])
   await complete([{ entry: 3, kind: 'video' }, { entry: 1, kind: 'image' }])
@@ -202,7 +201,92 @@ test('图视频混选，取消画质保留选择，确认后只自动保存图�
   assert.equal(page.data.entries[2].ready, true)
   await page.tapEntry(tap(2))
   assert.deepEqual(saved[1], ['album', 0, 'video'])
-  assert.deepEqual(modals.map(m => m.content), ['本次待保存 1 张，成功保存 1 张。'])
+  assert.deepEqual(modals.map(m => m.content), ['本次待保存 1 张，成功保存 1 张。', '视频已保存到相册。'])
+})
+
+test('按数字选最高画质，手动降档后确认使用该档，取消重开恢复最高档', async () => {
+  const qualities = ['720p', '1080p', '360p'].map(label => ({ label, bytes: 2097152 }))
+  const { page, requests } = fixture({ ...album(), qualities })
+  await page.tapEntry(tap(2))
+  const selected = () => page.data.qualities[page.data.quality].value
+  const low = () => page.chooseQuality({ detail: { value: page.data.qualities.findIndex(q => q.value === '360p') } })
+  await page.prepare()
+  assert.equal(selected(), '1080p')
+  assert.equal(page.data.qualities[page.data.quality].label, '1080p', '不要把预估大小误作最终文件大小')
+  low()
+  assert.equal(selected(), '360p')
+  page.cancelQuality()
+  await page.prepare()
+  assert.equal(selected(), '1080p')
+  low()
+  await page.confirmQuality()
+  assert.equal(requests[0][1].quality, '360p')
+})
+
+test('多视频分开选各自的最高档，混选优先各取最高，手动只能选共同档位', async () => {
+  const entries = [{ n: 1, kind: 'video', qualities: ['1080p', '360p'] }, { n: 2, kind: 'video', qualities: ['720p', '360p'] }]
+  const { page } = fixture({ ...album(), entries, qualities: ['360p', '720p', '1080p'].map(label => ({ label })) })
+  await page.tapEntry(tap(1))
+  await page.prepare()
+  assert.equal(page.data.qualities[page.data.quality].value, '720p')
+  assert.ok(!page.data.qualities.some(q => q.value === '1080p'))
+  page.cancelQuality()
+  await page.tapEntry(tap(0))
+  await page.prepare()
+  assert.deepEqual([...page.data.qualities.map(q => q.value)], ['', '360p'])
+  assert.equal(page.data.qualities[page.data.quality].value, '')
+})
+
+test('视频就绪仅提醒一次，保存过程中只标记当前卡片，微信写入成功才弹窗', async () => {
+  const single = { ...album(), entries: [{ n: 0, kind: 'video' }], qualities: [{label:'720p'}] }
+  const { page, requests, complete, modals, toasts } = fixture(single)
+  await page.tapEntry(tap(0))
+  await page.prepare()
+  await page.confirmQuality()
+  assert.equal(requests[0][1].quality, '720p')
+  assert.equal(toasts.length, 0)
+  await complete([{ entry: 0, kind: 'video' }])
+  await page.refresh()
+  assert.deepEqual(toasts.map(t => t.title), ['视频已就绪，点击卡片保存'])
+  assert.equal(modals.length, 0)
+  let finish
+  page.api.save = () => new Promise(resolve => { finish = resolve })
+  const saving = page.tapEntry(tap(0))
+  await tick()
+  assert.equal(page.data.savingVideo, page.data.entries[0].key)
+  assert.equal(modals.length, 0)
+  finish()
+  await saving
+  assert.ok(page.data.entries[0].saved)
+  assert.ok(!page.data.savingVideo)
+  await page.tapEntry(tap(0))
+  await page.refresh()
+  assert.deepEqual(modals.map(m => m.content), ['视频已保存到相册。'])
+  assert.equal(modals[0].showCancel, false)
+})
+
+test('视频保存取消不弹成功，允许重试，离开页面不弹旧任务通知', async () => {
+  const { page, modals, toasts } = fixture({ ...album(), state: 'ready', files: [{entry:3,kind:'video'}] })
+  page.api.save = async () => { throw new Error('save_cancelled') }
+  await page.tapEntry(tap(2))
+  assert.ok(!page.data.entries[2].saved && page.data.error)
+  assert.equal(modals.length, 0)
+  page.api.save = async () => page.onHide()
+  await page.tapEntry(tap(2))
+  assert.equal(modals.length, 0)
+  assert.equal(toasts.length, 0)
+})
+
+test('已完成的历史视频和本次失败的视频不触发就绪提醒', async () => {
+  const { page, toasts, modals, complete } = fixture({ ...album(), state: 'ready',
+    entries: [{n:1,kind:'video'}, {n:2,kind:'video'}], files:[{entry:1,kind:'video'}] })
+  await page.tapEntry(tap(1))
+  await page.prepare()
+  await page.confirmQuality()
+  await complete([{entry:1,kind:'video'}], {2:'network'})
+  assert.equal(toasts.length, 0)
+  assert.equal(modals.length, 0)
+  assert.equal(page.data.entries[1].failed, true)
 })
 
 test('单视频编号 0 保留，只有自动选项也需确认，未付款和受限任务不能展示或下载', async () => {
@@ -289,7 +373,7 @@ test('相同任务轮询和逐张保存不替换整组缩略图', async () => {
   await page.saveImages()
   assert.ok(!patches.some(fields => fields.includes('entries')))
   assert.equal(page.data.entries[1].saved, true)
-  assert.equal(page.data.saved, false, '未下载的视频仍可选择')
+  assert.equal(page.data.entries[2].saved, false, '未下载的视频仍可选择')
 })
 
 test('刷新只重试失败的预览，缩略图同时最多加载三张', async () => {

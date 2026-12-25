@@ -74,13 +74,13 @@
           </view>
           <view class="caption">
             <text class="name">{{item.label}}</text>
-            <text class="state {{item.ready || item.selected ? 'active' : ''}}">{{item.saved ? l.saved : item.ready ? l.ready : item.pending ? l.waiting : item.selected ? l.selected : item.failed ? l.again : l.choose}}</text>
+            <text class="state {{item.ready || item.selected ? 'active' : ''}}">{{item.saved ? l.saved : savingVideo === item.key ? l.saving : item.ready ? l.ready : item.pending ? l.waiting : item.selected ? l.selected : item.failed ? l.again : l.choose}}</text>
           </view>
         </button>
       </view>
       <button class="primary" hover-class="pressed" disabled="{{busy || downloading || !selectedCount || !!saving}}" bindtap="prepare">{{l.get}} ({{selectedCount}})</button>
       <button wx:if="{{imageCount}}" class="secondary" hover-class="pressed" disabled="{{busy || downloading || !!saving}}" bindtap="saveImages">{{l.batch}} ({{imageCount}})</button>
-      <text wx:if="{{saving || saved}}" class="muted">{{saving || l.saved}}</text>
+      <text wx:if="{{saving && !savingVideo}}" class="muted">{{saving}}</text>
     </block>
     <view wx:if="{{error}}" class="error" role="alert">{{error}}</view>
     <button wx:if="{{denied}}" class="secondary" hover-class="pressed" open-type="openSetting" bindopensetting="settingsChanged">{{l.settings}}</button>

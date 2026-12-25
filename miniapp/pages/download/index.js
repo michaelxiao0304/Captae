@@ -1,4 +1,5 @@
 const gallery = require('../../lib/gallery')
+const { qualityOptions } = require('../../lib/quality')
 const album = require('../../lib/album')
 const { t } = require('../../lib/i18n')
 const { createPromotions } = require('../../lib/promotions')
@@ -22,7 +23,7 @@ function labels() {
     choose: t('点击选择'), selected: t('已选择'), waiting: t('正在下载'), again: t('下载失败，可重新选择'),
     ready: t('已下载 · 点击保存'), batch: t('批量保存图片'), saved: t('已保存到相册'),
     qualityTitle: t('选择下载清晰度'), quality: t('清晰度'), cancel: t('取消'), start: t('开始下载'),
-    auto: t('当前视频仅支持自动选择清晰度。'), retry: t('重试'), settings: t('打开相册权限设置'),
+    auto: t('没有可切换的清晰度，将按可用画质下载。'), retry: t('重试'), settings: t('打开相册权限设置'),
     systemSettings: t('打开手机设置'),
     privacy: t('隐私保护指引'), saving: t('正在保存'), limits: t('文件保留约 1 小时，每个任务最多 48 项、合计 190 MiB。'),
   }
@@ -96,7 +97,7 @@ Page({
     promoEntry: null, promoTop: null, promoDetail: null,
     text: '', overseas: false, focus: false, jobs: [], current: null, entries: [], selectedCount: 0, imageCount: 0,
     qualities: [], quality: 0, qualityOpen: false, downloading: false, failure: '', syncError: '',
-    authenticated: false, busy: false, error: '', saving: '', saved: false,
+    authenticated: false, busy: false, error: '', saving: '', savingVideo: '',
     denied: false, systemDenied: false, reading: false,
   },
   onLoad(query) {
@@ -133,7 +134,7 @@ Page({
     this.visible = false
     this.version++
     this.lastShown = null
-    this.autoImages = null
+    this.pendingBatch = null
     clearTimeout(this.timer)
   },
   onUnload() { this.onHide(); this.unloaded = true },
@@ -181,21 +182,19 @@ Page({
     if (snapshot === this.lastShown) return
     this.lastShown = snapshot
     const changed = this.currentId !== job?.id
-    if (changed) this.autoImages = null
+    if (changed) this.pendingBatch = null
     this.currentId = job?.id
     if (job && !this.memory.has(job.id)) this.memory.set(job.id, gallery.session())
     const memory = this.memory.get(this.currentId)
     const entries = job ? gallery.cards(job, memory, this.data.l) : []
     const selected = entries.filter(e => e.selected)
     if (memory) memory.selected = new Set(selected.map(e => e.n))
-    const qualities = gallery.qualityOptions(job, this.data.l.best)
     const downloading = gallery.downloading(job?.state)
     const qualityOpen = this.data.qualityOpen && !changed && !downloading && selected.some(e => e.kind === 'video')
     this.setData({
       current: job ? { id: job.id, state: job.state, title: job.title || '', label: stateName(job.state) } : null,
       entries, downloading, selectedCount: selected.length, imageCount: gallery.availableImages(entries).length,
-      saved: entries.length > 0 && entries.every(e => e.saved),
-      qualities, qualityOpen, quality: qualityOpen && qualities[this.data.quality] ? this.data.quality : 0,
+      qualityOpen,
       failure: job?.error ? message(job.error) : '',
       ...(changed ? { denied: false, systemDenied: false, error: '' } : {}),
     })
@@ -244,8 +243,13 @@ Page({
     if (!item || (key && key !== item.key) || item.pending || item.saved ||
         this.data.qualityOpen || this.data.busy || this.data.saving) return
     if (item.ready) {
-      await this.saveFiles([item])
-      return this.savePendingImages()
+      const saved = await this.saveFiles([item])
+      if (saved && item.kind === 'video') {
+        await new Promise(resolve => wx.showModal({
+          title: t('视频保存成功'), content: t('视频已保存到相册。'), showCancel: false, complete: resolve,
+        }))
+      }
+      return this.finishBatch()
     }
     const { selected } = this.memory.get(this.currentId)
     if (item.selected) selected.delete(item.n)
@@ -263,7 +267,7 @@ Page({
       this.render(jobs)
       this.setData({ syncError: '', authenticated: true })
       if (jobs.some(j => pending.includes(j.state))) delay = 1500
-      await this.savePendingImages()
+      await this.finishBatch()
     } catch (err) {
       if (!this.visible || version !== this.version) return
       // Only retry initial sign-in/list loading, never replay a write.
@@ -310,7 +314,8 @@ Page({
     const selected = this.data.entries.filter(e => e.selected)
     if (!selected.length || this.data.busy || this.data.saving || this.data.downloading || this.data.qualityOpen) return
     if (selected.some(e => e.kind === 'video')) {
-      this.setData({ qualityOpen: true, quality: 0 })
+      const qualities = qualityOptions(this.tasks.get(this.currentId), selected.map(e => e.n), this.data.l.best)
+      this.setData({ qualityOpen: true, quality: 0, qualities })
       return
     }
     return this.download(selected, '')
@@ -329,21 +334,20 @@ Page({
   async download(selected, quality) {
     if (!selected.length || this.data.busy || this.data.saving || this.data.downloading) return
     const entries = selected.map(e => e.n)
-    const images = selected.filter(e => e.kind === 'image').map(e => e.n)
     this.setData({ busy: true, error: '' })
     try {
       const job = await this.api.request('POST', '/jobs/' + this.currentId + '/download', { entries, quality })
       if (this.unloaded) return
       const memory = this.memory.get(job.id)
       for (const n of entries) memory?.selected.delete(n)
-      await this.acceptJob(job, images)
+      await this.acceptJob(job, selected)
     } catch (err) { this.setData({ error: message(err.message) }) }
     finally { if (!this.unloaded) this.setData({ busy: false }) }
   },
-  async acceptJob(job, images) {
+  async acceptJob(job, selected) {
     this.version++
     this.currentId = job.id
-    this.autoImages = this.visible && images?.length ? new Set(images) : null
+    this.pendingBatch = this.visible ? selected : null
     this.setData({ denied: false, systemDenied: false, qualityOpen: false })
     this.render([job, ...Array.from(this.tasks.values()).filter(j => j.id !== job.id)])
     await this.refresh()
@@ -352,14 +356,21 @@ Page({
     if (this.data.busy || this.data.downloading || this.data.qualityOpen) return
     return this.saveImageBatch(gallery.availableImages(this.data.entries))
   },
-  savePendingImages() {
+  finishBatch() {
     // A previous file can still be in the native album dialog when a batch finishes.
-    if (!this.autoImages || this.data.downloading || this.data.saving || !this.visible) return
-    const batch = this.autoImages
-    this.autoImages = null
+    if (!this.pendingBatch || this.data.downloading || this.data.saving || !this.visible) return
+    const batch = this.pendingBatch
+    this.pendingBatch = null
+    const images = new Set(batch.filter(e => e.kind === 'image').map(e => e.n))
+    if (!images.size) {
+      if (batch.every(e => this.data.entries.some(card => card.key === e.key && card.ready && !card.saved))) {
+        wx.showToast({ title: t('视频已就绪，点击卡片保存'), icon: 'none' })
+      }
+      return
+    }
     // Keep the original selection count even if some downloads failed.
-    const entries = gallery.availableImages(this.data.entries).filter(item => batch.has(item.n))
-    return this.saveImageBatch(entries, batch.size)
+    const entries = gallery.availableImages(this.data.entries).filter(item => images.has(item.n))
+    return this.saveImageBatch(entries, images.size)
   },
   async saveImageBatch(entries, total = entries.length) {
     if (!total || !this.visible || this.data.saving) return
@@ -377,19 +388,20 @@ Page({
     this.setData({
       ['entries[' + index + '].saved']: true,
       imageCount: gallery.availableImages(entries).filter(e => e.n !== n).length,
-      saved: entries.every(e => e.n === n || e.saved),
     })
   },
   async saveFiles(entries) {
     if (!entries.length || this.data.saving) return
     const id = this.currentId
     const { saved } = this.memory.get(id)
-    this.setData({ saving: this.data.l.saving, error: '', denied: false, systemDenied: false })
+    const savingVideo = entries[0].kind === 'video' ? entries[0].key : ''
+    this.setData({ saving: this.data.l.saving, savingVideo, error: '', denied: false, systemDenied: false })
     try {
       await album.authorize(wx)
       await this.writeFiles(id, entries, saved)
+      return this.visible && this.currentId === id && saved.has(entries[0].n)
     } catch (err) {
-      this.autoImages = null
+      this.pendingBatch = null
       if (this.unloaded || this.currentId !== id) return
       const code = album.reason(wx, err)
       const diagnostics = []
@@ -397,14 +409,14 @@ Page({
       if (Number.isInteger(err.errno)) diagnostics.push(err.errno)
       const detail = diagnostics.length ? ' (' + diagnostics.join(' · ') + ')' : ''
       this.setData({ denied: code === 'album_denied', systemDenied: code === 'system_denied', error: message(code) + detail })
-    } finally { if (!this.unloaded) this.setData({ saving: '' }) }
+    } finally { if (!this.unloaded) this.setData({ saving: '', savingVideo: '' }) }
   },
   async writeFiles(id, entries, saved) {
     let firstError
     for (const [i, item] of entries.entries()) {
       if (!this.visible || this.currentId !== id) break
       if (saved.has(item.n)) continue
-      this.setData({ saving: this.data.l.saving + ' ' + (i + 1) + '/' + entries.length })
+      if (item.kind === 'image') this.setData({ saving: this.data.l.saving + ' ' + (i + 1) + '/' + entries.length })
       try {
         await this.api.save(id, item.fileIndex, item.kind, item.mime)
       } catch (error) {

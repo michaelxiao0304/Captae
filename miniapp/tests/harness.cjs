@@ -12,9 +12,10 @@ function createPage(api = {}, native = {}) {
   const scheduled = []
   const patches = []
   const modals = []
+  const toasts = []
   const wx = {
     setNavigationBarTitle() {}, requirePrivacyAuthorize({ success }) { success() },
-    showModal(options) { modals.push(options) }, ...native,
+    showModal(options) { modals.push(options); options.complete?.() }, showToast(options) { toasts.push(options) }, ...native,
   }
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
     wx, getApp: () => ({ api }), Page: value => { page = value },
@@ -34,7 +35,7 @@ function createPage(api = {}, native = {}) {
   }
   page.onLoad()
   page.visible = true
-  return { page, patches, scheduled, modals, runTimer: () => timer?.() }
+  return { page, patches, scheduled, modals, toasts, runTimer: () => timer?.() }
 }
 
 const tap = index => ({ currentTarget: { dataset: { index } } })

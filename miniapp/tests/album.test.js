@@ -47,7 +47,7 @@ test('四张图按回执使用正确的后缀，逐张落盘、写入、清理�
   await Promise.all([page.saveImages(), page.saveImages()])
   assert.deepEqual(saved, ['jpg', 'png', 'gif', 'jpg'])
   assert.deepEqual(events, ['privacy', 'scope.writePhotosAlbum', '3', 'unlink', '2', 'unlink', '1', 'unlink', '0', 'unlink'])
-  assert.ok(page.data.saved)
+  assert.ok(page.data.entries.every(item => item.saved))
   assert.equal(page.data.imageCount, 0)
   assert.equal(disk.size, 0)
   await page.saveImages()
@@ -142,7 +142,7 @@ test('批量中单张写入失败不阻塞后续项，再试只保存失败项�
   assert.equal(writes, 5)
   assert.equal(modals.length, 2)
   assert.equal(modals[1].content, '本次待保存 1 张，成功保存 1 张。')
-  assert.ok(page.data.saved)
+  assert.ok(page.data.entries.every(item => item.saved))
   assert.equal(page.data.error, '')
 })
 
