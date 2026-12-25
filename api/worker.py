@@ -253,7 +253,7 @@ class Engine:
                 pass
         if len(album) > 48:
             raise Failure("too_large")
-        if album and (len(album) > 1 or album[0]["kind"] == "image"):
+        if album and (len(album) > 1 or album[0]["kind"] == "image" or album[0].get('variants')):
             return {"title": platform + " · " + urlsplit(url).path.split("/")[-1], "media": album}
         try:
             result = self.cli_json("probe", url, directory)
@@ -315,12 +315,15 @@ class Engine:
 
     def bilibili_download(self, url, directory, entry, quality):
         streams = bilibili_resolve(url, entry, quality)['streams']
+        self.video_streams(url, directory, streams)
+
+    def video_streams(self, url, directory, streams):
         if len(streams) == 1:
             files = self.album(url, directory, [{'kind': 'video', 'url': streams[0]}], 1)
             (directory / files[0]['name']).replace(directory / 'video.mp4')
             return
-        paths = [directory / 'bili-video.m4s', directory / 'bili-audio.m4s']
-        merged = directory / 'bili-merged.mp4'
+        paths = [directory / 'track-video.m4s', directory / 'track-audio.m4s']
+        merged = directory / 'track-merged.mp4'
         total, deadline = 0, time.monotonic() + 900
         try:
             for source, path in zip(streams, paths):
@@ -449,6 +452,12 @@ class Worker:
                 media = [m for m in info.get("media", []) if m.get('kind') in ('image', 'video') and m.get('url')]
                 if media:
                     entries = [{"n": n, "kind": m["kind"]} for n, m in enumerate(media, 1)]
+                    labels = {label for m in media for label in m.get('variants', {})}
+                    if labels:
+                        qualities = [{"label": q, "bytes": None} for q in sorted(labels, key=lambda q: -int(q[:-1]))]
+                        for entry, item in zip(entries, media):
+                            if item['kind'] == 'video':
+                                entry['qualities'] = list(item.get('variants', {}))
                 if info.get("isLive") or (info.get("choose") and not entries):
                     raise Failure("live" if info.get("isLive") else "no_media")
                 if not entries:
@@ -487,7 +496,14 @@ class Worker:
     def download_one(self, job, directory, media, entry, existing):
         with tempfile.TemporaryDirectory(prefix='download-', dir=directory) as temp:
             stage = Path(temp)
-            if media:
+            variants = media[entry - 1].get('variants') if media else None
+            if variants:
+                streams = variants.get(job['quality'] or next(iter(variants)))
+                if not streams:
+                    raise Failure('bad_selection')
+                self.engine.video_streams(job['url'], stage, streams)
+                files = [{'name': 'video.mp4', 'kind': 'video', 'mime': 'video/mp4'}]
+            elif media:
                 files = self.engine.album(job['url'], stage, media, entry)
             else:
                 self.engine.download(job['url'], stage, entry, job['quality'])

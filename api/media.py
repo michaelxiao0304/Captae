@@ -2,6 +2,7 @@
 import contextlib
 import json
 import re
+from xml.etree import ElementTree
 from html.parser import HTMLParser
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
@@ -255,12 +256,12 @@ def meta_objects(tree):
             pending.extend(value.values())
 
 
-def meta_album(value):
+def meta_album(value, read_item=meta_item):
     edges = (value.get("edge_sidecar_to_children") or {}).get("edges", [])
     parts = value.get("carousel_media") or [e["node"] for e in edges] or [value]
     if not isinstance(parts, list) or not all(isinstance(item, dict) for item in parts):
         return []
-    out = [meta_item(item) for item in parts]
+    out = [read_item(item) for item in parts]
     return out if all(out) else []
 
 
@@ -281,6 +282,72 @@ def threads_geo_blocked(info, code):
     return name == "BarcelonaGeoBlockRoute" and route["params"].get("shortcode") == code
 
 
+def short_edge(video):
+    # Match Captae CLI labels for both portrait and landscape.
+    w, h = str(video.get('width')), str(video.get('height'))
+    if all(re.fullmatch(r'[1-9][0-9]{1,4}', v) for v in (w, h)):
+        return min(int(w), int(h))
+
+
+def threads_dash(manifest):
+    # Only accept complete, independent video + audio files. Never pass a
+    # manifest or remote reference to FFmpeg, or trust hosts outside Meta.
+    if not isinstance(manifest, str) or len(manifest) > 256 * 1024 or '<!' in manifest:
+        return {}
+    try:
+        root = ElementTree.fromstring(manifest)
+    except (ValueError, ElementTree.ParseError, LookupError):
+        return {}
+    if len(root.findall('{*}Period')) != 1 or root.get('type') == 'dynamic':
+        return {}
+    if any(root.find('.//{*}' + tag) is not None for tag in ('ContentProtection', 'SegmentTemplate', 'SegmentList')):
+        return {}
+    tracks = {}
+    for group in root.iterfind('{*}Period/{*}AdaptationSet'):
+        kind = group.get('contentType')
+        if kind not in ('video', 'audio'):
+            continue
+        for rep in group.iterfind('{*}Representation'):
+            edge = short_edge(rep) if kind == 'video' else 0
+            if edge is None or rep.find('{*}SegmentBase') is None:
+                continue
+            try:
+                url = safe_remote(rep.findtext('{*}BaseURL', '').strip(), META_CDNS)
+            except Failure:
+                continue
+            rate = rep.get('bandwidth', '')
+            rate = int(rate) if re.fullmatch(r'[0-9]{1,10}', rate) else 0
+            if edge not in tracks or rate > tracks[edge][0]:
+                tracks[edge] = (rate, url)
+    if 0 not in tracks:
+        return {}
+    audio = tracks.pop(0)[1]
+    return {edge: [url, audio] for edge, (_, url) in tracks.items()}
+
+
+def threads_item(item):
+    media = meta_item(item)
+    if not media or media['kind'] != 'video':
+        return media
+    # Multiple direct URLs often describe the same resolution. Keep the
+    # original muxed file when DASH offers the same size.
+    variants = {}
+    for direct in item.get('video_versions') or []:
+        if not isinstance(direct, dict) or not isinstance(direct.get('url'), str):
+            continue
+        edge = short_edge(direct)
+        if edge and edge not in variants:
+            try:
+                variants[edge] = [safe_remote(direct['url'], META_CDNS)]
+            except Failure:
+                continue
+    for edge, tracks in threads_dash(item.get('video_dash_manifest')).items():
+        variants.setdefault(edge, tracks)
+    if variants:
+        media['variants'] = {f'{edge}p': variants[edge] for edge in sorted(variants, reverse=True)}
+    return media
+
+
 def threads_attachment(post):
     # A reused gallery belongs to a different shortcode. Follow only the
     # requested post's inline attachment, never a quote or a reply.
@@ -289,7 +356,7 @@ def threads_attachment(post):
     target = post if linked is None else linked
     if not isinstance(target, dict) or (target.get("media_type") == 8 and not target.get("carousel_media")):
         raise Failure("unsupported_media")
-    media = meta_album(target)
+    media = meta_album(target, threads_item)
     if linked is not None and not media:
         raise Failure("unsupported_media")
     for item in media:

@@ -110,7 +110,7 @@ class BilibiliFallback(unittest.TestCase):
                            'stream=codec_name:format=duration', '-of', 'json', str(self.root / 'video.mp4')]))
         self.assertEqual({s['codec_name'] for s in probe['streams']}, {'h264', 'aac'})
         self.assertAlmostEqual(float(probe['format']['duration']), 1, delta=.1)
-        self.assertFalse(list(self.root.glob('bili-*')))
+        self.assertFalse(list(self.root.glob('track-*')))
 
     def test_shared_media_fetch_keeps_combined_size_and_deadline_limits(self):
         for remaining, deadline, error in [(5, time.monotonic() + 10, 'too_large'), (100, 0, 'timeout')]:

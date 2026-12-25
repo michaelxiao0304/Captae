@@ -32,6 +32,85 @@ def geo(code="Example"):
 
 
 class Threads(unittest.TestCase):
+    def video(self, manifest='', versions=None):
+        return {'media_type': 2, 'video_dash_manifest': manifest, 'video_versions': versions or [
+            {'width': 720, 'height': 1280, 'url': VIDEO},
+            {'width': 720, 'height': 1280, 'url': VIDEO + '?duplicate'}]}
+
+    def probe(self, attachment):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.store = Store(Path(temp.name))
+        self.owner = 'web:video'
+        self.store.create(self.owner, {'text': POST, 'requestId': 'video-check'})
+        self.worker = Worker(self.store, Engine())
+        with patch('media.document', return_value=html(inline(attachment))), patch('worker.make_previews'), \
+                patch.object(Engine, 'cli_json', side_effect=Failure('unsupported')):
+            self.assertTrue(self.worker.step())
+        job = self.store.list_jobs(self.owner)[0]
+        self.assertEqual(job['state'], 'select')
+        self.assertNotIn('fbcdn', json.dumps(job))
+        return job
+
+    manifest = """<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period>
+        <AdaptationSet contentType="video">
+            <Representation width="360" height="640" codecs="avc1.4d001e" bandwidth="405506">
+                <BaseURL>https://video.fbcdn.net/low?x=1&amp;y=2</BaseURL><SegmentBase/>
+            </Representation>
+            <Representation width="720" height="1280" codecs="avc1.64001f">
+                <BaseURL>https://video.fbcdn.net/high</BaseURL><SegmentBase/>
+            </Representation>
+        </AdaptationSet>
+        <AdaptationSet contentType="audio"><Representation codecs="mp4a.40.5" bandwidth="61736">
+            <BaseURL>https://video.fbcdn.net/audio</BaseURL><SegmentBase/>
+        </Representation></AdaptationSet>
+    </Period></MPD>"""
+
+    def test_portrait_dash_choices_and_selected_tracks(self):
+        for quality, expected in [
+            ('', [VIDEO]), ('720p', [VIDEO]),
+            ('360p', ['https://video.fbcdn.net/low?x=1&y=2', 'https://video.fbcdn.net/audio']),
+        ]:
+            with self.subTest(quality=quality):
+                job = self.probe(self.video(self.manifest))
+                self.assertEqual([q['label'] for q in job['qualities']], ['720p', '360p'])
+                with self.assertRaisesRegex(Failure, 'bad_selection'):
+                    self.store.select(self.owner, job['id'], {'entries': [1], 'quality': '1080p'})
+                self.store.select(self.owner, job['id'], {'entries': [1], 'quality': quality})
+                fetched = []
+                def fetch(url, path, *args):
+                    fetched.append(url)
+                    path.write_bytes(b'track')
+                    return 5
+                def merge(args, *etc):
+                    self.assertNotIn('https:', str(args))
+                    self.assertIn('1:a:0', args)
+                    Path(args[-1]).write_bytes(b'merged')
+                with patch.object(Engine, 'fetch_media', side_effect=fetch), patch('worker.run_command', side_effect=merge), \
+                        patch.object(Engine, 'compatible_video', side_effect=lambda src, _, dest: dest.write_bytes(src.read_bytes())):
+                    self.assertTrue(self.worker.step())
+                self.assertEqual(fetched, expected)
+                self.assertEqual(self.store.list_jobs(self.owner)[0]['files'][0]['entry'], 1)
+
+    def test_incomplete_untrusted_or_protected_dash_keeps_direct_video(self):
+        for manifest in ('', '<MPD>', self.manifest.replace('video.fbcdn.net/audio', 'example.org/a'),
+                         self.manifest.replace('video.fbcdn.net/low', 'localhost/low'),
+                         self.manifest.replace('<SegmentBase/>', '<SegmentTemplate/>'),
+                         self.manifest.replace('<Period>', '<Period><ContentProtection/>'),
+                         '<!DOCTYPE MPD>' + self.manifest):
+            with self.subTest(manifest=manifest[:48]):
+                job = self.probe(self.video(manifest))
+                self.assertEqual([q['label'] for q in job['qualities']], ['720p'])
+
+    def test_mixed_album_only_exposes_the_resolutions_of_each_clip(self):
+        variants = [{'width': w, 'height': h, 'url': VIDEO + str(w)}
+                    for w, h in [(640, 360), (1920, 1080), (0, 0)]]
+        job = self.probe({'carousel_media': [{'display_url': PHOTO}, self.video(versions=variants), self.video()]})
+        self.assertEqual([q['label'] for q in job['qualities']], ['1080p', '720p', '360p'])
+        self.assertNotIn('qualities', job['entries'][0])
+        self.assertEqual(job['entries'][1]['qualities'], ['1080p', '360p'])
+        self.assertEqual(job['entries'][2]['qualities'], ['720p'])
+
     def test_public_html_includes_reused_carousel_not_avatar_or_replies(self):
         urls = [PHOTO + "&index=" + str(n) for n in range(14)]
         photos = [{"media_type": 1, "image_versions2": {"candidates": [{"url": u}]}} for u in urls]
