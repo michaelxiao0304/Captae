@@ -165,14 +165,9 @@ async def main():
             # Pure video still opens its quality selection, then its original save UI.
             await select(page,[3]);await page.get_by_role('heading',name='选择下载清晰度',exact=True).wait_for()
             field = page.get_by_role('combobox', name='清晰度')
-            await field.tap()
-            options = page.get_by_role('listbox')
-            await expect(options).to_be_visible()
-            await expect(options).not_to_have_css('background-color', 'rgba(0, 0, 0, 0)')
-            popup = page.locator('[data-slot="select-content"]')
-            await expect(popup).to_have_css('width', await field.evaluate('b => getComputedStyle(b).width'))
-            await page.get_by_role('option', name='自动选择', exact=True).tap()
-            await expect(field).to_have_attribute('aria-expanded', 'false')
+            await expect(field).to_be_disabled()
+            await expect(field).to_have_css('opacity', '1')
+            await expect(page.get_by_role('dialog')).to_contain_text('没有可切换的清晰度')
             await page.get_by_role('button',name='开始下载',exact=True).click()
             await page.locator('.media-choice[data-entry="3"][data-state="ready"]').wait_for(timeout=10000)
             await expect(page.locator('[data-slot="dialog-content"]')).to_have_count(0)
@@ -198,7 +193,15 @@ async def main():
             await page.evaluate("Object.defineProperty(navigator,'share',{configurable:true,value:undefined})")
             await read(page,323);await select(page,[1,2,3])
             # Let the glass finish its initial paint while the dialog is still scaled down.
-            delay = await page.add_style_tag(content='.save-dialog:not([data-ending-style]) { transition-delay: 0s, 1.6s !important }')
+            # WebKit can attribute an unrelated blocked SVG from the glass snapshot
+            # to add_style_tag. Check the applied rule without changing the page CSP.
+            delay = await page.evaluate_handle("""() => {
+                const style = document.createElement('style')
+                style.textContent = '.save-dialog:not([data-ending-style]) { transition-delay: 0s, 1.6s !important }'
+                document.head.append(style)
+                return style
+            }""")
+            await expect(page.locator('.save-dialog')).to_have_css('transition-delay', '0s, 1.6s')
             await page.get_by_role('button',name='开始下载',exact=True).tap()
             await page.get_by_role('heading',name='批量保存图片',exact=True).wait_for(timeout=15000)
             assert await page.get_by_role('button', name='保存到相册', exact=False).count()==0

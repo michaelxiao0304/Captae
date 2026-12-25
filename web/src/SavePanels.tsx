@@ -4,6 +4,7 @@ import { GlassLayer } from './components/liquid-glass/glass-layer'
 import { GlassSelect } from './components/liquid-glass/glass-select'
 import { GlassPopover, GlassPopoverTrigger, GlassPopoverContent, GlassPopoverTitle, GlassPopoverClose } from './components/liquid-glass/glass-popover'
 import { t } from '../i18n.js'
+import { qualityOptions } from '../../miniapp/lib/quality.js'
 import { isAppleMobile, isMobile, canShareFiles, shareFile, imageShareLimits, loadImageFiles, downloadImages, imageFileUrl } from '../save.js'
 import { Button, DialogContent } from './ui'
 import type { ImageFile, Job, Modal } from './types'
@@ -179,15 +180,18 @@ function SingleSave({ job, index }: { job: Job; index: number }) {
   </div>
 }
 export function SavePanels({ modal: active, close, prepare }: { modal: (Modal & { instance: number }) | null; close: () => void; prepare: (job: Job, entries: number[], quality: string) => Promise<void> }) {
-  const [quality, setQuality] = useState('auto'), [open, setOpen] = useState(false)
+  const [selection, setSelection] = useState<string | null>(null), [open, setOpen] = useState(false)
   const finalFocus = useRef(document.activeElement as HTMLElement)
   const last = useRef(active), closing = useRef(false)
   if (active) last.current = active
   const modal = active || last.current
+  const qualities = modal?.kind === 'quality'
+    ? qualityOptions(modal.job, modal.entries, t('自动选择')).map(q => ({ ...q, value: q.value || 'auto' })) : []
+  const quality = selection ?? qualities[0]?.value
   useLayoutEffect(() => {
     if (!active) return
     finalFocus.current = document.activeElement as HTMLElement
-    closing.current = false; setQuality('auto'); setOpen(true)
+    closing.current = false; setSelection(null); setOpen(true)
   }, [active])
   // Keep one SDK modal root mounted; content changes only after the previous exit.
   return <GlassDialog open={open} onOpenChange={value => { closing.current = !value; setOpen(value) }}
@@ -195,9 +199,9 @@ export function SavePanels({ modal: active, close, prepare }: { modal: (Modal & 
     <DialogContent className="save-dialog" finalFocus={() => finalFocus.current?.isConnected ? finalFocus.current : document.getElementById('share')}>
       <GlassDialogTitle>{modal?.kind === 'quality' ? t('选择下载清晰度') : modal?.kind === 'images' ? t('批量保存图片') : t('保存到手机')}</GlassDialogTitle>
       <div key={modal?.instance} className="min-h-0 overflow-y-auto dialog-body">
-        {modal && (modal.kind === 'quality' ? <div className="save-content"><GlassSelect label={t('清晰度')} className="w-full" value={quality} onValueChange={value => setQuality(value || 'auto')}
-          options={[{ value: 'auto', label: t('自动选择') }, ...(modal.job.qualities || []).map(q => ({ value: q.label, label: q.label }))]} />
-          <p className="muted">{t('仅列出来源平台当前可用的画质。')}</p></div>
+        {modal && (modal.kind === 'quality' ? <div className="save-content"><GlassSelect label={t('清晰度')} className="w-full" value={quality} onValueChange={setSelection}
+          disabled={qualities.length === 1} options={qualities} />
+          <p className="muted">{qualities.length === 1 ? t('没有可切换的清晰度，将按可用画质下载。') : t('仅列出来源平台当前可用的画质。')}</p></div>
           : modal.kind === 'images' ? <ImageBatch job={modal.job} images={modal.images} missing={modal.missing} /> : <SingleSave job={modal.job} index={modal.index} />)}
       </div>
       <GlassDialogFooter><GlassDialogClose className="dialog-dismiss">{modal?.kind === 'quality' ? t('取消') : t('关闭')}</GlassDialogClose>

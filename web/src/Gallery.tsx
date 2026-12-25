@@ -53,6 +53,5 @@ export function Gallery({ job, selected, onSelect, busy, onDownload, onSave, onS
     })}</div>
     <div className="actions"><Button primary disabled={pending || !selection.length} onClick={() => onDownload(selection)}>{t('下载所选素材（{n}）', { n: selection.length })}</Button>
       {!!images && <Button disabled={pending} onClick={onSaveImages}>{t('批量保存图片（{n}）', { n: images })}</Button>}</div>
-    <p className="muted fine-print">{t('已下载表示文件已准备好，点击缩略图保存到手机或电脑。')}</p>
   </div>
 }

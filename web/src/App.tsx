@@ -6,6 +6,7 @@ import { isMobile, imageFiles, downloadImages } from '../save.js'
 import { Button, Header, Panel, TextField } from './ui'
 import { Gallery } from './Gallery'
 import { SavePanels } from './SavePanels'
+import { GlassToaster, toast } from './components/liquid-glass/glass-toast'
 import { usePromotions } from './Promotions'
 import * as model from './model'
 import type { Job, Modal } from './types'
@@ -35,7 +36,7 @@ export function App() {
       setModalState({ ...value, instance: ++modalSequence.current })
     }
   }, [modal])
-  const imageSaves = useRef(new Map<string, number[]>())
+  const pendingBatches = useRef(new Map<string, { images: number[]; videos: number[] }>())
   const mobile = isMobile(navigator)
   const job = model.displayJob(state.jobs.find(j => j.id === state.currentId))
   useEffect(model.start, [])
@@ -46,19 +47,28 @@ export function App() {
     setModal({ kind: 'images', job: target, images, missing: !!entries && images.length < entries.length })
   }
   useEffect(() => {
-    for (const [id, entries] of imageSaves.current) {
+    for (const [id, { images, videos }] of pendingBatches.current) {
       const target = state.jobs.find(j => j.id === id)
       if (target && model.pending.has(target.state)) continue
       if (id === state.currentId && modal) continue
-      imageSaves.current.delete(id)
-      if (target && id === state.currentId && !document.hidden && !modal) saveImages(target, entries, true)
+      pendingBatches.current.delete(id)
+      if (!target || id !== state.currentId || document.hidden || modal) continue
+      if (images.length) saveImages(target, images, true)
+      // Keep the mobile image dialog as the only overlay for mixed selections.
+      const imageDialog = mobile && images.some(n => target.files.some(f => f.entry === n && f.kind === 'image'))
+      if (!imageDialog && videos.length && videos.every(n => target.files.some(f => f.entry === n && f.kind === 'video'))) {
+        toast.success(t('视频已就绪，点击卡片保存'))
+      }
     }
   }, [state.jobs, state.currentId, modal])
   async function prepare(target: Job, entries: number[], quality: string) {
-    const images = (target.entries || []).filter(e => e.kind === 'image' && entries.includes(e.n)).map(e => e.n)
-    if (images.length) imageSaves.current.set(target.id, images)
+    const selected = target.entries?.filter(e => entries.includes(e.n)) || []
+    pendingBatches.current.set(target.id, {
+      images: selected.filter(e => e.kind === 'image').map(e => e.n),
+      videos: selected.filter(e => e.kind === 'video').map(e => e.n),
+    })
     const ok = await model.prepare(target, entries, quality)
-    if (!ok) imageSaves.current.delete(target.id)
+    if (!ok) pendingBatches.current.delete(target.id)
     else setSelections(prev => ({ ...prev, [target.id]: (prev[target.id] || []).filter(n => !entries.includes(n)) }))
   }
   function choose(entries: number[]) {
@@ -114,5 +124,6 @@ export function App() {
     </aside></div>
     <footer><p>{t('文件保留约 1 小时，每个任务最多 48 项、合计 190 MiB。')}</p><p>{t('手机保存需要在系统菜单中确认，网页无法自动写入相册。')}</p>
       <a href="https://github.com/michaelxiao0304/Captae/tree/codex/wechat-miniapp" target="_blank" rel="noopener">{t('开源代码')}</a> · AGPL-3.0-or-later</footer>
-  </main><SavePanels modal={modal} close={() => setModalState(current => current === modal ? null : current)} prepare={prepare} /></>
+  </main><SavePanels modal={modal} close={() => setModalState(current => current === modal ? null : current)} prepare={prepare} />
+    <GlassToaster gather={false} tint={1} align="center" labels={{ less: t('收起'), clear: t('清空') }} /></>
 }

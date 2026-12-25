@@ -30,7 +30,7 @@ button[data-glass-host]:is(:disabled, [aria-disabled="true"]) { opacity: .65; }
 }
 .composer-bottom, .section-head, .billing-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 small, .muted, footer { color: #737378; line-height: 1.7; }
-small, .fine-print { font-size: 12px; }
+small { font-size: 12px; }
 .muted { font-size: 14px; }
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; margin-top: 24px; align-items: stretch; }
 .result { min-height: 360px; }
@@ -78,6 +78,8 @@ footer a { display: inline-block; margin-top: 8px; text-decoration: underline; t
 .app-dialog.save-dialog[data-glass-host] { background-color: var(--glass-tint, #fff) !important; }
 .save-dialog { --quality-fill: #eff3fa; --quality-line: #bfcee1; --quality-text: #162b49; --quality-list: #f6f8fc; }
 .save-dialog [data-slot="select-trigger"] { --save-fill: var(--quality-fill); --save-line: var(--quality-line); color: var(--quality-text); }
+.save-dialog [data-slot="select-trigger"]:disabled { opacity: 1; }
+.save-dialog [data-slot="select-trigger"]:disabled svg { display: none; }
 .save-dialog [data-slot="select-content"] { width: var(--anchor-width); --quality-space: var(--available-height); }
 .save-dialog [role="listbox"] { max-height: min(18rem, calc(var(--quality-space, 50dvh) - 14px)); background: var(--quality-list); box-shadow: 0 0 0 6px var(--quality-list); color: var(--quality-text); }
 .save-dialog [role="option"][data-selected] { background-color: #dceaff; color: #104989; }

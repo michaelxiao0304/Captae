@@ -1,5 +1,5 @@
 export type MediaKind = 'image' | 'video'
-export type Entry = { n: number; kind: MediaKind; title?: string; preview?: string }
+export type Entry = { n: number; kind: MediaKind; title?: string; preview?: string; qualities?: string[] }
 export type MediaFile = { entry: number; kind: MediaKind; name: string; mime: string }
 export type ImageFile = { file: MediaFile; index: number }
 export type Job = {
