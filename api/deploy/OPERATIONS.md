@@ -26,6 +26,18 @@ AWS 已有 `2ammoss.com` 证书，SAN 同时包含 `www.2ammoss.com`。新增独
 
 登录限流由阿里云执行。AWS 原 Nginx 的来源信任规则保留。relay 使用共享密钥签发 60 秒 HMAC 委托令牌，只有显式配置 `CAPTAE_TRUST_RELAY=1` 的 API 才接受。自 `be571d9` 起，新海外任务的委托身份为独立随机编号。阿里云校验真实归属、限额与付费状态，AWS 按任务编号隔离。客户端登录凭据、微信 OpenID 和网页身份均不随新任务转发。升级前已存在的任务保留旧绑定，直到过期。
 
+### 2026-12-26 抖音首帧与手机网页视频保存
+
+北京时间 23:54:35 在阿里云 `/opt/captae/releases/miniapp-7d83fe7` 发布 `e2c04e6`。更新 `api/douyin.py`、`api/previews.py`、`api/browser.py`、两份对应的下载测试及 `web/dist/app.js`。未覆盖该主机上与开发分支有差异的浏览器测试。无数据库迁移，未更改 Nginx、AWS、小程序包和云资源配置。
+
+切换前校验文件摘要、当前版本、国内队列和 API 连接。备份后停止空闲的国内下载进程，原子替换服务端文件。通过 Gunicorn 的 HUP 平滑加载新版 API，确认下载首页的媒体策略后再替换网页脚本，最后启动国内下载进程。切换时 4 次 HTTPS 首页抽查均正常，API 主进程、转发进程、Nginx 进程以及 32 份 Nginx 配置摘要均未变化。相关数据见[抖音和网页复测](../DOUYIN-LOG.md)。
+
+如需回退本次优化，先确认尚未发布后续修改。下列脚本会检查运行目录、文件版本和队列，先回退网页脚本，再恢复原有 API 与下载进程。新旧文件和校验清单位于同一备份目录。回退更早的版本前应先完成这一步。
+
+```sh
+python3 /opt/captae/rollback/video-transfer-e2c04e6/release.py rollback
+```
+
 ### 2026-12-26 抖音清晰度和网页
 
 阿里云在 `/opt/captae/releases/miniapp-7d83fe7` 内分两次更新。先部署 `1c72a1d` 的抖音解析、共用视频选档和网页，再部署 `a9aa492` 的播放节点跳转兼容。两次均在本地队列空闲时只重启 `captae-worker`。API、relay、Nginx、AWS 和小程序包未更换。阿里云的 `worker.py` 和 `media.py` 保留原有平台差异，校验时以两次备份内的 `checks.json` 为准。详见[实测记录](../DOUYIN-LOG.md)。
