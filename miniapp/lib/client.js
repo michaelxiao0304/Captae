@@ -1,4 +1,5 @@
 const album = require('./album')
+const { saveVideo } = require('./video')
 
 function failure(code, errMsg = '') {
   const error = new Error(code)
@@ -13,7 +14,8 @@ function nativeFailure(method, result) {
   if (method === 'request' || method === 'downloadFile') {
     code = 'network'
     // NSURLErrorDomain also appears in ordinary iOS network failures.
-    if (/\burl not in domain list\b|\bdomain (?:is )?not allowed\b/i.test(detail)) code = 'domain_not_allowed'
+    if (result?.errno === 600003 || /fail interrupted/i.test(detail)) code = 'interrupted_download'
+    else if (/\burl not in domain list\b|\bdomain (?:is )?not allowed\b/i.test(detail)) code = 'domain_not_allowed'
     else if (/ssl|tls|certificat|hand[ -]?shake|-120[0-6]/i.test(detail)) code = 'tls_error'
     else if (/timeout|timed out/i.test(detail)) code = 'timeout'
   }
@@ -31,10 +33,11 @@ function statusError(result) {
 
 function createClient(wx, base, local) {
   let session = null
-  function invoke(method, options = {}) {
+  function invoke(method, options = {}, progress) {
     return new Promise((resolve, reject) => {
       if (typeof wx[method] !== 'function') return reject(failure('upgrade'))
-      wx[method]({ ...options, success: resolve, fail: result => reject(nativeFailure(method, result)) })
+      const task = wx[method]({ ...options, success: resolve, fail: result => reject(nativeFailure(method, result)) })
+      if (progress) task?.onProgressUpdate?.(event => progress(event.progress))
     })
   }
   function call(method, path, data, token) {
@@ -75,14 +78,17 @@ function createClient(wx, base, local) {
     }
     return result
   }
-  async function download(id, resource, index, filePath) {
+  function resourceURL(id, resource, index) {
+    return base.replace(/\/$/, '') + '/v1/jobs/' + id + '/' + resource + '/' + index
+  }
+  async function download(id, resource, index, filePath, timeout = 120000, progress) {
     const res = await authorized(t => invoke('downloadFile', {
-      url: base.replace(/\/$/, '') + '/v1/jobs/' + id + '/' + resource + '/' + index,
-      header: { Authorization: 'Bearer ' + t }, timeout: resource === 'previews' ? 25000 : 120000,
+      url: resourceURL(id, resource, index),
+      header: { Authorization: 'Bearer ' + t }, timeout,
       ...(filePath ? { filePath } : {}),
-    }))
+    }, progress))
     const localPath = res.filePath || res.tempFilePath
-    if (!localPath) throw failure('invalid_response')
+    if (res.statusCode !== 200 || !localPath) throw failure('invalid_response')
     return localPath
   }
   return {
@@ -90,16 +96,25 @@ function createClient(wx, base, local) {
       const res = await authorized(t => call(method, path, data, t))
       return res.data
     },
-    preview(id, entry) { return download(id, 'previews', entry) },
-    async save(id, index, kind, mime) {
-      if (kind !== 'image' && kind !== 'video') throw new Error('unsupported_media')
-      const target = kind === 'image' ? album.imagePath(wx, mime) : undefined
+    preview(id, entry) { return download(id, 'previews', entry, undefined, 25000) },
+    async save(id, index, kind, mime, options) {
+      if (kind === 'video') {
+        return saveVideo(wx, {
+          range: bytes => authorized(t => invoke('request', {
+            url: resourceURL(id, 'files', index), method: 'GET', responseType: 'arraybuffer', timeout: 60000,
+            header: { Authorization: 'Bearer ' + t, Range: bytes },
+          })),
+          download: progress => download(id, 'files', index, undefined, 600000, progress),
+          write: filePath => invoke('saveVideoToPhotosAlbum', { filePath }),
+        }, options)
+      }
+      if (kind !== 'image') throw new Error('unsupported_media')
+      const target = album.mediaPath(wx, mime)
       try {
         const filePath = await download(id, 'files', index, target)
-        if (kind === 'image') await album.writeImage(wx, invoke, filePath)
-        else await invoke('saveVideoToPhotosAlbum', { filePath })
+        await album.writeImage(wx, invoke, filePath)
       } finally {
-        await album.removeImage(wx, target)
+        await album.removeFile(wx, target)
       }
     },
   }

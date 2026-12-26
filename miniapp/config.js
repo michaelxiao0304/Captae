@@ -4,5 +4,5 @@ module.exports = {
   apiBase: 'https://techsync.cn',
   simulatorBase: 'http://127.0.0.1:8787',
   // Match the upload version. WeChat only reports a version for release builds.
-  buildVersion: '2.1.2',
+  buildVersion: '2.1.3',
 }

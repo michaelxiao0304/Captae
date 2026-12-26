@@ -74,7 +74,7 @@
           </view>
           <view class="caption">
             <text class="name">{{item.label}}</text>
-            <text class="state {{item.ready || item.selected ? 'active' : ''}}">{{item.saved ? l.saved : savingVideo === item.key ? l.saving : item.ready ? l.ready : item.pending ? l.waiting : item.selected ? l.selected : item.failed ? l.again : l.choose}}</text>
+            <text class="state {{item.ready || item.selected ? 'active' : ''}}">{{item.saved ? l.saved : savingVideo === item.key ? saving : item.ready ? l.ready : item.pending ? l.waiting : item.selected ? l.selected : item.failed ? l.again : l.choose}}</text>
           </view>
         </button>
       </view>

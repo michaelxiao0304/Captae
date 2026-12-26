@@ -36,6 +36,24 @@ test('正式包在没有设备详情接口的微信中也能启动并走 HTTPS �
   assert.deepEqual((await app.api.request('GET', '/jobs')).jobs, [])
 })
 
+test('冷启动只清理上次强制退出遗留的分段视频', () => {
+  let app
+  const removed = []
+  const wx = {
+    env: { USER_DATA_PATH: 'wxfile://usr' },
+    getFileSystemManager: () => ({
+      readdir({ dirPath, success }) {
+        assert.equal(dirPath, wx.env.USER_DATA_PATH)
+        success({ files: ['captae-100-1.mp4', 'movie.mp4', 'captae-100-2.jpg', 'captae-x-3.mp4', '../captae-1-1.mp4'] })
+      },
+      unlink({ filePath, success }) { removed.push(filePath); success() },
+    }),
+  }
+  runModule('../app', { wx, App(value) { app = value } })
+  app.onLaunch()
+  assert.deepEqual(removed, ['wxfile://usr/captae-100-1.mp4'])
+})
+
 test('存图咪默认导航、首页标题和本地头像一致，未提供基础信息时仍能显示', () => {
   const name = '存图咪'
   assert.equal(runModule('../lib/i18n').t(name), name)

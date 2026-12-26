@@ -1,15 +1,15 @@
-const extensions = new Map([['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/gif', 'gif']])
+const extensions = new Map([['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/gif', 'gif'], ['video/mp4', 'mp4']])
 let sequence = 0
 
 // The server's file URL ends in a numeric index. Give WeChat an explicit
 // local filename based on the receipt, never on a user-supplied path.
-function imagePath(wx, mime) {
+function mediaPath(wx, mime) {
   const ext = extensions.get(mime)
   if (!ext || !wx.env?.USER_DATA_PATH || !wx.getFileSystemManager) return
   return wx.env.USER_DATA_PATH + '/captae-' + Date.now() + '-' + (++sequence) + '.' + ext
 }
 
-async function removeImage(wx, filePath) {
+async function removeFile(wx, filePath) {
   if (!filePath) return
   // Cleanup must not turn a completed album write into a second save on retry.
   try {
@@ -73,4 +73,4 @@ async function writeImage(wx, invoke, filePath) {
   }
 }
 
-module.exports = { imagePath, removeImage, reason, authorize, fileFailure, writeImage }
+module.exports = { mediaPath, removeFile, reason, authorize, fileFailure, writeImage }

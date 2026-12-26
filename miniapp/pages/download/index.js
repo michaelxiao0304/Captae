@@ -21,7 +21,7 @@ function labels() {
     frame: t('视频首帧'), cover: t('视频封面'), loading: t('加载预览中'), noPreview: t('预览暂不可用'),
     guide: t('点击缩略图可多选。图片按原图保存到相册，视频选好清晰度后可单独保存。'),
     choose: t('点击选择'), selected: t('已选择'), waiting: t('正在下载'), again: t('下载失败，可重新选择'),
-    ready: t('已下载 · 点击保存'), batch: t('批量保存图片'), saved: t('已保存到相册'),
+    ready: t('就绪 · 点击保存'), batch: t('批量保存图片'), saved: t('已保存到相册'),
     qualityTitle: t('选择下载清晰度'), quality: t('清晰度'), cancel: t('取消'), start: t('开始下载'),
     auto: t('没有可切换的清晰度，将按可用画质下载。'), retry: t('重试'), settings: t('打开相册权限设置'),
     systemSettings: t('打开手机设置'),
@@ -49,6 +49,8 @@ function message(code) {
     domain_not_allowed: t('微信未通过服务域名校验，请重新打开小程序或稍后重试。'),
     tls_error: t('服务器安全连接失败，请联系维护者检查 HTTPS 证书'),
     invalid_response: t('服务入口返回异常，请联系维护者检查域名接入'),
+    invalid_video: t('视频文件不完整，请点击视频卡片重试。'),
+    interrupted_download: t('传输已中断，请保持小程序在前台并重试。'),
     wechat_unavailable: t('暂时无法连接微信服务，请稍后重试'),
     request_failed: t('服务请求失败，请稍后重试'),
     save_failed: t('微信未能写入相册。请检查照片权限和剩余空间，重试未保存的素材。'),
@@ -128,16 +130,40 @@ Page({
   dismissBanner() { this.promos?.dismiss() },
   promoInfo(e) { this.promos?.info(e.currentTarget.dataset.slot) },
   touchTool() { this.promos?.touch() },
-  onShow() { this.visible = true; this.promos?.show(); return this.refresh() },
+  onShow() {
+    this.visible = true
+    this.resumeVideo?.()
+    this.promos?.show()
+    return this.refresh()
+  },
   onHide() {
     this.promos?.hide()
     this.visible = false
+    this.keepAwake(false)
     this.version++
     this.lastShown = null
     this.pendingBatch = null
     clearTimeout(this.timer)
   },
-  onUnload() { this.onHide(); this.unloaded = true },
+  onUnload() {
+    this.onHide()
+    this.unloaded = true
+    this.resumeVideo?.()
+  },
+  keepAwake(enabled) {
+    if (!!this.screenOn === enabled) return
+    this.screenOn = enabled
+    // A device may ignore this hint. Resume still works after a manual lock.
+    try { wx.setKeepScreenOn?.({ keepScreenOn: enabled, fail() {} }) } catch (_) {}
+  },
+  async awaitVideoPage(id) {
+    while (!this.visible && !this.unloaded) {
+      await new Promise(resolve => { this.resumeVideo = resolve })
+      this.resumeVideo = null
+    }
+    if (this.unloaded || this.currentId !== id) throw new Error('save_cancelled')
+    this.keepAwake(true)
+  },
   input(e) {
     this.touchTool()
     const text = e.detail.value
@@ -409,16 +435,26 @@ Page({
       if (Number.isInteger(err.errno)) diagnostics.push(err.errno)
       const detail = diagnostics.length ? ' (' + diagnostics.join(' · ') + ')' : ''
       this.setData({ denied: code === 'album_denied', systemDenied: code === 'system_denied', error: message(code) + detail })
-    } finally { if (!this.unloaded) this.setData({ saving: '', savingVideo: '' }) }
+    } finally {
+      this.keepAwake(false)
+      if (!this.unloaded) this.setData({ saving: '', savingVideo: '' })
+    }
   },
   async writeFiles(id, entries, saved) {
     let firstError
     for (const [i, item] of entries.entries()) {
-      if (!this.visible || this.currentId !== id) break
+      if (this.unloaded || this.currentId !== id || (!this.visible && item.kind !== 'video')) break
       if (saved.has(item.n)) continue
       if (item.kind === 'image') this.setData({ saving: this.data.l.saving + ' ' + (i + 1) + '/' + entries.length })
       try {
-        await this.api.save(id, item.fileIndex, item.kind, item.mime)
+        await this.api.save(id, item.fileIndex, item.kind, item.mime, item.kind === 'video' ? {
+          foreground: () => this.awaitVideoPage(id),
+          progress: percent => {
+            if (this.unloaded || this.currentId !== id) return
+            const saving = percent < 100 ? t('传输中 {percent}%').replace('{percent}', percent) : this.data.l.saving
+            this.setData({ saving })
+          },
+        } : undefined)
       } catch (error) {
         if (!album.fileFailure(album.reason(wx, error))) throw error
         firstError = firstError || error
