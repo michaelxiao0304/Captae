@@ -55,7 +55,12 @@ class Redirects(HTTPRedirectHandler):
         self.domains = domains
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        safe = safe_remote(urljoin(req.full_url, newurl), self.domains)
+        domains = self.domains
+        # Some Douyin video nodes redirect to a second CDN. Only trust that
+        # hop from the primary video CDN, never as a supplied media URL.
+        if "douyinvod.com" in domains and (urlsplit(req.full_url).hostname or "").endswith(".douyinvod.com"):
+            domains = (*domains, "idouyinvod.com")
+        safe = safe_remote(urljoin(req.full_url, newurl), domains)
         return super().redirect_request(req, fp, code, msg, headers, safe)
 
 

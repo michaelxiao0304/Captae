@@ -7,8 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
+from urllib.request import Request
 
-from media import CDNS, Failure, safe_remote
+from media import CDNS, DOUYIN_VIDEO, Failure, Redirects, safe_remote
 from relay import backend_for_url
 from server import Store
 from worker import Engine, Worker, resolve_short, source_url
@@ -145,6 +146,24 @@ class Douyin(unittest.TestCase):
         self.assertEqual(safe_remote(cdn, CDNS['douyin.com']), cdn)
         with self.assertRaises(Failure):
             safe_remote('https://douyinvod.com.example.org/video.mp4', CDNS['douyin.com'])
+
+    def test_video_edge_redirect_allowed_only_from_douyin_cdn(self):
+        source = Request('https://v13-cold.douyinvod.com/video.mp4')
+        edge = 'https://node.free-lbv13.idouyinvod.com/video.mp4?sig=a%2Bb'
+        for domains in (DOUYIN_VIDEO, CDNS['douyin.com']):
+            redirect = Redirects(domains).redirect_request
+            self.assertEqual(redirect(source, None, 302, '', {}, edge).full_url, edge)
+            with self.assertRaises(Failure):
+                safe_remote(edge, domains)
+            for origin in (Request(PLAY), Request(PHOTO), Request('https://notdouyinvod.com/video')):
+                with self.assertRaises(Failure):
+                    redirect(origin, None, 302, '', {}, edge)
+            for target in (edge.replace('.com/', '.com.example.org/'), edge.replace('.com/', '.com:444/'),
+                           edge.replace('.com/', '.com@evil.test/'), 'https://127.0.0.1/private'):
+                with self.assertRaises(Failure):
+                    redirect(source, None, 302, '', {}, target)
+        with self.assertRaises(Failure):
+            Redirects(CDNS['instagram.com']).redirect_request(source, None, 302, '', {}, edge)
 
     def test_playback_changes_only_the_share_endpoint_preserving_signed_query(self):
         query = '&signature=playwm%2F%2B%3D&empty=&line=1'
