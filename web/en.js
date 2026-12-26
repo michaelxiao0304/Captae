@@ -97,6 +97,8 @@ export default {
   "选择下载清晰度": "Choose download quality",
   "开始下载": "Start download",
   "仅列出来源平台当前可用的画质。": "Only qualities currently available from the source are listed.",
+  "当前仅提供 {quality}。": "Only {quality} is available.",
+  "共 {count} 种清晰度，最高 {quality}。": "{count} resolutions available, up to {quality}.",
   "视频预览暂不可用": "Video preview unavailable",
   "图片预览暂不可用": "Image preview unavailable",
   "视频首帧": "First video frame",

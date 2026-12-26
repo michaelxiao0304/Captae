@@ -73,7 +73,7 @@ def check_page_path(url):
 
 
 @contextlib.contextmanager
-def response(url, domains, referer, user_agent="Mozilla/5.0"):
+def response(url, domains, referer, user_agent="Mozilla/5.0", *, timeout=20):
     request = Request(safe_remote(url, domains), headers={"User-Agent": user_agent, "Referer": referer,
                                                          "Accept-Encoding": "identity"})
     if domains == ("threads.com",):
@@ -82,7 +82,7 @@ def response(url, domains, referer, user_agent="Mozilla/5.0"):
     if site(referer) == 'bilibili.com' and domains == CDNS['bilibili.com']:
         request.add_header('Range', 'bytes=0-')
     try:
-        with build_opener(Redirects(domains)).open(request, timeout=20) as stream:
+        with build_opener(Redirects(domains)).open(request, timeout=timeout) as stream:
             yield stream
     except HTTPError as error:
         with error:

@@ -1,6 +1,9 @@
 """Read the requested work from Douyin's public mobile share page."""
 import json
 import re
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import media
@@ -95,9 +98,67 @@ def attachments(item, kind):
     return [asset('video', play, image_url(video.get('cover')))]
 
 
-def resolve(url):
+def player_urls(play):
+    yield play
+    # Keep direct CDN and opaque/signed URLs byte-for-byte intact.
+    parts = urlsplit(play)
+    if parts.hostname != 'aweme.snssdk.com' or parts.path not in ('/aweme/v1/play/', '/aweme/v1/play'):
+        return
+    query = parts.query.split('&')
+    if not all(re.fullmatch(r'video_id=[A-Za-z0-9_-]+|ratio=[0-9]{3,4}p|line=[0-9]+', p) for p in query):
+        return
+    keys = [p.split('=')[0] for p in query]
+    if sorted(keys) not in (['ratio', 'video_id'], ['line', 'ratio', 'video_id']):
+        return
+    index = keys.index('ratio')
+    for ratio in ('1080p', '720p', '540p'):
+        candidate = query.copy()
+        candidate[index] = 'ratio=' + ratio
+        if candidate != query:
+            yield parts._replace(query='&'.join(candidate)).geturl()
+
+
+def probe_size(url, referer, max_size):
+    # The player can silently serve a different size (e.g. 540p -> 576p).
+    # Only a bounded, local MP4 prefix reaches ffprobe, never a remote URL.
+    try:
+        with media.response(url, DOUYIN_VIDEO, referer, timeout=5) as stream:
+            if int(stream.headers.get('Content-Length', 0)) > max_size:
+                return
+            prefix = stream.read(512 * 1024)
+        if b'ftyp' not in prefix[:128]:
+            return
+        result = subprocess.run(
+            ['ffprobe', '-v', 'error', '-protocol_whitelist', 'pipe', '-format_whitelist', 'mov',
+             '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', 'pipe:0'],
+            input=prefix, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, check=True)
+        streams = json.loads(result.stdout).get('streams')
+        if streams:
+            return media.short_edge(streams[0])
+    except (Failure, HTTPException, OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def video_variants(play, referer, max_size):
+    candidates = list(player_urls(play))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        edges = pool.map(lambda link: probe_size(link, referer, max_size), candidates)
+    # Prefer the original player when several ratios serve the same file.
+    variants = {}
+    for link, edge in zip(candidates, edges):
+        if edge:
+            variants.setdefault(edge, [link])
+    return {f'{edge}p': variants[edge] for edge in sorted(variants, reverse=True)}
+
+
+def resolve(url, max_size):
     _, kind, ident = urlsplit(url).path.split('/')
     share = f'https://www.iesdouyin.com/share/{kind}/{ident}/'
     html = media.document(share, ('www.iesdouyin.com', 'www.douyin.com'), url, media.MOBILE_AGENT)
     item = share_item(html, kind, ident)
-    return {'title': 'douyin.com · ' + ident, 'media': attachments(item, kind)}
+    files = attachments(item, kind)
+    if files[0]['kind'] == 'video':
+        variants = video_variants(files[0]['url'], url, max_size)
+        if variants:
+            files[0]['variants'] = variants
+    return {'title': 'douyin.com · ' + ident, 'media': files}

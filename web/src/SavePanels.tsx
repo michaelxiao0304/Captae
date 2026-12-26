@@ -179,6 +179,16 @@ function SingleSave({ job, index }: { job: Job; index: number }) {
     {status && <p className="muted" role="status">{status}</p>}
   </div>
 }
+function qualityHint(options: { value: string }[]) {
+  const resolutions = options.filter(option => option.value !== 'auto')
+  if (!resolutions.length) return t('没有可切换的清晰度，将按可用画质下载。')
+  // A mixed selection can have a different maximum for each video.
+  if (options[0].value === 'auto') return t('仅列出来源平台当前可用的画质。')
+  const highest = resolutions[0].value
+  return resolutions.length === 1 ? t('当前仅提供 {quality}。', { quality: highest })
+    : t('共 {count} 种清晰度，最高 {quality}。', { count: resolutions.length, quality: highest })
+}
+
 export function SavePanels({ modal: active, close, prepare }: { modal: (Modal & { instance: number }) | null; close: () => void; prepare: (job: Job, entries: number[], quality: string) => Promise<void> }) {
   const [selection, setSelection] = useState<string | null>(null), [open, setOpen] = useState(false)
   const finalFocus = useRef(document.activeElement as HTMLElement)
@@ -201,7 +211,7 @@ export function SavePanels({ modal: active, close, prepare }: { modal: (Modal & 
       <div key={modal?.instance} className="min-h-0 overflow-y-auto dialog-body">
         {modal && (modal.kind === 'quality' ? <div className="save-content"><GlassSelect label={t('清晰度')} className="w-full" value={quality} onValueChange={setSelection}
           disabled={qualities.length === 1} options={qualities} />
-          <p className="muted">{qualities.length === 1 ? t('没有可切换的清晰度，将按可用画质下载。') : t('仅列出来源平台当前可用的画质。')}</p></div>
+          <p className="muted">{qualityHint(qualities)}</p></div>
           : modal.kind === 'images' ? <ImageBatch job={modal.job} images={modal.images} missing={modal.missing} /> : <SingleSave job={modal.job} index={modal.index} />)}
       </div>
       <GlassDialogFooter><GlassDialogClose className="dialog-dismiss">{modal?.kind === 'quality' ? t('取消') : t('关闭')}</GlassDialogClose>

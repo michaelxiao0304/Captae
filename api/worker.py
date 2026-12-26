@@ -227,7 +227,7 @@ class Engine:
     def probe(self, url, directory):
         platform = site(url)
         if platform == "douyin.com":
-            return douyin_resolve(url)
+            return douyin_resolve(url, MAX_FILE)
         album = []
         detail_error = None
         if platform in ("weibo.com", "x.com", "instagram.com", "tiktok.com") or "/opus/" in url or "/read/cv" in url:
