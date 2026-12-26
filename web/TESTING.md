@@ -27,11 +27,15 @@ python3 api/tests/serve_browser_fixture.py
 
 ```sh
 uv run --with playwright python web/tests/browser_flow.py
+uv run --with playwright python web/tests/video_transfer.py
+ENGINE=webkit uv run --with playwright python web/tests/video_transfer.py
 uv run --with playwright python web/tests/read_flow.py
 uv run --with playwright python web/tests/glass_flow.py
 uv run --with playwright python web/tests/button_labels_flow.py
 CAPTAE_TEST_BROWSER=webkit uv run --with playwright python web/tests/button_labels_flow.py
 ```
+
+`video_transfer.py` 使用回环服务生成的 MP4 和模拟的系统分享菜单。核对视频预览、分享取消后重试、下载到文件共用一次完整请求，提前直接下载可中断准备，残缺响应不会用于分享，关闭后释放临时地址。
 
 `read_flow.py` 需要 Chrome 和 Playwright 对应的 WebKit。覆盖桌面和手机尺寸的读取按钮，包含排队、解析中切换历史、重复提交、清空后旧请求迟到，以及解析成功或失败后恢复。
 

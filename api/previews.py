@@ -25,7 +25,10 @@ def make_previews(info, entries, url, directory, run):
         candidates = []
         if n == 0 and info.get('_preview_file'):
             candidates.append((Path(info['_preview_file']), 'frame'))
-        if source.get('url'):
+        sample = info.get('_preview_samples', {}).get(n)
+        if source.get('kind') == 'video' and isinstance(sample, bytes) and 0 < len(sample) <= MAX_PREVIEW_SOURCE:
+            candidates.append((sample, 'frame'))
+        if isinstance(source.get('url'), str) and source['url']:
             candidates.append((source['url'], 'frame' if source.get('kind') == 'video' else 'image'))
         if isinstance(cover, str) and cover:
             if site(url) == 'weibo.com':
@@ -39,7 +42,9 @@ def make_previews(info, entries, url, directory, run):
             try:
                 if time.monotonic() >= deadline:
                     break
-                if isinstance(remote, Path):
+                if isinstance(remote, bytes):
+                    original.write_bytes(remote)
+                elif isinstance(remote, Path):
                     if not remote.resolve().is_relative_to((directory / 'preview-sample').resolve()) or remote.stat().st_size > MAX_PREVIEW_SOURCE:
                         raise Failure('unsupported_media')
                     shutil.copyfile(remote, original)

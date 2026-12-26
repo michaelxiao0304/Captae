@@ -75,9 +75,9 @@ class Douyin(unittest.TestCase):
 
     def test_real_dimensions_drive_default_and_manual_downloads(self):
         item = dict(aweme_id=VIDEO_ID, video=dict(self.video, width=1920, height=1080, bit_rate=[]))
-        def probe_size(url, *_):
+        def probe_video(url, *_):
             ratio = parse_qs(urlsplit(url).query)['ratio'][0]
-            return {'1080p': 1080, '720p': 720, '540p': 576}[ratio]
+            return {'1080p': 1080, '720p': 720, '540p': 576}[ratio], b'prefix'
 
         store = Store(self.root, routing=True)
         worker = Worker(store, Engine())
@@ -85,7 +85,7 @@ class Douyin(unittest.TestCase):
             owner = 'web:quality-' + expected
             job = store.create(owner, {'text': VIDEO, 'requestId': 'quality-' + expected})
             with patch('media.document', return_value=page('video', [item])), patch('worker.make_previews'), \
-                    patch('douyin.probe_size', create=True, side_effect=probe_size):
+                    patch('douyin.probe_video', side_effect=probe_video):
                 self.assertTrue(worker.step())
             result = store.list_jobs(owner)[0]
             labels = ['1080p', '720p', '576p']
@@ -106,9 +106,9 @@ class Douyin(unittest.TestCase):
 
     def test_duplicate_resolutions_keep_original_and_skip_unavailable_alternates(self):
         def measure(url, *_):
-            return None if '540p' in url else 720
+            return None if '540p' in url else (720, b'prefix')
         with patch('media.document', return_value=page('video', [dict(aweme_id=VIDEO_ID, video=self.video)])), \
-                patch('douyin.probe_size', create=True, side_effect=measure):
+                patch('douyin.probe_video', side_effect=measure):
             source = Engine().probe(VIDEO, self.root)['media'][0]
         self.assertEqual(source['variants'], {'720p': [PLAY]})
 
@@ -117,15 +117,18 @@ class Douyin(unittest.TestCase):
                     'https://v5.douyinvod.com/a.mp4?ratio=720p']:
             item = dict(aweme_id=VIDEO_ID, video={'play_addr': {'url_list': [url]}})
             with patch('media.document', return_value=page('video', [item])), \
-                    patch('douyin.probe_size', create=True, return_value=720) as measured:
+                    patch('douyin.probe_video', return_value=(720, b'prefix')) as measured:
                 source = Engine().probe(VIDEO, self.root)['media'][0]
             self.assertEqual([call.args[0] for call in measured.call_args_list], [url])
             self.assertEqual(source['variants'], {'720p': [url]})
 
+    def portrait_video(self):
+        return subprocess.check_output(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=360x640',
+                                        '-frames:v', '1', '-c:v', 'libx264', '-movflags', 'frag_keyframe+empty_moov',
+                                        '-f', 'mp4', 'pipe:1'])
+
     def test_bounded_mp4_probe_handles_portrait_corruption_and_oversize(self):
-        video = subprocess.check_output(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=360x640',
-                                         '-frames:v', '1', '-c:v', 'libx264', '-movflags', 'frag_keyframe+empty_moov',
-                                         '-f', 'mp4', 'pipe:1'])
+        video = self.portrait_video()
         for data, size, expected in [(video, len(video), ['360p']), (video, 300 << 20, []), (b'bad', 3, [])]:
             def stream(*args, **kwargs):
                 response = io.BytesIO(data)
@@ -136,6 +139,28 @@ class Douyin(unittest.TestCase):
                 source = Engine().probe(VIDEO, self.root)['media'][0]
             self.assertEqual(list(source.get('variants', {})), expected)
             self.assertEqual(source['url'], PLAY)
+
+    def test_worker_uses_probe_for_first_frame_without_another_request(self):
+        video = self.portrait_video()
+        def stream(*args, **kwargs):
+            response = io.BytesIO(video)
+            response.headers = {'Content-Length': str(len(video))}
+            return response
+        store = Store(self.root, routing=True)
+        job = store.create('web:preview', {'text': VIDEO, 'requestId': 'preview-test'})
+        item = dict(aweme_id=VIDEO_ID, video=self.video)
+        with patch('media.document', return_value=page('video', [item])), \
+                patch('media.response', side_effect=stream) as probes, \
+                patch('previews.response', side_effect=Failure('network')) as extra:
+            self.assertTrue(Worker(store, Engine()).step())
+        self.assertEqual(probes.call_count, 3)
+        extra.assert_not_called()
+        result = store.list_jobs('web:preview')[0]
+        self.assertEqual(result['state'], 'select')
+        self.assertEqual(result['entries'][0]['preview'], 'frame')
+        self.assertEqual(result['entries'][0]['qualities'], ['360p'])
+        self.assertNotIn('_preview', json.dumps(result))
+        self.assertEqual([p.name for p in (self.root / job['id']).iterdir()], ['preview-1.jpg'])
 
     def test_video_uses_post_id_excludes_cover_and_recommendations(self):
         items = [{'aweme_id': '999', 'video': {'play_addr': {'url_list': [PLAY + '9']}}},

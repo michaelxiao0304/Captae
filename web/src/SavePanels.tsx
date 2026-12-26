@@ -147,30 +147,69 @@ function FileDownloads({ job, images, primary }: { job: Job; images: ImageFile[]
       </GlassPopoverContent></GlassPopover>
   </>
 }
+function useSingleFile(url: string, name: string, mime: string, isVideo: boolean, attempt: number) {
+  const video = useRef<HTMLVideoElement>(null)
+  const supportsShare = window.isSecureContext && typeof navigator.share === 'function' && typeof navigator.canShare === 'function'
+  const [shared, setShared] = useState<File | null>(null), [loading, setLoading] = useState(supportsShare)
+  const [localVideo, setLocalVideo] = useState('')
+  const preparing = useRef<AbortController | null>(null)
+  const preferDirect = () => preparing.current?.abort()
+  useEffect(() => {
+    const player = video.current
+    const releasePlayer = () => {
+      if (player) { player.pause(); player.removeAttribute('src'); player.load() }
+    }
+    if (!supportsShare) return releasePlayer
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), isVideo ? 600000 : 120000)
+    let objectUrl = ''
+    let active = true
+    if (isVideo) preparing.current = controller
+    setLoading(true)
+    fetch(url, { credentials: 'same-origin', signal: controller.signal }).then(async response => {
+      if (response.status !== 200 || response.headers.has('Content-Range')) return
+      const length = Number(response.headers.get('Content-Length'))
+      const blob = await response.blob()
+      if (!active || controller.signal.aborted || !blob.size) return
+      if (length && !response.headers.has('Content-Encoding') && length !== blob.size) return
+      if (isVideo && (mime !== 'video/mp4' || blob.type.split(';')[0] !== mime)) return
+      const item = new File([blob], name, { type: mime })
+      if (isVideo) {
+        objectUrl = URL.createObjectURL(item)
+        setLocalVideo(objectUrl)
+      }
+      if (canShareFiles(navigator, window.isSecureContext, item)) setShared(item)
+    }).catch(() => { /* Keep the direct file links available. */ }).finally(() => {
+      clearTimeout(timeout)
+      if (preparing.current === controller) preparing.current = null
+      if (active) setLoading(false)
+    })
+    return () => {
+      active = false; controller.abort(); clearTimeout(timeout)
+      releasePlayer()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [mime, url, name, isVideo, supportsShare, attempt])
+  return { shared, loading, video, localVideo, preferDirect, supportsShare }
+}
+
 function SingleSave({ job, index }: { job: Job; index: number }) {
   const file = job.files[index], url = imageFileUrl(job, { index }) + '?inline=1'
-  const [shared, setShared] = useState<File | null>(null), [loading, setLoading] = useState(false), [status, setStatus] = useState('')
-  const video = useRef<HTMLVideoElement>(null)
-  useEffect(() => {
-    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 120000)
-    let active = true
-    const player = video.current
-    if (window.isSecureContext && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
-      setLoading(true)
-      fetch(url, { credentials: 'same-origin', signal: controller.signal }).then(async response => {
-        if (!response.ok) throw new Error('network')
-        const blob = await response.blob()
-        const item = new File([blob], `captae-${job.id.slice(0, 8)}-${file.name}`, { type: file.mime })
-        if (active && canShareFiles(navigator, window.isSecureContext, item)) setShared(item)
-      }).catch(() => {}).finally(() => { clearTimeout(timeout); if (active) setLoading(false) })
-    }
-    return () => { active = false; controller.abort(); clearTimeout(timeout); if (player) { player.pause(); player.removeAttribute('src'); player.load() } }
-  }, [file, url, job.id])
+  const name = `captae-${job.id.slice(0, 8)}-${file.name}`
+  const [status, setStatus] = useState('')
+  const [attempt, retry] = useState(0)
+  const { shared, loading, video, localVideo, preferDirect, supportsShare } = useSingleFile(url, name, file.mime, file.kind === 'video', attempt)
+  // Until sharing is ready, show the existing thumbnail instead of starting a second MP4 request.
+  const poster = job.entries?.some(entry => entry.n === file.entry && entry.preview)
+    ? `/captae/api/jobs/${job.id}/previews/${file.entry}` : undefined
   return <div className="save-content">
-    {file.kind === 'video' ? <video ref={video} className="save-preview" src={url} controls playsInline preload="metadata" /> : <img className="save-preview" src={url} alt={t('长按图片保存')} />}
+    {file.kind === 'video' ? <video key={attempt} ref={video} className="save-preview" src={localVideo || url} controls playsInline poster={poster}
+      onPlay={preferDirect} preload={supportsShare && !localVideo ? 'none' : 'metadata'} /> : <img className="save-preview" src={url} alt={t('长按图片保存')} />}
     <p className="muted">{file.kind === 'video' ? t('打开视频后，使用系统分享菜单选择保存视频；若没有该选项，请先下载文件，再从文件应用保存或导入相册。') : t('长按图片，选择存储图像或保存图片。安卓下载的图片是否自动显示在相册，取决于浏览器和系统。')}</p>
-    <div className="actions"><FileLink href={url} target="_blank" rel="noopener">{file.kind === 'video' ? t('打开视频') : t('打开原图')}</FileLink>
-      <DownloadLink job={job} image={{ file, index }}>{t('下载到文件')}</DownloadLink></div>
+    <div className="actions"><FileLink href={localVideo || url} onClick={preferDirect} target="_blank" rel="noopener">{file.kind === 'video' ? t('打开视频') : t('打开原图')}</FileLink>
+      <FileLink href={localVideo || imageFileUrl(job, { index })} onClick={preferDirect} download={name}>{t('下载到文件')}</FileLink></div>
+    {file.kind === 'video' && supportsShare && !loading && !localVideo &&
+      <Button className="save-option" onClick={() => retry(n => n + 1)}>{t('重新准备系统分享')}</Button>}
     {(shared || loading) && <Button primary className="save-primary" disabled={loading} onClick={async () => {
       const sharing = shareFile(navigator, shared)
       try { setStatus(await sharing === 'shared' ? t('已交给系统，请在相册中确认保存结果。') : t('已取消，可再次打开系统菜单。')) }

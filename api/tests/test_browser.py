@@ -157,6 +157,8 @@ class BrowserFlow(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", headers['Content-Security-Policy'])
         self.assertIn("script-src 'self';", headers['Content-Security-Policy'])
         self.assertIn("style-src 'self' 'unsafe-inline';", headers['Content-Security-Policy'])
+        self.assertIn("media-src 'self' blob:;", headers['Content-Security-Policy'])
+        self.assertNotIn("blob:", self.call('GET', '/captae/admin/')[1]['Content-Security-Policy'])
         for path in ('app.js', 'style.css', 'admin/'):
             self.assertEqual(self.call('GET', '/captae/' + path)[0], 200)
         for path in ('src/main.tsx', 'package-lock.json', 'node_modules/react/index.js', '../api/server.py'):

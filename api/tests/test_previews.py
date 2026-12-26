@@ -51,3 +51,24 @@ class Previews(unittest.TestCase):
                               'https://x.com/demo/status/123', Path(tmp), run_command)
             response.assert_not_called()
             self.assertNotIn('preview', entries[0])
+
+    def test_incomplete_probe_retries_original_and_does_not_mask_a_broken_video(self):
+        from media import Failure
+        video = 'https://v3.douyinvod.com/a.mp4'
+        cover = 'https://p3.douyinpic.com/a.jpg'
+        info = {'media': [{'kind': 'video', 'url': video, 'thumbnail': cover}],
+                '_preview_samples': {1: b'incomplete'}}
+        for valid, expected in [(b'video', 'frame'), (b'cover', 'cover')]:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as tmp:
+                inputs = []
+                def render(command, *_):
+                    inputs.append(Path(command[command.index('-i') + 1]).read_bytes())
+                    if inputs[-1] != valid:
+                        raise Failure('no_media')
+                    Path(command[-1]).write_bytes(b'jpeg')
+                entries = [{'n': 1, 'kind': 'video'}]
+                with patch('previews.response', side_effect=lambda url, *_: io.BytesIO(
+                        b'video' if url == video else b'cover')):
+                    make_previews(info, entries, 'https://www.douyin.com/video/123', Path(tmp), render)
+                self.assertEqual(inputs, [b'incomplete', b'video'] + ([b'cover'] if expected == 'cover' else []))
+                self.assertEqual(entries[0].get('preview'), expected)

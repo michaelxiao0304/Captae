@@ -112,6 +112,7 @@ export default {
   "打开原图": "Open original image",
   "下载到文件": "Download file",
   "正在准备系统分享…": "Preparing system sharing…",
+  "重新准备系统分享": "Prepare sharing again",
   "打开系统保存菜单": "Open system save menu",
   "已交给系统，请在相册中确认保存结果。": "Sent to the system. Check Photos to confirm the save.",
   "已取消，可再次打开系统菜单。": "Cancelled. You can open the system menu again.",

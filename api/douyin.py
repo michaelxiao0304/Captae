@@ -118,7 +118,7 @@ def player_urls(play):
             yield parts._replace(query='&'.join(candidate)).geturl()
 
 
-def probe_size(url, referer, max_size):
+def probe_video(url, referer, max_size):
     # The player can silently serve a different size (e.g. 540p -> 576p).
     # Only a bounded, local MP4 prefix reaches ffprobe, never a remote URL.
     try:
@@ -133,8 +133,9 @@ def probe_size(url, referer, max_size):
              '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', 'pipe:0'],
             input=prefix, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, check=True)
         streams = json.loads(result.stdout).get('streams')
-        if streams:
-            return media.short_edge(streams[0])
+        edge = media.short_edge(streams[0]) if streams else None
+        if edge:
+            return edge, prefix
     except (Failure, HTTPException, OSError, ValueError, subprocess.SubprocessError):
         return None
 
@@ -142,13 +143,16 @@ def probe_size(url, referer, max_size):
 def video_variants(play, referer, max_size):
     candidates = list(player_urls(play))
     with ThreadPoolExecutor(max_workers=3) as pool:
-        edges = pool.map(lambda link: probe_size(link, referer, max_size), candidates)
+        probes = pool.map(lambda link: probe_video(link, referer, max_size), candidates)
     # Prefer the original player when several ratios serve the same file.
     variants = {}
-    for link, edge in zip(candidates, edges):
-        if edge:
+    sample = None
+    for link, probe in zip(candidates, probes):
+        if probe:
+            edge, prefix = probe
             variants.setdefault(edge, [link])
-    return {f'{edge}p': variants[edge] for edge in sorted(variants, reverse=True)}
+            sample = sample or prefix
+    return {f'{edge}p': variants[edge] for edge in sorted(variants, reverse=True)}, sample
 
 
 def resolve(url, max_size):
@@ -157,8 +161,11 @@ def resolve(url, max_size):
     html = media.document(share, ('www.iesdouyin.com', 'www.douyin.com'), url, media.MOBILE_AGENT)
     item = share_item(html, kind, ident)
     files = attachments(item, kind)
+    result = {'title': 'douyin.com · ' + ident, 'media': files}
     if files[0]['kind'] == 'video':
-        variants = video_variants(files[0]['url'], url, max_size)
+        variants, sample = video_variants(files[0]['url'], url, max_size)
         if variants:
             files[0]['variants'] = variants
-    return {'title': 'douyin.com · ' + ident, 'media': files}
+            # Only the media list is persisted. Reuse the probe while this job is in memory.
+            result['_preview_samples'] = {1: sample}
+    return result
