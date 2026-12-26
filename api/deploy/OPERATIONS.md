@@ -26,6 +26,17 @@ AWS 已有 `2ammoss.com` 证书，SAN 同时包含 `www.2ammoss.com`。新增独
 
 登录限流由阿里云执行。AWS 原 Nginx 的来源信任规则保留。relay 使用共享密钥签发 60 秒 HMAC 委托令牌，只有显式配置 `CAPTAE_TRUST_RELAY=1` 的 API 才接受。自 `be571d9` 起，新海外任务的委托身份为独立随机编号。阿里云校验真实归属、限额与付费状态，AWS 按任务编号隔离。客户端登录凭据、微信 OpenID 和网页身份均不随新任务转发。升级前已存在的任务保留旧绑定，直到过期。
 
+### 2026-12-26 抖音清晰度和网页
+
+阿里云在 `/opt/captae/releases/miniapp-7d83fe7` 内分两次更新。先部署 `1c72a1d` 的抖音解析、共用视频选档和网页，再部署 `a9aa492` 的播放节点跳转兼容。两次均在本地队列空闲时只重启 `captae-worker`。API、relay、Nginx、AWS 和小程序包未更换。阿里云的 `worker.py` 和 `media.py` 保留原有平台差异，校验时以两次备份内的 `checks.json` 为准。详见[实测记录](../DOUYIN-LOG.md)。
+
+如需撤回，先确认当前仍是该版本，等待国内任务结束。仅撤回备用节点修复时执行第一行。若需完整回退，等依赖新画质的任务完成或到期后，再执行第二行。各脚本核验文件摘要与队列状态，保留现有数据库。如后续已更新文件，按最新发布记录处理。
+
+```sh
+python3 /opt/captae/rollback/douyin-edge-a9aa492/release.py rollback
+python3 /opt/captae/rollback/douyin-quality-1c72a1d/release.py rollback
+```
+
 ### 2026-12-19 小程序免费首发准备
 
 阿里云由 `weibo-06a5950` 升至 `miniapp-be571d9`，再切换至 `miniapp-7d83fe7`。前者增加兼容的 `jobs.relay_owner` 列和海外确认，后者只同步控制台提示、翻译、测试及构建产物。每次均在任务队列空闲时切换，保留前一版本路径于 `/opt/captae/rollback/<版本>/previous-release`。核对 135 个文件、三个 Captae 进程及 28 个 Nginx 配置文件的摘要。未变更 Nginx、AWS 或收费状态。客户端至少使用 `2532815`。详见 [验收记录](../MINIAPP-RELEASE-LOG.md)。
