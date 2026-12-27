@@ -147,7 +147,7 @@ test('境外分享保留确认按钮，点一次只发一次，不弹窗，不�
     page.data.authenticated = true
     page.input({ detail: { value: '这里是私人文案 ' + link + '。复制后打开' } })
     assert.equal(page.data.overseas, true)
-    assert.equal(page.data.l.agree, '同意并读取链接')
+    assert.equal(page.data.l.agree, '同意并解析作品')
     assert.equal(requests.length, 0)
     await Promise.all([page.submit(), page.submit()])
     assert.equal(requests.length, 1)

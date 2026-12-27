@@ -1,4 +1,5 @@
 const gallery = require('../../lib/gallery')
+const { shareLink, platform, usesAWS, example } = require('../../lib/links')
 const { qualityOptions } = require('../../lib/quality')
 const album = require('../../lib/album')
 const { t } = require('../../lib/i18n')
@@ -8,15 +9,21 @@ const config = require('../../config')
 function labels() {
   return {
     ad: t('广告'), closeAd: t('关闭广告'), details: t('查看详情'), enter: t('进入下载主页'),
-    intro: t('粘贴分享链接，预览并保存所选素材到相册。'), tool: t('图片与视频保存'),
+    intro: t('粘贴作品链接，预览并保存所选素材到相册。'), tool: t('图片与视频保存'),
     back: t('返回存图咪'),
     loggingIn: t('正在微信自动登录'),
-    title: t('存图咪'), placeholder: t('粘贴帖子分享链接或整段分享文案'),
+    title: t('存图咪'), placeholder: t('请粘贴公开作品链接'),
     platforms: t('支持 B 站、X、Instagram、小红书、抖音、微博图片、Threads 和 TikTok'),
     rights: t('请仅保存自己创作或已获授权的公开内容。'),
     notice: t('微信用户标识用于登录和区分个人任务。提交时只发送链接，保存时才请求相册写入权限。'),
-    agree: t('同意并读取链接'), feedback: t('问题与侵权反馈'), about: t('关于'),
-    link: t('分享链接'), clear: t('清空'), resolve: t('读取链接'), jobs: t('最近的任务'), refresh: t('刷新'),
+    personal: t('解析结果仅本人可见，不会公开发布。'),
+    example: t('体验示例'), exitExample: t('退出示例'), exampleTitle: t('存图咪示例 · 1 张图片'),
+    exampleGuide: t('选中下方的存图咪图标，点击「下载所选素材」保存到相册。'),
+    agree: t('同意并解析作品'), feedback: t('问题与侵权反馈'), about: t('关于'),
+    link: t('作品链接'), clear: t('清空'), resolve: t('解析作品'), jobs: t('我的下载记录'), refresh: t('刷新'),
+    sites: { bilibili: t('B 站'), xhs: t('小红书'), douyin: t('抖音'), weibo: t('微博'),
+      x: 'X', instagram: 'Instagram', threads: 'Threads', tiktok: 'TikTok' },
+    images: t('{n} 张图片'), videos: t('{n} 个视频'),
     get: t('下载所选素材'), best: t('自动选择'), image: t('图片'), video: t('视频'),
     frame: t('视频首帧'), cover: t('视频封面'), loading: t('加载预览中'), noPreview: t('预览暂不可用'),
     guide: t('点击缩略图可多选。图片按原图保存到相册，视频选好清晰度后可单独保存。'),
@@ -30,7 +37,7 @@ function labels() {
 }
 function stateName(state) {
   return {
-    probe_queued: t('等待读取'), probing: t('正在读取帖子'), select: t('可以选择内容'),
+    probe_queued: t('等待解析'), probing: t('正在解析作品'), select: t('可以选择内容'),
     download_queued: t('等待下载'), downloading: t('服务器正在准备文件'),
     ready: t('文件已就绪'), failed: t('下载失败'),
   }[state]
@@ -40,9 +47,9 @@ function message(code) {
     conflict: t('任务已变化，请刷新后重试。'), bad_selection: t('请重新选择素材或清晰度。'),
     task_unavailable: t('此任务暂不可用，请重新读取链接。'),
     need_login: t('来源平台要求登录'), need_verify: t('来源平台要求验证'), drm: t('内容受 DRM 保护'),
-    unsupported: t('暂时不支持这个分享链接'), no_media: t('未发现可下载的图片、动图或视频，请尝试其他链接。'),
+    unsupported: t('暂时不支持这个作品链接'), no_media: t('未发现可下载的图片、动图或视频，请尝试其他链接。'),
     xhs_images_unavailable: t('未能从小红书分享页读取到可下载的图片或视频。请确认笔记可公开访问，重新复制分享链接后再试。'),
-    invalid_link: t('请粘贴完整的分享链接'), unsupported_media: t('暂时无法保存这种媒体格式'),
+    invalid_link: t('请粘贴完整的作品链接'), unsupported_media: t('暂时无法保存这种媒体格式'),
     too_large: t('素材超过大小或数量上限'), rate_limited: t('请求过于频繁，请稍后再试'),
     missing_server: t('请先配置服务端地址'), login_failed: t('微信登录失败，请重试'),
     device_server_required: t('当前 IP 服务地址仅供电脑调试，手机端需配置 HTTPS 域名'),
@@ -74,14 +81,6 @@ function message(code) {
 }
 const pending = ['probe_queued', 'probing', 'download_queued', 'downloading']
 const startupRetries = [600, 1600]
-
-// Only the first shared URL leaves the device. The server still decides the route.
-function shareLink(text) {
-  return text.match(/https?:\/\/[^\s<>"【】「」，。！？、]+/)?.[0] || ''
-}
-function usesAWS(link) {
-  return /^https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|threads\.(?:com|net)|(?:(?:vt|vm)\.)?tiktok\.com)\//i.test(link)
-}
 
 function showImageResult(total, saved, error) {
   const summary = t('本次待保存 {total} 张，成功保存 {saved} 张。')
@@ -166,16 +165,45 @@ Page({
   },
   input(e) {
     this.touchTool()
-    const text = e.detail.value
+    const value = e.detail.value
+    const link = shareLink(value)
+    // Don't eat a dot or question mark while a URL is still being typed.
+    const typing = value.length === this.data.text.length + 1 && value.startsWith(this.data.text)
+    const text = typing ? value : link || value
     this.pendingRequest = null
     if (!text.trim()) this.releaseRead()
-    this.setData({ text, overseas: usesAWS(shareLink(text)) })
+    this.setData({ text, overseas: usesAWS(link) })
+    return text
   },
-  blur() { this.setData({ focus: false }) },
+  blur() {
+    this.setData({ focus: false, text: shareLink(this.data.text) || this.data.text })
+  },
   clearInput() {
+    const inExample = this.currentId === example.id
+    if (inExample && this.data.saving) return
     this.pendingRequest = null
     this.releaseRead()
-    this.setData({ text: '', overseas: false, focus: true, error: '' })
+    this.setData({ text: '', overseas: false, focus: !inExample, error: '' })
+    if (inExample) {
+      this.showTask(this.tasks.get(this.beforeExample) || this.tasks.values().next().value)
+    }
+  },
+  tryExample() {
+    if (this.data.text || this.data.reading || this.data.downloading) return
+    return this.resolveLink(example.url)
+  },
+  showExample(ready = false) {
+    if (this.currentId !== example.id) {
+      this.beforeExample = this.currentId
+      const memory = gallery.session()
+      memory.previews.set(1, '/logo.png')
+      this.memory.set(example.id, memory)
+    }
+    this.showTask({
+      id: example.id, title: this.data.l.exampleTitle, state: ready ? 'ready' : 'select',
+      entries: [{ n: 1, kind: 'image', preview: 'image' }],
+      files: ready ? [{ entry: 1, kind: 'image', mime: 'image/png' }] : [],
+    })
   },
   releaseRead() {
     if (!this.readAttempt) return
@@ -187,21 +215,30 @@ Page({
   selectJob(e) {
     const id = e.currentTarget.dataset.id
     if (this.data.busy || this.data.saving || this.data.qualityOpen || !this.tasks.has(id)) return
+    if (this.currentId === example.id) this.setData({ text: '' })
     this.showTask(this.tasks.get(id))
   },
   render(jobs) {
-    const list = jobs.map(gallery.displayJob)
+    const list = jobs.map(raw => {
+      const job = gallery.displayJob(raw)
+      // Responses carry arbitrary third-party titles. Only show local labels and counts.
+      const source = this.memory.get(job.id)?.platform
+      return { ...job, title: gallery.summary(job, source, this.data.l) }
+    })
     this.tasks = new Map(list.map(job => [job.id, job]))
     if (this.readAttempt?.id) {
       const state = this.tasks.get(this.readAttempt.id)?.state
       if (state !== 'probe_queued' && state !== 'probing') this.releaseRead()
     }
-    for (const id of this.memory.keys()) if (!this.tasks.has(id)) this.memory.delete(id)
+    const inExample = this.currentId === example.id
+    for (const id of this.memory.keys()) {
+      if (!this.tasks.has(id) && !(inExample && id === example.id)) this.memory.delete(id)
+    }
     // Keep the history small. Previews and file receipts belong to the active gallery only.
     this.setData({ jobs: list.map(job => ({
       id: job.id, title: job.title || '', label: job.error === 'no_media' ? message(job.error) : stateName(job.state),
     })) })
-    this.showTask(this.tasks.get(this.currentId) || list[0])
+    if (!inExample) this.showTask(this.tasks.get(this.currentId) || list[0])
   },
   showTask(job) {
     const snapshot = JSON.stringify(job || null)
@@ -218,7 +255,8 @@ Page({
     const downloading = gallery.downloading(job?.state)
     const qualityOpen = this.data.qualityOpen && !changed && !downloading && selected.some(e => e.kind === 'video')
     this.setData({
-      current: job ? { id: job.id, state: job.state, title: job.title || '', label: stateName(job.state) } : null,
+      current: job ? { id: job.id, state: job.state, title: job.title || '', label: stateName(job.state),
+        example: job.id === example.id } : null,
       entries, downloading, selectedCount: selected.length, imageCount: gallery.availableImages(entries).length,
       qualityOpen,
       failure: job?.error ? message(job.error) : '',
@@ -310,10 +348,18 @@ Page({
       if (this.visible && version === this.version && delay) this.timer = setTimeout(() => this.refresh(nextAttempt), delay)
     }
   },
-  async submit() {
+  submit() { return this.resolveLink(shareLink(this.data.text)) },
+  async resolveLink(text) {
     if (this.readAttempt || !this.visible || !this.data.authenticated || this.data.busy || this.data.saving || this.data.qualityOpen) return
-    const text = shareLink(this.data.text)
     if (!text) return this.setData({ error: message('invalid_link') })
+    if (text === example.url) {
+      if (this.data.downloading) return
+      this.touchTool()
+      this.pendingRequest = null
+      this.setData({ text, overseas: false, error: '', focus: false })
+      if (this.currentId !== example.id) this.showExample()
+      return
+    }
     this.pendingRequest = this.pendingRequest || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
     const data = { text, requestId: this.pendingRequest }
     if (this.data.overseas) data.overseasConsent = true
@@ -325,6 +371,8 @@ Page({
       if (this.unloaded || this.readAttempt !== attempt) return
       this.pendingRequest = null
       attempt.id = job.id
+      if (!this.memory.has(job.id)) this.memory.set(job.id, gallery.session())
+      this.memory.get(job.id).platform = platform(text)
       this.setData({ busy: false })
       await this.acceptJob(job)
     } catch (err) {
@@ -339,6 +387,10 @@ Page({
   prepare() {
     const selected = this.data.entries.filter(e => e.selected)
     if (!selected.length || this.data.busy || this.data.saving || this.data.downloading || this.data.qualityOpen) return
+    if (this.currentId === example.id) {
+      this.showExample(true)
+      return this.saveImages()
+    }
     if (selected.some(e => e.kind === 'video')) {
       const qualities = qualityOptions(this.tasks.get(this.currentId), selected.map(e => e.n), this.data.l.best)
       this.setData({ qualityOpen: true, quality: 0, qualities })

@@ -42,14 +42,17 @@
     </view>
     <button class="promo-close" hover-class="pressed" aria-label="{{l.closeAd}}" bindtap="dismissBanner">×</button>
   </view>
-  <view class="panel">
+  <view wx:if="{{!current.example}}" class="panel">
     <view class="row">
       <text class="heading">{{l.link}}</text>
-      <button class="small" hover-class="pressed" disabled="{{!text}}" bindtap="clearInput">{{l.clear}}</button>
+      <button wx:if="{{!text}}" class="small example" hover-class="pressed"
+        disabled="{{reading || busy || !authenticated || downloading || !!saving}}" bindtap="tryExample">{{l.example}}</button>
+      <button wx:else class="small clear" hover-class="pressed" bindtap="clearInput">{{l.clear}}</button>
     </view>
     <textarea wx:if="{{!qualityOpen && !promoDetail && !promoEntry}}" class="share" maxlength="4096" value="{{text}}" focus="{{focus}}" bindfocus="touchTool" bindblur="blur" bindinput="input" placeholder="{{l.placeholder}}" />
     <view wx:else class="share">{{text}}</view>
     <text class="muted">{{l.rights}}</text>
+    <text class="muted privacy-note">{{l.personal}}</text>
     <text wx:if="{{!authenticated && !syncError}}" class="muted">{{l.loggingIn}}</text>
     <button class="primary" hover-class="pressed" disabled="{{reading || busy || !authenticated || !!saving}}" bindtap="submit">{{overseas ? l.agree : l.resolve}}</button>
     <view wx:if="{{syncError}}" class="error" role="alert">{{syncError}}</view>
@@ -57,11 +60,14 @@
   </view>
   <view wx:if="{{error && !current}}" class="error" role="alert">{{error}}</view>
   <view wx:if="{{current}}" class="panel">
-    <text class="heading">{{current.title || current.label}}</text>
-    <text wx:if="{{failure || current.title}}" class="{{failure ? 'error' : 'muted'}}">{{failure || current.label}}</text>
+    <view class="row">
+      <text class="heading">{{current.title || current.label}}</text>
+      <button wx:if="{{current.example}}" class="small clear" hover-class="pressed" disabled="{{!!saving}}" bindtap="clearInput">{{l.exitExample}}</button>
+    </view>
+    <text wx:if="{{failure || (current.title && !current.example)}}" class="{{failure ? 'error' : 'muted'}}">{{failure || current.label}}</text>
     <block wx:if="{{entries.length}}">
-      <text class="muted">{{l.guide}}</text>
-      <view class="grid">
+      <text class="muted" wx:if="{{!current.example || current.state === 'select'}}">{{current.example ? l.exampleGuide : l.guide}}</text>
+      <view class="grid {{current.example ? 'example-grid' : ''}}">
         <button wx:for="{{entries}}" wx:key="key" class="card {{item.selected ? 'selected' : ''}}" hover-class="pressed"
           data-index="{{index}}" data-key="{{item.key}}" bindtap="tapEntry" aria-pressed="{{item.selected}}"
           disabled="{{item.saved || item.pending || busy || !!saving}}">
@@ -78,7 +84,7 @@
           </view>
         </button>
       </view>
-      <button class="primary" hover-class="pressed" disabled="{{busy || downloading || !selectedCount || !!saving}}" bindtap="prepare">{{l.get}} ({{selectedCount}})</button>
+      <button wx:if="{{!current.example || current.state === 'select'}}" class="primary prepare" hover-class="pressed" disabled="{{busy || downloading || !selectedCount || !!saving}}" bindtap="prepare">{{l.get}} ({{selectedCount}})</button>
       <button wx:if="{{imageCount}}" class="secondary" hover-class="pressed" disabled="{{busy || downloading || !!saving}}" bindtap="saveImages">{{l.batch}} ({{imageCount}})</button>
       <text wx:if="{{saving && !savingVideo}}" class="muted">{{saving}}</text>
     </block>

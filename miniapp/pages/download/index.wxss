@@ -16,3 +16,8 @@ button.promo-link, button.promo-close {
 .promo-top .promo-link { justify-content: flex-start; text-align: left; }
 button.promo-close { color: #42434e; font-size: 23px; align-self: flex-start; }
 .promo-detail .muted { white-space: pre-wrap; word-break: break-all; }
+button.example { background: #eaf3ff; color: #0759aa; }
+button.example.pressed { background: #d7e8fc; }
+.privacy-note { margin-top: 2px; }
+.grid.example-grid { grid-template-columns: minmax(0, 188px); justify-content: center; }
+.example-grid .preview { background: #fff; }

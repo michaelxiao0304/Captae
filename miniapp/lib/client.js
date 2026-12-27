@@ -1,4 +1,5 @@
 const album = require('./album')
+const { example } = require('./links')
 const { saveVideo } = require('./video')
 
 function failure(code, errMsg = '') {
@@ -82,11 +83,12 @@ function createClient(wx, base, local) {
     return base.replace(/\/$/, '') + '/v1/jobs/' + id + '/' + resource + '/' + index
   }
   async function download(id, resource, index, filePath, timeout = 120000, progress) {
-    const res = await authorized(t => invoke('downloadFile', {
-      url: resourceURL(id, resource, index),
-      header: { Authorization: 'Bearer ' + t }, timeout,
-      ...(filePath ? { filePath } : {}),
-    }, progress))
+    const options = { timeout, ...(filePath ? { filePath } : {}) }
+    const res = id === example.id
+      ? await invoke('downloadFile', { ...options, url: example.url })
+      : await authorized(t => invoke('downloadFile', {
+        ...options, url: resourceURL(id, resource, index), header: { Authorization: 'Bearer ' + t },
+      }, progress))
     const localPath = res.filePath || res.tempFilePath
     if (res.statusCode !== 200 || !localPath) throw failure('invalid_response')
     return localPath

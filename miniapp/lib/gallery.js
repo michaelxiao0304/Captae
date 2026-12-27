@@ -29,6 +29,14 @@ function session() {
   return { selected: new Set(), saved: new Set(), previews: new Map() }
 }
 
+function summary(job, platform, l) {
+  const entries = job.entries || []
+  const images = entries.filter(entry => entry.kind === 'image').length
+  const videos = entries.length - images
+  return [l.sites[platform], images && l.images.replace('{n}', images),
+    videos && l.videos.replace('{n}', videos)].filter(Boolean).join(' · ')
+}
+
 function cards(job, memory, l) {
   const files = new Map((job.files || []).map((file, index) => [file.entry, index]))
   const waiting = new Set(job.downloadEntries || [])
@@ -40,7 +48,7 @@ function cards(job, memory, l) {
     const path = memory.previews.get(n)
     const type = kind === 'image' ? l.image : l.video
     return {
-      n, kind, key: job.id + ':' + n, label: entry.title || type + ' ' + (n || 1),
+      n, kind, key: job.id + ':' + n, label: type + ' ' + (n || 1),
       preview: preview || '', src: path || '', previewFailed: !preview || path === '',
       ready, fileIndex: ready ? fileIndex : -1, mime: ready ? job.files[fileIndex].mime || '' : '',
       pending, saved: ready && memory.saved.has(n),
@@ -54,4 +62,4 @@ function availableImages(entries) {
   return entries.filter(entry => entry.kind === 'image' && entry.ready && !entry.saved)
 }
 
-module.exports = { downloading, displayJob, session, cards, availableImages }
+module.exports = { downloading, displayJob, session, summary, cards, availableImages }
