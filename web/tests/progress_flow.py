@@ -31,7 +31,11 @@ def check(browser, width):
         page.route('**/*', serve)
         page.route_web_socket('wss://techsync.cn/captae/api/events', lambda sock: sockets.append(sock))
         page.goto(BASE)
-        expect(page.locator('.media-choice img')).to_be_visible()
+        preview = page.locator('.media-choice img')
+        expect(preview).to_be_visible()
+        preview.scroll_into_view_if_needed()
+        preview.evaluate('image => image.decode()')
+        assert len(images) == 1, images
         assert len(sockets) == 1
         page.evaluate("window.original = document.querySelector('.media-choice img')")
         update = dict(id='one', state='downloading', completed=0)
@@ -40,7 +44,7 @@ def check(browser, width):
             sockets[0].send(json.dumps({'active': [update]}))
             expect(page.locator('#result .status')).to_contain_text(str(25 * count) + '%')
         assert page.evaluate("window.original === document.querySelector('.media-choice img')")
-        assert len(images) == 1
+        assert len(images) == 1, images
         # Drop the final event. HTTP reconciliation must still enable saving.
         before = len(requests)
         job.update(state='ready', files=[dict(entry=1, name='1.jpg', kind='image', mime='image/jpeg')])
