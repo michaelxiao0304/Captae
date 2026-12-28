@@ -61,7 +61,9 @@ DNS 将 `techsync.cn` 解析到阿里云 `101.132.60.65`。小程序客户端自
 | 微博公开图片，包括 `weibo.com/<用户号>/<帖子编号>`、`m.weibo.cn/detail/` 和 `m.weibo.cn/status/` | 阿里云本机通过 gallery-dl 读取指定正文，只下载其中的原图 |
 | X、Instagram、Threads、TikTok | 经校验证书的 HTTPS 委托 AWS 下载（含短链展开）；文件经阿里云流式返回 |
 
-小程序 API 的路径、任务 ID 格式和响应字段不变，不需要客户端判断平台或持有 AWS 地址。阿里云本地 worker 和 AWS relay 分别处理各自队列，AWS 不可用时本地队列仍可处理。海外媒体文件不在阿里云重复落盘。
+小程序继续使用原有任务路径和任务 ID。任务响应增加可选的 `progress`，客户端无需持有 AWS 地址。阿里云本地 worker 和 AWS relay 分别处理各自队列，AWS 不可用时本地队列仍可处理。海外媒体文件不在阿里云重复落盘。
+
+解析与下载各自排队，可同时运行。微信需登记 socket 合法域名 `wss://techsync.cn`，小程序使用 `/v1/events`，同源网页使用 `/captae/api/events`。实时服务不可用时继续通过 HTTP 查询任务。服务安装、并发参数、回归与回滚见[调度与实时进度](deploy/PROGRESS.md)。
 
 小程序从 `0806ebf` 起在输入框下说明当次境外处理。用户点击「同意并读取链接」时，随 `POST /v1/jobs` 一次提交 `overseasConsent: true`，无需弹窗。只有实际点击该操作的链接才带此字段。若服务端新增了客户端尚未识别的海外路由，`409 overseas_confirmation_required` 只更新当前链接的说明和按钮。等待用户点击后复用原始 `text` 与 `requestId`，切后台或改输入时忽略过期响应。国内链接和网页沿用原流程。网页 Token 开关不影响小程序。
 
