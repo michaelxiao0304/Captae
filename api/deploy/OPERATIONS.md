@@ -1,5 +1,7 @@
 # techsync.cn 部署记录
 
+2026-12-28，AWS 和阿里云已先后升级到 Captae CLI 1.0.0。两台机器沿用原发布目录，版本以实际执行的 CLI 为准。详见[上游改动、双机验证和回滚方法](UPSTREAM-1.0.0.md)。
+
 ## 正式域名入口
 
 2026-12-19 维护者确认备案接入通过。[techsync.cn](https://techsync.cn/) 首页跳到 [下载页](https://techsync.cn/captae/)，网页使用同源的 `/captae/api/`。[管理控制台](https://techsync.cn/captae/admin/) 仍需管理员登录。原 IP 首页继续跳到原应用登录页。IP 和域名的浏览器会话各自独立。
