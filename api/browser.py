@@ -142,10 +142,11 @@ class WebApplication:
                 body = (self.assets / asset[0]).read_bytes()
                 # Only the download page plays a local copy of an authenticated video.
                 media_src = "'self' blob:" if path == '/captae/' else "'self'"
+                socket_src = ' wss://techsync.cn' if path == '/captae/' and env.get('HTTP_HOST') == 'techsync.cn' else ''
                 start('200 OK', [('Content-Type', asset[1]), ('Content-Length', str(len(body))),
                       ('Cache-Control', 'no-cache'), ('X-Content-Type-Options', 'nosniff'),
                       ('Referrer-Policy', 'no-referrer'), ('Content-Security-Policy',
-                       f"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; media-src {media_src}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")])
+                       f"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'{socket_src}; media-src {media_src}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")])
                 return [body]
             if not path.startswith('/captae/api/'):
                 raise Failure('not_found', 404)

@@ -115,4 +115,4 @@ GPL / LGPL 的程序和库的源码获取方式、书面承诺见 `licenses/serv
 
 ## 独立 Python 服务的支付验证
 
-`api/` 使用 cryptography 51.0.1（Apache-2.0 / BSD-3-Clause）进行微信支付 RSA 签名验证与 AES-GCM 通知解密，及 cffi、pycparser 运行依赖；版本、来源和许可证原文见 [licenses/python-server/README.md](licenses/python-server/README.md)。这些包仅安装在服务器，不进入小程序或桌面端安装包。
+`api/` 使用 cryptography 51.0.1（Apache-2.0 / BSD-3-Clause）进行微信支付 RSA 签名验证与 AES-GCM 通知解密，及 cffi、pycparser 运行依赖。网关使用 websockets 15.0.1（BSD-3-Clause）推送实时进度。版本、来源和许可证原文见 [licenses/python-server/README.md](licenses/python-server/README.md)。这些包仅安装在服务器，不进入小程序或桌面端安装包。

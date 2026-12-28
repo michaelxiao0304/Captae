@@ -7,6 +7,7 @@
 | cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause（按 Apache-2.0 使用） | https://pypi.org/project/cryptography/51.0.1/ |
 | cffi | 2.1.1 | MIT-0 | https://pypi.org/project/cffi/2.1.1/ |
 | pycparser | 3.12 | BSD-3-Clause | https://pypi.org/project/pycparser/3.12/ |
+| websockets | 15.0.1 | BSD-3-Clause | https://pypi.org/project/websockets/15.0.1/ |
 
 许可证原文位于对应子目录，来自隔离 Python 环境安装的发行包 `.dist-info/licenses/`。cryptography 官方 wheel 包含 OpenSSL，其 Apache-2.0 许可适用；未将这些二进制复制进仓库。
 

@@ -1,0 +1,27 @@
+[Unit]
+Description=Captae authenticated job progress
+After=captae-api.service
+
+[Service]
+User=captae
+Group=captae
+WorkingDirectory=/opt/captae/current/api
+Environment=CAPTAE_API_DATA=/var/lib/captae
+Environment=CAPTAE_EVENTS_HOST=techsync.cn
+Environment=PYTHONPATH=/opt/captae/current/ws-lib
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/captae/venv/bin/python /opt/captae/current/api/events.py
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=96M
+TasksMax=24
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
