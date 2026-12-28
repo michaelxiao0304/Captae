@@ -2,7 +2,7 @@
 //!
 //! 全部通过子进程调用，不链接它们的源码。这是许可证策略的前提：
 //! ffmpeg(GPL 构建)、aria2(GPLv2+) 作为独立程序随包分发，属于「聚合」而非衍生作品，
-//! Captae 自己的代码用什么许可证不受它们约束（现在是 AGPL-3.0，以后按路线图放宽）。详见 docs/LICENSING.md。
+//! Captae 自己的代码用什么许可证不受它们约束（AGPL-3.0-or-later）。详见 docs/LICENSING.md。
 //!
 //! 找工具的顺序：设置里指定的 → （yt-dlp）自动更新下载的新版 → 安装包附带的 → PATH 和 Homebrew。
 //! 启动子进程时统一加上：yt-dlp 的 `--ignore-config` 和 `--js-runtimes`，以及所有联网工具的代理。
@@ -258,11 +258,14 @@ pub struct Toolbox {
     pub runner: std::sync::Arc<dyn Runner>,
     /// 设置里「用显卡加速转换」（ffmpeg.rs 的 `Job::run`）。Default 是关：测试、手机端不碰显卡
     pub hw_encode: bool,
+    /// 不读本机和内网：交给外部程序的地址先查（`net::guard_url`），外部程序从过滤代理出网（`net::gate`）。
+    /// `from_settings` 照设置里的 `blockInternal` 填，`Core::toolbox` 再按模式和来源填；Default 是不查
+    pub block_internal: bool,
 }
 
 impl Default for Toolbox {
     fn default() -> Self {
-        Toolbox { sidecar_dir: None, overrides: vec![], data_dir: None, proxy_mode: String::new(), proxy_url: String::new(), runner: std::sync::Arc::new(DesktopRunner), hw_encode: false }
+        Toolbox { sidecar_dir: None, overrides: vec![], data_dir: None, proxy_mode: String::new(), proxy_url: String::new(), runner: std::sync::Arc::new(DesktopRunner), hw_encode: false, block_internal: false }
     }
 }
 
@@ -295,7 +298,7 @@ impl Toolbox {
                 overrides.push(("ffprobe".into(), dir.join(probe)));
             }
         }
-        Toolbox { sidecar_dir, overrides, data_dir, proxy_mode: s.proxy_mode.clone(), proxy_url: s.proxy_url.clone(), hw_encode: s.hw_encode, ..Default::default() }
+        Toolbox { sidecar_dir, overrides, data_dir, proxy_mode: s.proxy_mode.clone(), proxy_url: s.proxy_url.clone(), hw_encode: s.hw_encode, block_internal: s.block_internal.unwrap_or(false), ..Default::default() }
     }
 
     fn override_of(&self, key: &str) -> Option<PathBuf> {
@@ -433,6 +436,17 @@ impl Toolbox {
         c
     }
 
+    /// 要拦内网地址时：让这个外部程序从本机过滤代理出网（`net::gate`，用户自己的代理接在它后面）。
+    /// yt-dlp 启动的 ffmpeg、aria2c 继承同一份环境变量。返回 false = 不用拦，或者用户的代理接不上，照平常设代理
+    fn behind_gate(&self, c: &mut Command, eff: &crate::net::Effective) -> bool {
+        if !self.block_internal {
+            return false;
+        }
+        let Some(url) = crate::net::gate::url_for(eff) else { return false };
+        crate::net::gate::apply_env(c, &url);
+        true
+    }
+
     fn prepare(&self, mut c: Command, t: Tool) -> Command {
         c.kill_on_drop(true).stdin(std::process::Stdio::null());
         match t {
@@ -447,8 +461,10 @@ impl Toolbox {
                     c.arg("--no-js-runtimes").arg("--js-runtimes").arg(js.arg());
                 }
                 let eff = self.proxy();
-                c.args(crate::net::ytdlp_args(&eff));
-                crate::net::apply_env(&mut c, &eff);
+                if !self.behind_gate(&mut c, &eff) {
+                    c.args(crate::net::ytdlp_args(&eff));
+                    crate::net::apply_env(&mut c, &eff);
+                }
                 // 往管道里打印（`--print after_move:…%(filepath)s`、进度）一律用 UTF-8。yt-dlp 打印时按 stdout 的编码 `encode(…, 'ignore')`，
                 // Windows 上是 ANSI 代码页：全角的「？」「：」「｜」被直接丢掉，Captae 拿到的路径和磁盘上的文件名对不上，报「不是视频或音频」
                 // （2026-11-25 Devin 实测）。PyInstaller 打包的 yt-dlp 不认 PYTHONUTF8 这类环境变量，只能用它自己的 --encoding
@@ -456,8 +472,10 @@ impl Toolbox {
             }
             Tool::Aria2 => {
                 let eff = self.proxy();
-                c.args(crate::net::aria2_args(&eff));
-                crate::net::apply_env(&mut c, &eff);
+                if !self.behind_gate(&mut c, &eff) {
+                    c.args(crate::net::aria2_args(&eff));
+                    crate::net::apply_env(&mut c, &eff);
+                }
                 // Linux：静态编译的 aria2c 默认读编译时写死的证书包路径，那个文件不在时只报警告、不退回系统默认位置，
                 // https 一律验证失败；明确告诉它系统证书包在哪（用户自己设了 SSL_CERT_FILE 时不动）
                 if cfg!(target_os = "linux") && std::env::var_os("SSL_CERT_FILE").is_none() {
@@ -466,7 +484,12 @@ impl Toolbox {
                     }
                 }
             }
-            Tool::Ffmpeg | Tool::Ffprobe => crate::net::apply_env(&mut c, &self.proxy()),
+            Tool::Ffmpeg | Tool::Ffprobe => {
+                let eff = self.proxy();
+                if !self.behind_gate(&mut c, &eff) {
+                    crate::net::apply_env(&mut c, &eff);
+                }
+            }
             // 语音识别脚本打印的字幕里有各种语言的字（Windows 上按 ANSI 代码页写会出错）
             Tool::Python => python_utf8(&mut c),
             _ => {}
@@ -490,6 +513,53 @@ impl Toolbox {
         }
         out
     }
+}
+
+impl Toolbox {
+    /// 这个工具从哪来：custom（设置里指定的）/ managed（自动更新装的，只有 yt-dlp）/ bundled（安装包自带的）/ system（PATH、Homebrew）。
+    /// 找不到时是 None。设置里 Captae Engine 卡上每一行用（`updater::parts`）
+    pub fn source_of(&self, t: Tool) -> Option<&'static str> {
+        match t {
+            Tool::YtDlp => self.path(t).ok().map(|_| self.ytdlp_source()),
+            Tool::Deno => self.js_runtime().map(|r| r.source),
+            _ => {
+                if self.override_of(t.exe()).is_some() {
+                    return Some("custom");
+                }
+                let p = self.path(t).ok()?;
+                Some(if self.sidecar_dir.as_ref().is_some_and(|d| p.starts_with(d)) { "bundled" } else { "system" })
+            }
+        }
+    }
+
+    /// 第三方许可证全文装在哪（仓库里的 `licenses/`，打包时原样复制进安装包，见 `licenses/README.md`）：
+    /// macOS `Captae.app/Contents/Resources/licenses/`，Windows 安装目录的 `licenses\`，Linux `/usr/lib/Captae/licenses/`（AppImage 里同样的相对位置）。
+    /// 找不到（没装全、从源码目录外面单独运行的程序）时是 None。设置里「看许可证全文」打开的就是这个文件夹
+    pub fn licenses_dir(&self) -> Option<PathBuf> {
+        let dir = self.sidecar_dir.as_ref()?;
+        licenses_candidates(dir).into_iter().find(|p| p.join("README.md").is_file()).map(|p| p.canonicalize().unwrap_or(p))
+    }
+}
+
+/// 许可证目录可能在的位置（`dir` 是附带程序所在的目录，`sidecar_dir_of`）
+fn licenses_candidates(dir: &Path) -> Vec<PathBuf> {
+    let mut v = vec![];
+    if cfg!(target_os = "macos") {
+        v.push(dir.join("../Resources/licenses"));
+    } else if cfg!(windows) {
+        v.push(dir.join("licenses"));
+    } else {
+        // Linux：附带程序和资源都在 <前缀>/lib/Captae/ 里（sidecar_dir_of 已经指到这里）；没指到时从 <前缀>/bin 找过去
+        v.push(dir.join("licenses"));
+        for name in ["Captae", "captae", "captae-desktop"] {
+            v.push(dir.join("../lib").join(name).join("licenses"));
+        }
+    }
+    // 开发时从源码目录运行（target/debug/…）：仓库里的 licenses/。只在调试版里找
+    if cfg!(debug_assertions) {
+        v.extend(dir.ancestors().skip(1).take(4).filter(|a| a.join("Cargo.toml").is_file()).map(|a| a.join("licenses")));
+    }
+    v
 }
 
 /// 上手引导和「设置 › 关于」用：每个外部工具找没找到、版本、实际路径。
@@ -707,7 +777,7 @@ fn ca_candidates() -> &'static [&'static str] {
 
 /// 子进程启动不了（文件没有、没有执行权限、CPU 架构不对）→ 组件问题。
 pub fn spawn_failure(what: &str, e: &std::io::Error) -> Failure {
-    Failure::new(ErrorCode::Tool, tr!("下载组件出了问题（{tool} 启动不了）", tool = what), tr!("启动外部工具失败：{tool}: {error}", tool = what, error = e))
+    Failure::new(ErrorCode::Tool, tr!("Captae Engine 的组件出了问题（{tool} 启动不了）", tool = what), tr!("启动外部工具失败：{tool}: {error}", tool = what, error = e))
 }
 
 // ------------------------------------------------------------------ 子进程：连同它启动的子孙进程一起结束
@@ -747,20 +817,31 @@ impl std::ops::DerefMut for Proc {
 impl Proc {
     /// 等它结束，同时读完 stdout、stderr（和 `Command::output` 一样，但被丢掉时整棵进程树都会结束）
     pub async fn output(&mut self) -> std::io::Result<std::process::Output> {
+        self.output_max(u64::MAX - 1).await
+    }
+
+    /// 同 `output`，stdout、stderr 各最多读 `max` 字节，再多就报错（跑的是别人的代码时用，不让它的输出把内存撑爆）
+    pub async fn output_max(&mut self, max: u64) -> std::io::Result<std::process::Output> {
         use tokio::io::AsyncReadExt;
         let mut out = self.child.stdout.take();
         let mut err = self.child.stderr.take();
         let fo = async {
             let mut v = Vec::new();
             if let Some(o) = out.as_mut() {
-                o.read_to_end(&mut v).await?;
+                o.take(max + 1).read_to_end(&mut v).await?;
+            }
+            if v.len() as u64 > max {
+                return Err(std::io::Error::other("stdout over limit"));
             }
             Ok::<_, std::io::Error>(v)
         };
         let fe = async {
             let mut v = Vec::new();
             if let Some(e) = err.as_mut() {
-                e.read_to_end(&mut v).await?;
+                e.take(max + 1).read_to_end(&mut v).await?;
+            }
+            if v.len() as u64 > max {
+                return Err(std::io::Error::other("stderr over limit"));
             }
             Ok::<_, std::io::Error>(v)
         };
@@ -1250,6 +1331,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sources_and_licenses() {
+        let dir = tempfile::tempdir().unwrap();
+        // 像 macOS 的 .app：Contents/MacOS 里是附带的程序，Contents/Resources/licenses 里是许可证
+        let (mac, lic) = (dir.path().join("Contents/MacOS"), if cfg!(target_os = "macos") { dir.path().join("Contents/Resources/licenses") } else { dir.path().join("Contents/MacOS/licenses") });
+        std::fs::create_dir_all(&mac).unwrap();
+        std::fs::write(mac.join(exe_name("ffmpeg")), b"").unwrap();
+        let tb = Toolbox { sidecar_dir: Some(mac.clone()), ..Default::default() };
+        assert_eq!(tb.source_of(Tool::Ffmpeg), Some("bundled"));
+        // 设置里指定的优先
+        let custom = Toolbox { sidecar_dir: Some(mac.clone()), overrides: vec![("ffmpeg".into(), PathBuf::from("/opt/x/ffmpeg"))], ..Default::default() };
+        assert_eq!(custom.source_of(Tool::Ffmpeg), Some("custom"));
+        // 许可证目录：里面有 README.md 才算
+        assert_eq!(tb.licenses_dir(), None);
+        std::fs::create_dir_all(&lic).unwrap();
+        assert_eq!(tb.licenses_dir(), None);
+        std::fs::write(lic.join("README.md"), b"x").unwrap();
+        assert_eq!(tb.licenses_dir(), Some(lic.canonicalize().unwrap()));
+        assert_eq!(Toolbox::default().licenses_dir(), None);
+    }
+
+    #[test]
     fn js_runtime_order() {
         let dir = tempfile::tempdir().unwrap();
         // 安装包里的 deno 优先于系统里的
@@ -1308,6 +1410,32 @@ mod tests {
         let env = |k: &str| c.as_std().get_envs().find(|(n, _)| *n == OsStr::new(k)).and_then(|(_, v)| v.map(|v| v.to_string_lossy().to_string()));
         assert_eq!((env("PYTHONIOENCODING").as_deref(), env("PYTHONUTF8").as_deref()), (Some("utf-8"), Some("1")));
         assert!(out.contains("--encoding utf-8"), "{out}");
+    }
+
+    /// 要拦内网地址时，外部程序的代理都指到本机过滤代理（2026-12-08 安全扫描 F7）：用户自己的代理不出现在命令行和环境变量里
+    /// （接在过滤代理后面），也不留例外列表；不拦时照旧
+    #[test]
+    fn guarded_tools_go_through_the_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        for t in ["yt-dlp", "aria2c", "ffmpeg", "ffprobe"] {
+            std::fs::write(dir.path().join(exe_name(t)), b"").unwrap();
+        }
+        let s = Settings { proxy_mode: "manual".into(), proxy_url: "socks5h://me:secret-pw@10.0.0.2:1080".into(), block_internal: Some(true), ..Default::default() };
+        let tb = Toolbox::from_settings(&s, Some(dir.path().to_path_buf()), None);
+        assert!(tb.block_internal, "照设置里的 blockInternal");
+        for t in [Tool::YtDlp, Tool::Aria2, Tool::Ffmpeg, Tool::Ffprobe] {
+            let c = tb.command(t).unwrap();
+            let env = |k: &str| c.as_std().get_envs().find(|(n, _)| *n == OsStr::new(k)).and_then(|(_, v)| v.map(|v| v.to_string_lossy().to_string()));
+            for k in ["http_proxy", "https_proxy"] {
+                let v = env(k).unwrap_or_default();
+                assert!(v.starts_with("http://captae:") && v.contains("@127.0.0.1:"), "{t:?} {k}={v}");
+            }
+            assert_eq!(env("no_proxy"), None);
+            let args: Vec<String> = c.as_std().get_args().map(|a| a.to_string_lossy().to_string()).collect();
+            assert!(!args.iter().any(|a| a.contains("proxy") || a.contains("secret-pw")), "{t:?} {args:?}");
+        }
+        let c = Toolbox { block_internal: false, ..tb }.command(Tool::YtDlp).unwrap();
+        assert!(c.as_std().get_args().any(|a| a == "socks5h://me:secret-pw@10.0.0.2:1080"));
     }
 
     /// 安装包里的 aria2c 启动时用 macOS 自带的根证书包（和 ffmpeg 一样）。

@@ -228,5 +228,22 @@
     "one": "{title} a {n} nouvelle vidéo",
     "other": "{title} a {n} nouvelles vidéos"
   },
-  "一次太多，没有自动下载，去「订阅」里挑着下": "Trop nombreuses pour un téléchargement automatique. Choisissez celles que vous voulez dans Abonnements"
+  "一次太多，没有自动下载，去「订阅」里挑着下": "Trop nombreuses pour un téléchargement automatique. Choisissez celles que vous voulez dans Abonnements",
+  "更多": "Plus",
+  "配对码": "Code de jumelage",
+  "加入 Captae 用户交流群": "Rejoindre le groupe d’utilisateurs de Captae",
+  "有问题、有建议，或者想看看别人怎么用，都可以来群里聊。": "Posez vos questions, partagez vos idées ou voyez comment d’autres utilisent Captae. Les groupes sont en chinois.",
+  "打开 QQ 加群": "Rejoindre dans QQ",
+  "知道了": "Compris",
+  "微信群": "Groupe WeChat",
+  "微信群的二维码": "Code QR du groupe WeChat",
+  "用微信扫一扫": "À scanner avec WeChat",
+  "{date}前有效": "Valable jusqu’au {date}",
+  "QQ 群": "Groupe QQ",
+  "QQ 群的二维码": "Code QR du groupe QQ",
+  "用 QQ 扫一扫，或者搜群号": "À scanner avec QQ, ou cherchez le numéro",
+  "以后可以在「设置 › 关于 Captae」里找到它们。": "Vous les retrouverez dans Réglages › À propos de Captae.",
+  "复制群号{n}": "Copier le numéro de groupe {n}",
+  "现在没有能加的群": "Aucun groupe à rejoindre pour le moment",
+  "没有读到交流群的信息": "Impossible de charger les infos du groupe"
 }

@@ -13,6 +13,8 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 # 读词表，生成 Info.plist 的各语言说明（build.rs）
 serde_json.workspace = true
+# macOS：编译播放器的原生画面层（src/player/native.m，一小块 Objective-C）。依赖树里本来就有这个包，MIT OR Apache-2.0
+cc = "1"
 
 [dependencies]
 captae-core = { path = "../../../crates/captae-core" }
@@ -42,6 +44,10 @@ trash = "5"
 axum = "0.8"
 tokio-util = { version = "0.7", features = ["io"] }
 rand = "0.9"
+# 北京时间的今天是哪天（src/community.rs）：核心库已经在用的包和版本，MIT OR Apache-2.0
+time = "0.3"
+# 读公开仓库里的群信息（src/community.rs）：用核心库建好的客户端（带代理设置），这里只为了写出它的类型。和核心库同一个 0.12，MIT OR Apache-2.0
+reqwest = { version = "0.12", default-features = false }
 
 # 登录存储：直接读写 WKWebsiteDataStore 的 cookie（Tauri 的 cookie 接口删不掉 .youtube.com 这种带点的 cookie，见 docs/DESIGN.md 第 5.1 节「登录存储」）。
 # 这几个包 wry 本来就在用，版本和特性跟着它
@@ -52,6 +58,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebsiteDataStore", "WKHTTPCookieStore"] }
 # 剪贴板提示只看系统剪贴板的变更次数（NSPasteboard.changeCount），不读内容（见 src/clip_ask.rs）。clipboard-rs 本来就在用这个包
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
+# 播放器运行时加载 libmpv（dlopen / dlsym，src/player/mpv.rs）。依赖树里本来就有，MIT OR Apache-2.0
+libc = "0.2"
 
 # Windows：剪贴板提示看剪贴板的序号（GetClipboardSequenceNumber，见 src/clip_ask.rs）；打开浏览器的扩展程序页面时从注册表的 App Paths 找浏览器（winreg）。
 # 版本和核心库、tokio 用的一样（windows-sys 0.61、winreg 0.55），MIT OR Apache-2.0 / MIT
@@ -70,6 +78,3 @@ x11rb = { version = "0.13", features = ["xfixes"] }
 # wry 本来就在用这两个包，版本和特性跟着它（webkit2gtk 2.0 的 v2_38、soup3 0.5），MIT
 webkit2gtk = { version = "2.0", features = ["v2_38"] }
 soup3 = "0.5"
-
-[dev-dependencies]
-reqwest = { version = "0.12", default-features = false }

@@ -9,6 +9,7 @@
   const { icon, logo, ring, setRing, doneMark, h, mb, mbOf, speedOf, clock, host } = await import(chrome.runtime.getURL('lib/kit.js'));
   const { tr, tAny, N_, setLang, lang } = await import(chrome.runtime.getURL('lib/i18n.js'));
   const { langBase, langCode } = await import(chrome.runtime.getURL('lib/subs.js'));
+  const { copyMessageOk, copyEventOk, putBackLimit } = await import(chrome.runtime.getURL('lib/guard.js'));
 
   /* ---------------- 外壳 ---------------- */
 
@@ -28,14 +29,36 @@
   root.append(style, dockEl);
   document.documentElement.appendChild(hostEl);
 
-  /* 插件被重新加载或停用后，这个旧脚本还留在网页里但已经和插件断开：收起自己，不留一堆点不动的按钮 */
+  /* 插件被重新加载或停用后，这个旧脚本还留在网页里但已经和插件断开：收起自己，不留一堆点不动的按钮。
+   * 放进网站操作栏里的按钮（<captae-nb> 下载、<captae-ximg> 做成图片）不在 hostEl 里，要一个个拿掉（外部贡献 PR #10，作者 iF2007）。
+   * natives、tools 在后面才声明：刚开始和后台打招呼就失败时（还没走到声明那一行）这里碰它们会报错，那时也还没放过按钮，跳过就行 */
   let dead = false;
   function teardown() {
     if (dead) return;
     dead = true;
     hostEl.remove();
     ff.remove();
+    try {
+      for (const nb of natives.values()) nb.host.remove();
+      natives.clear();
+      for (const t of tools.values()) t.host.remove();
+      tools.clear();
+      toolPosts.clear();
+    } catch { /* 还没走到 natives、tools 的声明 */ }
   }
+  /* 网站把 <html> 底下不认识的元素拿掉时，把部件放回去。X 的新版网页（2026-12 见到：没登录的帖子页、主页）由 React 从 <html> 起接管整份网页，
+   * 接管时把 captae-ui 一起删了：菜单、卡片没地方画，操作栏里的下载按钮还在、点了却没反应。
+   * 网站要是盯着删，短时间里放回去太多次就先停手，不和它来回抢；真的要用时（开菜单、出卡片，must）再放一次 */
+  const mayPutBack = putBackLimit();
+  function stay(must) {
+    if (dead || (hostEl.isConnected && ff.isConnected)) return;
+    if (!must && !mayPutBack(performance.now())) return;
+    if (!hostEl.isConnected) document.documentElement.appendChild(hostEl);
+    if (!ff.isConnected) (document.head || document.documentElement).appendChild(ff);
+  }
+  new MutationObserver(() => stay()).observe(document.documentElement, { childList: true });
+  /** 往部件里放一样东西：先确认部件还在网页上 */
+  function put(el) { stay(true); root.append(el); }
   /** 和后台说话；失败时错误上带着 code（HOST_MISSING…）和 fail（桌面端分类过的失败：{code, message, raw, action}） */
   function send(m) {
     if (dead) return Promise.reject(new Error('GONE'));
@@ -65,10 +88,11 @@
     : tr('装好 Captae：安装 .deb 包或 AppImage。');
   /* 最近一次操作是不是键盘：只有用键盘时，新出现的卡片才把焦点接过去（鼠标用户不需要，也别从网页里抢焦点） */
   let byKey = false;
-  addEventListener('keydown', e => { if (!e.metaKey && !e.ctrlKey) byKey = true; }, true);
-  addEventListener('pointerdown', () => { byKey = false; }, true);
+  addEventListener('keydown', e => { if (e.isTrusted && !e.metaKey && !e.ctrlKey) byKey = true; }, true);
+  addEventListener('pointerdown', e => { if (e.isTrusted) byKey = false; }, true);
   const focusIfKey = el => { if (byKey && el) el.focus({ preventScroll: true }); };
-  let S = { inj: true, intro: false, qpref: '', xorig: false, xtheme: '' };
+  /* dest：连着「我的 Captae 服务器」时，下载现在会交给谁（{to: 'server' | 'local', host}；没连过、后台还不知道服务器连不连得上是 null），清晰度菜单最下面一行写它 */
+  let S = { inj: true, intro: false, qpref: '', xorig: false, xtheme: '', dest: null };
   try { S = { ...S, ...(await send({ t: 'get-settings' })) }; } catch { /* 用默认值 */ }
   // 界面语言由后台定（Captae 里选的，或者浏览器的界面语言）；换了语言以后新出来的按钮、卡片用新的
   await setLang(S.lang || 'zh-CN').catch(() => {});
@@ -83,9 +107,9 @@
   if (siteMod) {
     try { site = await import(chrome.runtime.getURL(`lib/sites/${siteMod}.js`)); } catch { /* 读不到就照旧按标签页 */ }
   }
-  /* 调试开关（测试脚本在插件后台里设 chrome.storage.local 的 cxDebug）：认出来的帖子、比对结果写在 <video> 的 data-captae-* 上，测试从网页上读 */
-  let DEBUG = false;
-  try { DEBUG = !!(await chrome.storage.local.get('cxDebug')).cxDebug; } catch { /* 正式用的时候没有 */ }
+  /* 调试开关（测试脚本在插件后台里设 chrome.storage.local 的 cxDebug）：认出来的帖子、比对结果写在 <video> 的 data-captae-* 上，测试从网页上读。
+   * 由后台在 get-settings 里转过来（debug）：网页部件不直接读 chrome.storage.local（后台把它对网页部件关掉了，见 background.js 开头） */
+  const DEBUG = !!S.debug;
 
   chrome.runtime.onMessage.addListener((m, _sender, reply) => {
     if (m.t === 'collect') { reply(domMedia()); return; }
@@ -162,6 +186,7 @@
     } else {
       stack.push(el);
     }
+    stay(true);
     dockEl.append(el);
     ro.observe(el);
     layout();
@@ -264,28 +289,30 @@
     geo: { t: N_('这个地区看不了'), tone: 'warn', ico: 'alert', hint: N_('换个网络或代理后，可以在 Captae 里重试。') },
     blocked: { t: N_('连接被拦截了'), tone: 'warn', ico: 'offline', hint: N_('检查一下代理设置，然后在 Captae 里重试。') },
     unavailable: { t: N_('视频不在了'), tone: 'err', ico: 'alert' },
-    unsupported: { t: N_('下载引擎读不了这个网页'), tone: 'warn', ico: 'info', hint: N_('如果网页上有视频，先点播放，再点工具栏上的 Captae 图标，从「这个页面能下载的」里选。') },
+    unsupported: { t: N_('Captae 读不了这个网页'), tone: 'warn', ico: 'info', hint: N_('如果网页上有视频，先点播放，再点工具栏上的 Captae 图标，从「这个页面能下载的」里选。') },
     no_media: { t: N_('没找到视频'), tone: 'warn', ico: 'info', hint: N_('有的网站要先点播放，视频才会出现。') },
     live_upcoming: { t: N_('直播还没开始'), tone: 'warn', ico: 'clock' },
     live: { t: N_('这是正在进行的直播'), tone: 'warn', ico: 'video', hint: N_('可以从现在开始录，录到你在 Captae 里停下为止。') },
     rate_limited: { t: N_('网站让我们慢一点'), tone: 'warn', ico: 'clock', hint: N_('Captae 会过一会儿自动再试，不用管它。') },
     network: { t: N_('网络不太稳'), tone: 'warn', ico: 'offline', hint: N_('可以在 Captae 里重试。') },
     disk: { t: N_('存不下了'), tone: 'err', ico: 'alert', hint: N_('在 Captae 的设置里换一个保存位置。') },
-    tool: { t: N_('下载组件出了问题'), tone: 'err', ico: 'alert', hint: N_('在 Captae 的设置里检查下载引擎。') },
+    tool: { t: N_('Captae Engine 的组件出了问题'), tone: 'err', ico: 'alert', hint: N_('在 Captae 的设置里看看「Captae Engine」。') },
     unknown: { t: N_('没下载成功'), tone: 'err', ico: 'alert' },
   };
   /* 图片帖（小红书图文、抖音和 TikTok 图集、Instagram 多图……）：桌面端只下视频和声音，图片在插件里下 */
   const IMAGE_POST = { t: N_('这是图片帖'), tone: 'warn', ico: 'info', hint: N_('点工具栏上的 Captae 图标，从「这个页面能下载的」里选要的图片。') };
   // reason 是后端给的细分（errors.rs）；看文字那条照顾旧版 Captae
   const isImagePost = f => !!f && f.code === 'unsupported' && (f.reason === 'image_post' || /图片帖/.test(f.message || ''));
+  /* 网页里的地址指到这台电脑上、内网里（reason: internal_address，net.rs）：网页给的地址 Captae 一律不去读。错误码是 unavailable，标题另说，不说「视频不在了」 */
+  const INTERNAL = { t: N_('Captae 不读这个地址'), tone: 'warn', ico: 'shield' };
   /** 失败的标题、下一步（按现在的语言）和图标 */
   const failOf = f => {
-    const k = isImagePost(f) ? IMAGE_POST : FAIL[f && f.code] || FAIL.unknown;
+    const k = isImagePost(f) ? IMAGE_POST : f && f.reason === 'internal_address' ? INTERNAL : FAIL[f && f.code] || FAIL.unknown;
     return { ...k, t: tr(k.t), hint: k.hint ? tr(k.hint) : '' };
   };
   /* 桌面端的说法后半句「可以用浏览器插件在网页里下」是说给在 Captae 里粘贴链接的人听的；已经在插件里了，去掉这半句，下一步看提示 */
   function msgOf(f, fallback) {
-    if (isImagePost(f)) return tr('下载引擎只下视频和声音，图片由插件在网页里下。');
+    if (isImagePost(f)) return tr('Captae 只下视频和声音，图片由插件在网页里下。');
     const m = ((f && (f.brief || f.message)) || fallback || '').replace(/[，,。]\s*(可以)?用浏览器插件在网页里下(载|图片)?[。.]?$/, '');
     return m || fallback || tr('没下载成功');
   }
@@ -305,9 +332,28 @@
       : tr('先在这个网页上登录（已经登录了，就确认这个账号能看这个视频），再下载一次。');
   }
 
+  /** 清晰度菜单最下面那一行：「下载到 我的服务器 captae.example.com」/「下载到 这台电脑」 */
+  function destLine() {
+    const srv = S.dest.to === 'server';
+    return h('div', { class: 'cx-dest' }, h('span', { text: tr('下载到') }), h('b', { text: srv ? tr('我的服务器') : tr('这台电脑') }), ...(srv ? [h('span', { class: 'host', text: S.dest.host || '' })] : []));
+  }
+
+  /** 交给「我的 Captae 服务器」没成：连不上，或者服务器上把这个浏览器撤销了。说清楚是哪台，下一步去工具栏面板里做 */
+  function serverProblem(e, retry) {
+    const el = card();
+    const gone = e.code === 'SRV_REVOKED';
+    el.append(
+      topBar(gone ? tr('服务器不认这个浏览器了') : tr('连不上你的服务器'), { mark: icon(gone ? 'alert' : 'offline', 18), tone: 'warn', onX: () => dockOut(el) }).el,
+      note('warn', 'info', e.message, h('small', { text: gone ? tr('点工具栏上的 Captae 图标，重新连接一次。') : tr('服务器可能关着，或者这台电脑断网了。点工具栏上的 Captae 图标，可以改成下载到这台电脑。') })),
+      h('div', { class: 'cx-foot' }, btn(tr('好的'), () => dockOut(el)), ...(retry && !gone ? [btn(tr('再试一次'), () => { dockOut(el); retry(); }, { primary: true })] : [])));
+    dockIn(el);
+    return el;
+  }
+
   /** 没装、没开、连不上 Captae，或者桌面端报的失败：都在右下角说清楚，能接着做的给按钮 */
   function problem(e, retry) {
     const code = e && (e.code || e.message) || '';
+    if (/SRV_OFFLINE|SRV_REVOKED/.test(code)) return serverProblem(e, retry);
     if (/HOST_MISSING/.test(code)) return needInstall(retry);
     if (/HOST_BROKEN/.test(code)) return hostBroken(e.reason, retry);
     // 等太久没回话：Captae 是开着的（只是忙），东西可能已经交过去了，别说「先打开 Captae」
@@ -446,7 +492,7 @@
   /** 这个视频已经下载过了：打开看看，或者再下一次 */
   function dupCard(d, info, again) {
     const el = card();
-    const see = btn(tr('打开看看'), () => { dockOut(el); open({ asset: d.assetId }); }, { primary: true });
+    const see = btn(tr('打开看看'), () => { dockOut(el); open({ asset: d.assetId, srv: !!d.srv }); }, { primary: true });
     el.append(
       topBar(tr('这个视频下载过了'), { mark: icon('done', 18), tone: 'ok', onX: () => dockOut(el) }).el,
       mediaRow(d.title || info.name || '', [tr('在 {where} 里', { where: d.where || 'Captae' }), d.dur].filter(Boolean).join(' · '), info.img, d.kind).el,
@@ -862,7 +908,7 @@
     /** 在 Captae 里查看：下好了直接打开素材，没下好打开下载页（带上任务号，桌面端支持后直接选中这一条） */
     see() {
       const j = this.j;
-      if (j && j.state === 'done' && j.assetId != null) open({ asset: j.assetId });
+      if (j && j.state === 'done' && j.assetId != null) open({ asset: j.assetId, srv: !!j.srv });
       else open({ page: 'downloads', job: this.job });
       if (j && ['done', 'failed'].includes(j.state)) this.close();
     }
@@ -896,7 +942,7 @@
     expand() {
       if (!this.mini || this.closed) return;
       const done = this.j && this.j.state === 'done';
-      if (done && this.j.assetId != null) { open({ asset: this.j.assetId }); return this.close(); }
+      if (done && this.j.assetId != null) { open({ asset: this.j.assetId, srv: !!this.j.srv }); return this.close(); }
       this.mini = false;
       this.buildFull();
       this.full._busy = this.cap._busy;
@@ -1096,16 +1142,18 @@
     return best;
   }
   function eligible(v) {
+    // 站点模块说这个视频上不放（B 站卡片的悬停预览：按钮组会盖住封面右上角 B 站自己的「稍后观看」，issue #25）
+    if (site && site.noOverlay) { try { if (site.noOverlay(v)) return false; } catch { /* 站点模块出错时照旧 */ } }
     const r = v.getBoundingClientRect();
     return r.width >= 240 && r.height >= 135 && getComputedStyle(v).visibility !== 'hidden';
   }
   function makeOverlay(v) {
-    const label = h('span', { class: 't', text: tr('下载') });
+    const label = sameWidth([tr('下载'), tr('下载过了')]);
     const dl = h('button', { class: 'cx-pill', attrs: { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' } }, logo(20), label, h('span', { class: 'chev' }, icon('chevron', 13)));
     const ai = h('button', { class: 'cx-pill plain', attrs: { type: 'button' } }, icon('ai', 15), tr('发给 AI'));
     const box = h('div', { class: 'cx cx-inj' }, dl, ai);
     box.addEventListener('pointerdown', stopEv);
-    root.append(box);
+    put(box);
     const o = { box, dl, label, v, got: null, key: '' };
     dl.addEventListener('click', e => {
       e.stopPropagation();
@@ -1152,8 +1200,8 @@
 
   async function mediaOf(v) {
     if (!v) return { kind: 'unknown', url: '', name: '', img: '', dur: '' };
-    let item = null;
-    try { item = await send({ t: 'tab-media' }); } catch { /* 后台不在 */ }
+    let item = null, scrambled = '';
+    try { ({ item = null, scrambled = '' } = (await send({ t: 'tab-media' })) || {}); } catch { /* 后台不在 */ }
     const own = ownerOf(v);
     if (own === null) return { kind: 'unknown', url: '', name: '', img: v.poster || '', dur: isFinite(v.duration) && v.duration ? clock(v.duration) : '' };
     if (own) {
@@ -1185,7 +1233,8 @@
       return { kind: 'file', url: src, ext, alts: alts.filter(a => !seen.has(a.uri) && seen.add(a.uri)), name, img, dur, size: item && item.url === src ? item.size : 0, height: shortEdge(v) };
     }
     if (item) return { kind: item.hls ? 'hls' : 'file', item, url: item.url, ext: item.ext || 'mp4', alts: [], name, img, dur: item.dur || dur, size: item.size, height: shortEdge(v) };
-    return { kind: 'page', url: location.href, name, img, dur };
+    // 嗅探到的只有下下来是花的 HLS（央视网的高清，后台没列）：按网页交给 Captae（央视网读网页链接拿到的是不加密的那一路），菜单上说明一句
+    return { kind: 'page', url: location.href, name, img, dur, scrambled };
   }
 
   /** 清晰度数字按短边算：竖屏视频（1080×1920）叫 1080p，不叫 1920p（和桌面端读到的清晰度一样） */
@@ -1194,6 +1243,21 @@
     return w && h ? Math.min(w, h) : h;
   }
 
+  /** 按钮上的字：几种写法叠在一起、只显示一种，宽度一直是最宽的那一种。
+   *  「下载过了」比「下载」宽，按钮跟着变宽的话，网页量一下按钮就知道它给的链接在不在素材库里（2026-12-08 安全扫描 F6） */
+  function sameWidth(texts) {
+    const el = h('span', { class: 't cx-same' }, ...texts.map(x => h('span', { text: x })));
+    el.say = t => {
+      const i = texts.indexOf(t);
+      [...el.children].forEach((c, k) => {
+        c.toggleAttribute('data-on', i < 0 ? k === 0 : k === i);
+        // 百分比这类会变的写在第一格里（比「下载过了」窄）
+        if (k === 0) c.textContent = i < 0 ? t : texts[0];
+      });
+    };
+    el.say(texts[0]);
+    return el;
+  }
   /** 下载过没有：按钮上写「下载过了」，菜单最上面给「打开」 */
   async function checkGot(o) {
     if (!o.v) return;
@@ -1211,8 +1275,6 @@
     if (o.key !== key || !d || !d.found) return;
     o.got = d;
     gotPaint(o);
-    // 字多了按钮变宽：重新贴到视频右上角，不往右边长出去
-    place();
   }
 
   /** 把网页上的这个视频发给 AI：先认出是哪条帖子、交出去之前比一次（对不上不发，见 verify）。
@@ -1308,7 +1370,7 @@
     menu = mm;
     o.dl.setAttribute('aria-expanded', 'true');
     el.append(h('div', { class: 'h' }, h('span', { class: 't', text: tr('这个视频') })), h('div', { class: 'cx-wait' }, spinner(), tr('正在读取清晰度…')));
-    root.append(el);
+    put(el);
     wireMenu(mm);
     place();
     if (o.image) {
@@ -1402,6 +1464,8 @@
       opts = [{ ch: { q: 'best' }, label: tr('在 Captae 里选要下的'), sub: tr('交给 Captae，列出全部视频，选好再下'), size: '', choose: true }];
     } else {
       kids.unshift(h('div', { class: 'h' }, h('span', { class: 't', text: head })));
+      // 网页上放的是加密的高清，嗅探到的那几路没列（lib/sniff.js 的 scrambledHls，GitHub issue #20）：下面是 Captae 按网页读到的
+      if (m.scrambled === 'cctv') kids.push(h('div', { class: 'cx-note', style: 'margin:2px 4px 6px' }, icon('info', 16), h('div', { class: 'grow', text: tr('央视网的高清画面是加密的，下下来会花屏。这里按网页交给 Captae，下画质低一些、能正常播放的版本。') })));
       if (m.kind === 'page' && !mm.probe && !mm.probeErr) {
         kids.push(h('div', { class: 'cx-wait' }, spinner(), tr('正在读取清晰度…')));
       } else if (mm.probeErr) {
@@ -1432,6 +1496,8 @@
       const body = o.sub ? h('span', null, l, h('span', { class: 'sub', text: o.sub })) : l;
       kids.push(h('button', { class: 'cx-item', attrs: { type: 'button', role: 'menuitem' }, data: { k } }, body, h('span', { class: 'size', text: o.size || '' })));
     });
+    // 连着「我的 Captae 服务器」时最下面一行小字：这次会下到哪。只写不选（去向在工具栏面板里选一次、记住；设计稿 X2-menu）
+    if (S.dest && opts.some(o => o.ch)) kids.push(h('div', { class: 'cx-sep', attrs: { role: 'separator' } }), destLine());
     el.replaceChildren(...kids);
     place();
     const items = [...el.querySelectorAll('[data-k]')];
@@ -1560,10 +1626,11 @@
         saveFile(zip(files.map(f => ({ name: f.name, data: f.data }))), file);
       }
       el._busy = false;
-      el.replaceChildren(
+      // replaceChildren 会把 null 变成一行字「null」（2026-12-18 Devin 在 X 图片帖上看到）：没有的那一项不放进去
+      el.replaceChildren(...[
         topBar(tr('图片下载好了'), { mark: doneMark(true, 18), tone: 'ok', onX: () => dockOut(el) }).el,
         note('ok', 'done', tr('「{file}」在浏览器的下载文件夹里。', { file })),
-        bad ? note('warn', 'alert', tr('有{n}张没取到，其余的已经存好。', { n: bad })) : null);
+        bad ? note('warn', 'alert', tr('有{n}张没取到，其余的已经存好。', { n: bad })) : null].filter(Boolean));
       autoClose(el, 7000);
     } catch (e) {
       dockOut(el);
@@ -1719,7 +1786,7 @@
       const b = e.target.closest('[data-k]');
       if (!b || !mm.m) return;
       const m = mm.m;
-      if (b.dataset.k === 'got') { closeMenu(byKey); open({ asset: mm.o.got.assetId }); return; }
+      if (b.dataset.k === 'got') { closeMenu(byKey); open({ asset: mm.o.got.assetId, srv: !!mm.o.got.srv }); return; }
       const o = mm.opts[+b.dataset.k];
       if (o && (o.more || o.back)) {
         mm.allSubs = !!o.more;
@@ -1823,6 +1890,9 @@
 @media (hover: hover) and (pointer: fine) {
   .b.col:hover, .b.row:hover { opacity: 0.75; }
 }
+.cx-same { display: inline-grid; justify-items: center; }
+.cx-same > span { grid-area: 1 / 1; }
+.cx-same > span:not([data-on]) { visibility: hidden; }
 .ico { display: inline-flex; align-items: center; justify-content: center; flex: none; }
 svg { display: block; flex: none; }
 .ico svg.cx-ring { transform: scale(0.8); }
@@ -1836,7 +1906,7 @@ svg { display: block; flex: none; }
 @keyframes nb-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .ico[data-swap] > * { animation-name: nb-fade; }
-  .cx-ring .dot { animation: none; }
+  .cx-ring .dot { animation-play-state: paused; animation-delay: -0.4s; }
 }
 `;
   function nbIcon(style, done, fill) {
@@ -1846,12 +1916,11 @@ svg { display: block; flex: none; }
   }
   function nbMake(s) {
     const host = document.createElement('captae-nb');
-    if (s.hostClass) host.className = s.hostClass;
     const sr = host.attachShadow({ mode: 'closed' });
     const st = document.createElement('style');
     st.textContent = NB_BASE + (site.CSS || '');
     const ico = h('span', { class: 'ico' });
-    const label = ['yt', 'shorts', 'bili', 'col', 'row'].includes(s.style) ? h('span', { class: 't' }) : null;
+    const label = ['yt', 'shorts', 'bili', 'col', 'row'].includes(s.style) ? sameWidth([tr('下载'), tr('下载过了')]) : null;
     const kids = s.style === 'yt' ? [ico, label, h('span', { class: 'chev' }, icon('chevron', 16))]
       : s.style === 'shorts' || s.style === 'col' || s.style === 'row' ? [h('span', { class: 'c' }, ico), label]
       : label ? [ico, label] : [ico];
@@ -1946,7 +2015,7 @@ svg { display: block; flex: none; }
       }
       nb.st = st;
     } else if (st === 'dl') setRing(nb.ico.firstChild, job.p, job.busy);
-    if (nb.label) nb.label.textContent = st === 'dl' && !job.busy ? Math.round(job.p * 100) + '%' : st === 'got' ? tr('下载过了') : tr('下载');
+    if (nb.label) nb.label.say(st === 'dl' && !job.busy ? Math.round(job.p * 100) + '%' : st === 'got' ? tr('下载过了') : tr('下载'));
     const say = st === 'dl' ? tr('正在用 Captae 下载') : st === 'got' ? tr('下载过了 · 用 Captae 再下一次') : nb.image ? tr('用 Captae 下载图片') : tr('用 Captae 下载');
     nb.dl.setAttribute('aria-label', say);
     // 只有图标的（X、小红书、Instagram 帖子下面那一排）鼠标停上去有个提示，和网站自己的按钮一样
@@ -2040,7 +2109,7 @@ svg { display: block; flex: none; }
   /** 浮动按钮组和原生按钮的「下载过了」 */
   function gotPaint(o) {
     if (o.native) nbPaint(o);
-    else o.label.textContent = o.got ? tr('下载过了') : tr('下载');
+    else o.label.say(o.got ? tr('下载过了') : tr('下载'));
   }
 
   /* ---------------- 位置 ---------------- */
@@ -2099,6 +2168,10 @@ svg { display: block; flex: none; }
   }
   function scan() {
     if (dead) return;
+    // 插件被重新加载、停用以后这个旧脚本还在网页里：原来要等它下一次和后台说话失败才收起，不碰它的话放进操作栏的按钮一直留着、点不动
+    // （2026-12-18 Devin 的 Windows、macOS：B 站视频页重新加载插件后旧按钮还在）。网页一有变动就扫，扫之前先看一眼
+    if (!chrome.runtime?.id) return teardown();
+    stay();
     if (!S.inj) {
       for (const o of overlays.values()) o.box.remove();
       overlays.clear();
@@ -2126,8 +2199,14 @@ svg { display: block; flex: none; }
     if (scanT || dead) return;
     scanT = setTimeout(() => { scanT = 0; scanAt = performance.now(); scan(); }, Math.max(0, scanAt + 300 - performance.now()));
   };
-  new MutationObserver(scanSoon).observe(document.documentElement, { childList: true, subtree: true });
+  // 也盯着 data-server-rendered 被去掉：服务端渲染的网页（B 站视频页）要等网站的主程序接管以后才放原生按钮（lib/sites/bili.js 的 slots，issue #27），
+  // 接管只是去掉这个属性，不一定马上有增删节点，不盯的话按钮要等到下一次网页变动才补上
+  new MutationObserver(scanSoon).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-server-rendered'] });
   for (const ev of ['play', 'playing', 'loadedmetadata']) addEventListener(ev, e => { if (e.target instanceof HTMLVideoElement && !overlays.has(e.target)) scanSoon(); }, true);
+  /* 图片载完也扫一次（外部贡献 PR #10，作者 iF2007）：图片帖的按钮看帖子里的 <img> 地址（站点模块的 images），网站先放一个空的 <img>、后来才填地址的话，
+   * 观察器只看增删节点、看不到属性变化，按钮要等下一次网页变动才出来。2026-12-17 没登录的 X 帖子页上没见到这种情况（<img> 插进来时就带着地址），当个保险；
+   * load 不冒泡，只能在捕获阶段听。只在有图片帖菜单的网站（X、小红书）上听：YouTube 这类一页几百张缩略图的不用为它多扫 */
+  if (site?.images) addEventListener('load', e => { if (e.target instanceof HTMLImageElement) scanSoon(); }, true);
 
   /* 鼠标在视频上停一下（100ms，免得划过就闪）才显示按钮组；菜单开着、焦点在按钮上时一直显示（配方 l1） */
   let pt = { x: -1, y: -1 }, hoverT = 0;
@@ -2149,6 +2228,8 @@ svg { display: block; flex: none; }
     hoverTool();
   }
   addEventListener('mousemove', e => {
+    // 只认真的鼠标：网页自己造的移动能让按钮组在它想要的地方出来
+    if (!e.isTrusted) return;
     pt = { x: e.clientX, y: e.clientY };
     if (!hoverT) hoverT = requestAnimationFrame(() => { hoverT = 0; hover(); });
   }, { passive: true });
@@ -2156,7 +2237,7 @@ svg { display: block; flex: none; }
 
   /* 点菜单和「下载」按钮以外的地方：关菜单（「下载」按钮自己负责开关）。
    * 封闭的 Shadow DOM 里的事件，外面只看得到宿主元素：网页上的点击在 window 上判断，我们自己界面里的点击在 Shadow 根上判断 */
-  addEventListener('pointerdown', e => { if (menu && e.target !== hostEl && e.target !== menu.o.host) closeMenu(); }, true);
+  addEventListener('pointerdown', e => { if (e.isTrusted && menu && e.target !== hostEl && e.target !== menu.o.host) closeMenu(); }, true);
   root.addEventListener('pointerdown', e => {
     if (!menu) return;
     const path = e.composedPath();
@@ -2166,21 +2247,21 @@ svg { display: block; flex: none; }
    * 小红书是松开 Esc 时关弹窗（2026-11-28 实测），所以紧跟着的那次松开也拦下 */
   let escUp = false;
   addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || !menu) return;
+    if (!e.isTrusted || e.key !== 'Escape' || !menu) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     escUp = true;
     closeMenu(true);
   }, true);
   addEventListener('keyup', e => {
-    if (e.key !== 'Escape' || !escUp) return;
+    if (!e.isTrusted || e.key !== 'Escape' || !escUp) return;
     escUp = false;
     e.preventDefault();
     e.stopImmediatePropagation();
   }, true);
   /* Esc：再关最新的一张卡片（在输入框里打字时不抢） */
   addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
+    if (!e.isTrusted || e.key !== 'Escape') return;
     if (menu) { closeMenu(true); return; }
     const t = e.composedPath()[0];
     if (t && t !== hostEl && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
@@ -2195,7 +2276,7 @@ svg { display: block; flex: none; }
     if (location.href === href) return;
     href = location.href;
     closeMenu(false, true);
-    for (const o of overlays.values()) { o.key = ''; o.got = null; o.label.textContent = tr('下载'); }
+    for (const o of overlays.values()) { o.key = ''; o.got = null; o.label.say(tr('下载')); }
     for (const nb of natives.values()) { nb.key = ''; nb.got = null; nbPaint(nb); }
     setTimeout(reportPage, 1500);
     scan();
@@ -2268,7 +2349,7 @@ svg { display: block; flex: none; }
       else saveArticle();
     });
     tool.el.addEventListener('focusout', () => setTimeout(() => { if (!tool.el.contains(root.activeElement)) hover(); }, 0));
-    root.append(tool.el);
+    put(tool.el);
     return tool.el;
   }
   function hoverTool() {
@@ -2460,7 +2541,7 @@ svg { display: block; flex: none; }
       const holder = h('div', { class: 'cx-measure' });
       // cardHTML 里网页来的文字都转义过，图片是后台取回的 data URL；放在我们自己的封闭 Shadow DOM 里，网页碰不到
       holder.innerHTML = xc.cardHTML(post, imgs, { theme, lang: lang(), text, orig });
-      root.append(holder);
+      put(holder);
       try {
         await Promise.all([...holder.querySelectorAll('img')].map(i => i.decode().catch(() => {})));
         const out = await xc.rasterize(holder.firstElementChild, 3);
@@ -2636,11 +2717,10 @@ svg { display: block; flex: none; }
   }
   /** 文件交给 Captae：经插件宿主一块一块地写进暂存文件夹（宿主一条消息最多 8 MB），最后让桌面端放进素材库（后台等它挪完）。
    *  parts：[{ path, text } | { path, dataUrl }]，返回 { id }（素材库里的编号）。没交成（调用方改存到下载文件夹）时暂存的也删掉 */
-  async function toCaptae(kind, meta, parts) {
-    const session = crypto.randomUUID();
+  async function toCaptae(session, meta, parts) {
     try {
       await putParts(session, parts);
-      return await send({ t: 'web-import', session, kind, meta });
+      return await send({ t: 'web-import', session, meta });
     } catch (e) {
       send({ t: 'web-cancel', session }).catch(() => {});
       throw e;
@@ -2674,6 +2754,8 @@ svg { display: block; flex: none; }
     const conn = await send({ t: 'conn' }).catch(() => null);
     const toLib = conn && conn.conn === 'ok';
     const thumb = toLib ? await shotNow() : '';
+    // 编号由后台发（lib/saves.js），只收存网页的那两个文件。一开始就要：只发给用户正看着的标签页，存的过程中用户可以切走
+    const begun = toLib ? await send({ t: 'web-begin' }).catch(() => null) : null;
     const ac = new AbortController();
     const el = card();
     const status = h('span', { text: tr('正在整理网页…') });
@@ -2700,11 +2782,11 @@ svg { display: block; flex: none; }
       if (!r || ac.signal.aborted) return;
       const name = (await lib('article')).safeName(title);
       let saved = null;
-      if (toLib) {
+      if (begun) {
         status.textContent = tr('正在放进素材库…');
         const parts = [{ path: 'page.html', text: r.html }];
         if (thumb) parts.push({ path: 'thumb.jpg', dataUrl: thumb });
-        saved = await toCaptae('page', { title, url: location.href, desc: S2.excerpt(), image: pageImg(), name }, parts).catch(() => null);
+        saved = await toCaptae(begun.session, { title, url: location.href, desc: S2.excerpt(), image: pageImg(), name }, parts).catch(() => null);
       }
       if (ac.signal.aborted) return;
       if (!saved) saveFile(new Blob([r.html], { type: 'text/html;charset=utf-8' }), `${name}.html`);
@@ -2886,7 +2968,7 @@ svg { display: block; flex: none; }
       h('div', { class: 'cx-foot' }, btn(tr('知道了'), () => { endIntro(); focusIfKey(o.dl); }, { primary: true })));
     el.addEventListener('pointerdown', stopEv);
     tip = { el, o };
-    root.append(el);
+    put(el);
     place();
   }
   function endIntro(silent) {
@@ -2902,7 +2984,8 @@ svg { display: block; flex: none; }
    * 复制的那一刻什么都不弹（原来右下角会弹卡片问要不要下载，用户觉得打扰：复制链接多半是要发给别人）。
    * 只告诉 Captae 一声（后台判断是视频链接，经宿主记下什么链接、什么时候）：1 分钟内打开 Captae 时，它在下载页问一句。
    * Captae 开着时它自己看得到剪贴板什么时候变了，这一声是给 Captae 没开的时候用的。
-   * 两个来源：copy 事件（选中文字复制、execCommand），和 page-hook.js 转来的 navigator.clipboard.writeText（网站自己的「复制链接」按钮）。 */
+   * 两个来源：copy 事件（选中文字复制、execCommand），和 page-hook.js 转来的 navigator.clipboard.writeText（网站自己的「复制链接」按钮）。
+   * 都只认用户自己做的（lib/guard.js）：网页里的脚本自己造一个 copy 事件、自己发一条消息不算。 */
   let lastCopy = { text: '', at: 0 };
   function copied(text) {
     text = (text || '').trim();
@@ -2911,7 +2994,8 @@ svg { display: block; flex: none; }
     lastCopy = { text, at: Date.now() };
     send({ t: 'copied', text }).catch(() => {});
   }
-  document.addEventListener('copy', () => {
+  document.addEventListener('copy', e => {
+    if (!copyEventOk(e)) return;
     const a = document.activeElement;
     const text = a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') && typeof a.selectionStart === 'number'
       ? a.value.slice(a.selectionStart, a.selectionEnd)
@@ -2919,8 +3003,8 @@ svg { display: block; flex: none; }
     copied(text);
   });
   addEventListener('message', e => {
-    if (e.source !== window || !e.data || e.data.__captae !== 'copy') return;
-    copied(String(e.data.text || ''));
+    if (!copyMessageOk(e, window, navigator.userActivation)) return;
+    copied(e.data.text);
   });
 
   reportPage();

@@ -266,7 +266,11 @@ async fn end_to_end() {
     let media = format!("{base}/hls/180/index.m3u8");
     let segs = std::fs::read_dir(www.join("hls/180")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".ts")).count();
     assert!(segs >= 5, "{segs}");
-    let work = paths.work.join(format!("hls-{}", util::url_key(&media))).join("v");
+    // 分片目录按链接的 SHA-256 命名、里面记着是哪条链接的（2026-10 安全扫描 F13、F14 以后）：先照引擎开始下这条列表时那样认领，
+    // 再放进「上次下好的」分片。没认领过的目录里的分片不会被接着用（queue::tests::planted_segments_are_not_reused）
+    let work = captae_core::engine::hls::work_dir(&paths, &media);
+    captae_core::engine::hls::claim_work(&work, &media, None).await.unwrap();
+    let work = work.join("v");
     std::fs::create_dir_all(&work).unwrap();
     for i in 0..3 {
         std::fs::copy(www.join(format!("hls/180/seg{i:03}.ts")), work.join(format!("{i:05}.seg"))).unwrap();
@@ -374,4 +378,83 @@ async fn section_download() {
     assert!(!a.clip && !a.title.contains('–'), "{} {}", a.clip, a.title);
     let full = dur(www.join("clip.mp4")).await;
     assert!((dur(j.path.clone().unwrap()).await - full).abs() < 0.6, "整个视频");
+}
+
+/// 标题一样的两条视频各是各的文件、各是各的素材。yt-dlp 的文件名只有标题：第二条它看到同名的文件就不下、直接给出第一条的，
+/// 原来 Captae 照收（把第一条素材的来源换成第二条的链接，内容还是第一条）。同一条链接再下一次才是「直接用已有的」
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn same_title_videos_do_not_share_a_file() {
+    if !(have("ffmpeg") && have("yt-dlp")) {
+        eprintln!("skip: ffmpeg/yt-dlp not installed");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let www = tmp.path().join("www");
+    std::fs::create_dir_all(&www).unwrap();
+    let s = |p: &str| www.join(p).display().to_string();
+    // 两段不一样长的片子（6 秒、3 秒），两个网页，标题一样
+    ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=6", "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", &s("one.mp4")]);
+    ffmpeg(&["-f", "lavfi", "-i", "testsrc=size=320x180:rate=25:duration=3", "-f", "lavfi", "-i", "sine=frequency=880:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", &s("two.mp4")]);
+    for (page, clip, title) in [("a.html", "one.mp4", "Video by someone"), ("b.html", "two.mp4", "Video by someone"), ("talk.html", "one.mp4", "Talk")] {
+        std::fs::write(www.join(page), format!("<html><head><title>{title}</title><meta property=\"og:title\" content=\"{title}\"></head><body><video src=\"{clip}\" controls></video></body></html>")).unwrap();
+    }
+    let app = axum::Router::new().route("/{*p}", get(serve_file)).with_state(www.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let paths = Paths::portable(&tmp.path().join("home"));
+    paths.ensure().unwrap();
+    Settings { pick_seconds: 1, threads: 4, language: "zh-CN".into(), ..Default::default() }.save(&paths.settings()).unwrap();
+    let core = Core::open(Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
+    core.patch_settings(&json!({"hwEncode": false})).unwrap();
+
+    let get_as = |page: &'static str, audio: Option<&'static str>| {
+        let (core, base) = (core.clone(), base.clone());
+        async move {
+            let j = core.add(AddRequest { url: format!("{base}/{page}"), audio_only: audio.is_some(), format: audio.map(str::to_string), ..Default::default() }).unwrap();
+            assert_eq!(j.eng, Engine::YtDlp);
+            let j = done(&core, j.id).await;
+            assert_eq!(j.state, JobState::Done, "{:?} {:?}", j.err, j.log);
+            j
+        }
+    };
+    let get = |page: &'static str| get_as(page, None);
+    let dur = |p: PathBuf| {
+        let core = core.clone();
+        async move { ffmpeg::probe(&core.toolbox(), &p).await.unwrap().duration.unwrap_or(0.0) }
+    };
+    let a = get("a.html").await;
+    let b = get("b.html").await;
+    let (pa, pb) = (a.path.clone().unwrap(), b.path.clone().unwrap());
+    assert_ne!(pa, pb, "标题一样的两条视频不共用一个文件");
+    assert_ne!(a.asset_id, b.asset_id, "也各是各的素材");
+    assert!((dur(pa.clone()).await - 6.0).abs() < 0.5 && (dur(pb.clone()).await - 3.0).abs() < 0.5, "内容各是各的：{pa:?} {pb:?}");
+    let first = core.lib.get(a.asset_id.unwrap()).unwrap().unwrap();
+    assert!(first.url.ends_with("/a.html") && first.path == pa, "第一条素材没被第二条改掉：{} {:?}", first.url, first.path);
+    assert!(!b.log.iter().any(|l| l.1.contains("直接用它")), "第二条是真的下了一遍：{:?}", b.log);
+
+    // 同一条链接再下一次：才是直接用已有的那个文件，写一句说明，素材还是那一条
+    let again = get("a.html").await;
+    assert_eq!((again.path.clone(), again.asset_id), (Some(pa.clone()), a.asset_id));
+    assert!(again.log.iter().any(|l| l.1.contains("直接用它")), "{:?}", again.log);
+    // 第二条再下一次：用的是带编号的那个文件
+    let again = get("b.html").await;
+    assert_eq!((again.path.clone(), again.asset_id), (Some(pb.clone()), b.asset_id));
+    assert_eq!(core.lib.count().unwrap(), 2);
+
+    // 保存位置里原来就有的同名文件（不在素材库里：用户自己的、从库里拿掉了文件还留着的）：不拿来当成品，也绝不删
+    //（2026-12-08 安全扫描 F15：原来拿它当这次下的，时长对不上就当「只有试看」删掉）
+    let mine = pa.with_file_name("Talk.mp4");
+    std::fs::copy(&pb, &mine).unwrap();
+    let before = std::fs::read(&mine).unwrap();
+    let t = get("talk.html").await;
+    assert!(t.path.as_ref().unwrap() != &mine && (dur(t.path.clone().unwrap()).await - 6.0).abs() < 0.5, "真的下了一份，另取名字：{:?}", t.path);
+    assert!(std::fs::read(&mine).unwrap() == before && core.lib.by_path(&mine).unwrap().is_none());
+    // 同一条先存 M4A、再存 MP3：两个都在（原来 yt-dlp 转 MP3 时把前面那个 M4A 当成中间文件删了）
+    let m4a = get_as("talk.html", Some("M4A")).await.path.unwrap();
+    let kept = std::fs::read(&m4a).unwrap();
+    let mp3 = get_as("talk.html", Some("MP3")).await.path.unwrap();
+    assert_eq!((m4a.extension().unwrap().to_str(), mp3.extension().unwrap().to_str()), (Some("m4a"), Some("mp3")));
+    assert!(std::fs::read(&m4a).is_ok_and(|b| b == kept) && mp3.exists());
+    assert!(!m4a.parent().unwrap().join(".captae-tmp").exists() && !mine.parent().unwrap().join(".captae-tmp").exists(), "中间目录删掉了");
 }

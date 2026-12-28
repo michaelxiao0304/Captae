@@ -45,6 +45,13 @@ const VIDEO: &[&str] = &["mp4", "mov", "webm", "mkv", "m4v", "flv", "ts", "ogv",
 const AUDIO: &[&str] = &["mp3", "m4a", "flac", "wav", "aac", "ogg", "opus", "oga", "aif", "aiff", "wma"];
 const IMAGE: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "gif", "heic", "heif", "tif", "tiff", "bmp"];
 
+// 确实是视频、声音，只是少见的扩展名：只用来认「这个文件是什么」（[`media_kind_of_ext`]），不用来判断一条链接是不是直链
+// （上面三张表管那个；这些扩展名的链接照旧交给下载引擎去读）。
+// 直链的文件名是服务器说的，扩展名不认得的会被换成 .bin（engine/aria2.rs 的 media_ext，防的是 .hta 这类）；
+// 这些是媒体，换掉以后素材库里放不了、也不让交给系统打开，所以认下来
+const VIDEO_RARE: &[&str] = &["f4v", "rmvb", "rm", "vob", "asf", "m2v", "mxf", "divx"];
+const AUDIO_RARE: &[&str] = &["m4b", "mka", "amr", "ac3", "eac3", "dts", "ape", "wv", "caf", "mp2"];
+
 // ------------------------------------------------------------------ 交给下载引擎之前把链接理顺
 
 /// 不联网就能理顺的几种链接（`Core::add`、读取信息、样片都先过一遍）：
@@ -57,12 +64,11 @@ const IMAGE: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "gif", "heic", "h
 /// - Wikimedia Commons 文件页 `wiki/File:x.webm` → `wiki/Special:FilePath/x.webm`（直接给文件），不然下到的是网页
 pub fn canonical(input: &str) -> String {
     let mut cur = input.trim().to_string();
-    // 包装里还可能再套一层
-    for _ in 0..3 {
-        match unwrap_once(&cur) {
-            Some(n) if n != cur => cur = n,
-            _ => break,
-        }
+    // 包装里还可能再套一层：拆到拆不动为止。原来只拆 3 层，套 4 层时每过一遍这个函数得到的不一样，
+    // 查内网用的是前一遍的、交给下载引擎的是后一遍的（2026-12-08 安全扫描 F1）。
+    // 拆出来的总是外面那层的一截，层数有限，一定停得下来
+    while let Some(n) = unwrap_once(&cur).filter(|n| *n != cur) {
+        cur = n;
     }
     let Ok(mut u) = Url::parse(&cur) else { return cur };
     let host = u.host_str().unwrap_or("").to_ascii_lowercase();
@@ -211,9 +217,9 @@ pub async fn unwrap_remote(http: &reqwest::Client, url: &str) -> Option<String> 
 
 pub fn media_kind_of_ext(ext: &str) -> &'static str {
     let e = ext.to_ascii_lowercase();
-    if VIDEO.contains(&e.as_str()) {
+    if VIDEO.contains(&e.as_str()) || VIDEO_RARE.contains(&e.as_str()) {
         "video"
-    } else if AUDIO.contains(&e.as_str()) {
+    } else if AUDIO.contains(&e.as_str()) || AUDIO_RARE.contains(&e.as_str()) {
         "audio"
     } else if IMAGE.contains(&e.as_str()) {
         "image"
@@ -395,6 +401,15 @@ mod tests {
     #[test]
     fn canonical_links() {
         // youtube-89ba86：YouTube 简介里的外链
+        // 套多少层都一次拆到底，再过一遍不会变（2026-12-08 安全扫描 F1）
+        let mut deep = "http://127.0.0.1:8080/x".to_string();
+        for _ in 0..9 {
+            deep = format!("https://www.google.com/url?q={}", url::form_urlencoded::byte_serialize(deep.as_bytes()).collect::<String>());
+        }
+        assert_eq!(canonical(&deep), "http://127.0.0.1:8080/x");
+        // 拆出来的比外面那层还长（中文、空格要转义）也照样拆
+        let han = canonical("https://www.google.com/url?q=https://example.com/很长很长的中文地址 很长很长的中文地址");
+        assert!(han.starts_with("https://example.com/%E5"), "{han}");
         assert_eq!(canonical("https://www.youtube.com/redirect?q=https%3A%2F%2Fwww.bilibili.com%2Fvideo%2FBV1jT421a72z"), "https://www.bilibili.com/video/BV1jT421a72z");
         assert_eq!(canonical("https://www.youtube.com/redirect?event=video_description&redir_token=x&q=https%3A%2F%2Fexample.com%2Fv.mp4&v=abc"), "https://example.com/v.mp4");
         assert_eq!(canonical("https://www.google.com/url?sa=t&url=https%3A%2F%2Fyoutu.be%2FmC73amqYFpQ&ved=1"), "https://youtu.be/mC73amqYFpQ");

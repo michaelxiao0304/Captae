@@ -74,6 +74,7 @@ impl Paths {
         for d in [&self.data, &self.work, &self.movies, &self.music, &self.pictures, &self.thumbs, &self.shares] {
             std::fs::create_dir_all(d)?;
         }
+        only_mine(&self.data);
         Ok(())
     }
 
@@ -191,6 +192,15 @@ pub struct Settings {
     pub cookies_from_browser: String,
     /// 界面语言：空 = 跟随系统（系统的首选语言都不支持时用英文）；zh-CN / en / zh-TW / ja / ko / es / fr / de。见 i18n.rs
     pub language: String,
+    /// 不读这台机器上和内网里的地址（net.rs 的内网地址检查）。不写 = 按模式：桌面端不拦（有人用它下自己 NAS、路由器上的文件），
+    /// 服务器模式拦；写了 true / false 就照写的。设置界面没有这个开关，要改直接改 settings.json。
+    /// 浏览器插件交来的地址不看这一项，一律拦
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block_internal: Option<bool>,
+    /// 加入 Apple Music 时默认加成什么：audio 只要音频 / video 音乐视频（music/，弹窗里改了也改这里；插件、AI 助手没指定时用它）
+    pub music_form: String,
+    /// 加入 Apple Music 时用 Shazam 认歌（会把几段声音的指纹发给 Apple）。关掉只按视频标题搜
+    pub music_shazam: bool,
 }
 
 impl Default for Settings {
@@ -227,6 +237,9 @@ impl Default for Settings {
             proxy_url: String::new(),
             cookies_from_browser: String::new(),
             language: String::new(),
+            block_internal: None,
+            music_form: "audio".into(),
+            music_shazam: true,
         }
     }
 }
@@ -251,7 +264,21 @@ impl Settings {
             }
             None => {}
         }
+        s.retire_models();
         s.with_hint()
+    }
+
+    /// 服务商已经停掉的模型换成它说的替代（读设置时就换，界面、命令行、AI 助手看到的都是新的；下次存设置时写进文件）。
+    /// issue #24：OpenAI 预设原来填的 gpt-5-mini 2026-12-11 停用，之后每次翻译、整理都回错误；OpenAI 弃用页写的替代是 gpt-6.1-terra
+    fn retire_models(&mut self) {
+        const RETIRED: &[(&str, &[&str], &str)] = &[("api.openai.com", &["gpt-5-mini", "gpt-5-mini-2025-08-07"], "gpt-6.1-terra")];
+        let host = url::Url::parse(self.llm_base_url.trim()).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+        for (h, old, new) in RETIRED {
+            if host.as_deref() == Some(*h) && old.contains(&self.llm_model.trim()) {
+                tracing::info!("设置里的模型 {} 已经停用，换成 {new}", self.llm_model);
+                self.llm_model = new.to_string();
+            }
+        }
     }
 
     /// 算好给界面看的密钥提示
@@ -272,15 +299,52 @@ impl Settings {
             o.remove("llmKeyHint");
         }
         write_private(&Self::secrets_path(p), &serde_json::to_vec_pretty(&serde_json::json!({"llmApiKey": self.llm_api_key.trim()}))?)?;
-        let tmp = p.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&v)?)?;
-        std::fs::rename(tmp, p)?;
-        Ok(())
+        // 代理地址里可能有密码，和密钥一样只给自己读
+        write_private(p, &serde_json::to_vec_pretty(&v)?)
+    }
+
+    /// 服务器模式下设置和密钥存在素材库里（`state.rs`），两条的内容就是 `settings.json`、`secrets.json` 的内容。
+    /// 旧版把密钥写在设置里、没有单独那一份时照样认
+    pub(crate) fn from_parts(settings: Option<&str>, secrets: Option<&str>) -> Settings {
+        let raw: Option<serde_json::Value> = settings.and_then(|t| serde_json::from_str(t).ok());
+        let mut s: Settings = raw.clone().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        if let Some(v) = secrets.and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()) {
+            s.llm_api_key = v["llmApiKey"].as_str().unwrap_or("").to_string();
+        }
+        s.retire_models();
+        s.with_hint()
+    }
+
+    /// 存进库的两条：设置（没有密钥和提示）、密钥
+    pub(crate) fn to_parts(&self) -> Result<(String, String)> {
+        let mut v = serde_json::to_value(self)?;
+        if let Some(o) = v.as_object_mut() {
+            o.remove("llmKeyHint");
+        }
+        Ok((serde_json::to_string(&v)?, serde_json::json!({"llmApiKey": self.llm_api_key.trim()}).to_string()))
     }
 }
 
-/// 只有自己能读写的文件（unix 600；Windows 上数据目录在 %LOCALAPPDATA%，本来只有这个用户能读）。先写临时文件再换过去
-fn write_private(p: &Path, bytes: &[u8]) -> Result<()> {
+/// 别的用户能进、能读的权限去掉（unix）。数据目录里有素材库（服务器模式下还有各网站的登录状态、密钥）、控制接口的口令、代理密码，
+/// 原来照系统默认建成谁都能读（2026-12-08 安全扫描 F8）。改不了（挂进来的目录是别的用户的）就算了，不挡着启动
+pub(crate) fn only_mine(p: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(m) = std::fs::metadata(p) else { return };
+        let mode = m.permissions().mode() & 0o7777;
+        if mode & 0o077 != 0 {
+            if let Err(e) = std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode & 0o700)) {
+                tracing::debug!("{} 的权限没改成只给自己：{e}", p.display());
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = p;
+}
+
+/// 只有自己能读写的文件（unix 600，一建出来就是；Windows 上数据目录在 %LOCALAPPDATA%，本来只有这个用户能读）。先写临时文件再换过去
+pub(crate) fn write_private(p: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let tmp = p.with_extension("json.tmp");
     let _ = std::fs::remove_file(&tmp);
@@ -315,6 +379,31 @@ mod tests {
         assert_eq!(p.human_dir(Path::new("/nonexistent/x/a.mp4")), "/nonexistent/x");
     }
 
+    /// 数据目录、素材库（连同 -wal、-shm）只给自己；旧版建的、权限放开的，打开时收回来；保存位置不动（安全扫描 F8）
+    #[cfg(unix)]
+    #[test]
+    fn data_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paths::portable(dir.path());
+        std::fs::create_dir_all(&p.data).unwrap();
+        std::fs::set_permissions(&p.data, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(p.db(), b"").unwrap();
+        std::fs::set_permissions(p.db(), std::fs::Permissions::from_mode(0o644)).unwrap();
+        p.ensure().unwrap();
+        assert_eq!(mode(&p.data), 0o700);
+        assert_ne!(mode(&p.movies) & 0o055, 0, "影片目录照系统默认");
+        let lib = crate::library::Library::open(&p.db()).unwrap();
+        lib.call_start("t", "captae.x", &serde_json::json!({}), crate::library::CallKind::Write).unwrap();
+        let mut seen = 0;
+        for f in std::fs::read_dir(&p.data).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("library.sqlite")) {
+            assert_eq!(mode(&f.path()), 0o600, "{:?}", f.file_name());
+            seen += 1;
+        }
+        assert!(seen >= 1);
+    }
+
     /// 密钥不进 settings.json：存在 secrets.json（600），读回来照样有；旧版写在 settings.json 里的打开时挪过去
     #[test]
     fn api_key_lives_in_secrets_file() {
@@ -329,6 +418,7 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(Settings::secrets_path(&p)).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         }
         let back = Settings::load(&p);
         assert_eq!((back.llm_api_key.as_str(), back.llm_key_hint.as_str()), ("sk-test-1234abcd", "…abcd"));
@@ -348,6 +438,23 @@ mod tests {
         assert_eq!(s.llm_api_key, "sk-old-9999");
         assert!(!std::fs::read_to_string(&old).unwrap().contains("sk-old"), "打开以后 settings.json 里不再有密钥");
         assert_eq!(Settings::load(&old).llm_api_key, "sk-old-9999");
+    }
+
+    /// issue #24：OpenAI 停掉的 gpt-5-mini 读设置时换成 gpt-6.1-terra；别家的同名模型、别的模型不动
+    #[test]
+    fn retired_models_are_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("settings.json");
+        let load = |url: &str, model: &str| {
+            std::fs::write(&p, serde_json::json!({"llmBaseUrl": url, "llmModel": model}).to_string()).unwrap();
+            Settings::load(&p).llm_model
+        };
+        assert_eq!(load("https://api.openai.com/v1", "gpt-5-mini"), "gpt-6.1-terra");
+        assert_eq!(load("https://API.openai.com/v1/", " gpt-5-mini-2025-08-07 "), "gpt-6.1-terra");
+        assert_eq!(load("https://api.openai.com/v1", "gpt-6.2-astra"), "gpt-6.2-astra");
+        assert_eq!(load("https://openrouter.ai/api/v1", "gpt-5-mini"), "gpt-5-mini", "别家转接的同名模型不管");
+        let s = Settings::from_parts(Some(r#"{"llmBaseUrl":"https://api.openai.com/v1","llmModel":"gpt-5-mini"}"#), None);
+        assert_eq!(s.llm_model, "gpt-6.1-terra", "服务器模式读库里的设置也换");
     }
 
     /// 默认数据目录（不设 CAPTAE_HOME 时）：Windows 在 %LOCALAPPDATA%\Captae\data，Linux 在 XDG 数据目录，macOS 照旧

@@ -126,6 +126,22 @@ export function setRestartAsk(v: boolean) {
   subs.forEach((f) => f());
 }
 
+/** 更新后第一次打开的「已更新到 x」看完了没有（入群邀请排在它后面，lib/community.ts） */
+let newsDone = false;
+export const whatsNewDone = () => newsDone;
+export function markWhatsNewDone() {
+  newsDone = true;
+  subs.forEach((f) => f());
+}
+/** 重新打开的弹窗开了关了、更新说明看完了：都从这里知道 */
+export function subscribeUpdateDialogs(f: () => void) {
+  subs.add(f);
+  return () => {
+    subs.delete(f);
+  };
+}
+export const restartAsking = () => asking;
+
 /** 点「重新打开」：新版本有说明（先看看有什么再装）、有会被打断的任务时先弹窗，都没有就直接装 */
 export function requestRestart() {
   const { downloads, recordings } = interrupted();

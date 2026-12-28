@@ -225,5 +225,22 @@
     "one": "{title} has {n} new video",
     "other": "{title} has {n} new videos"
   },
-  "一次太多，没有自动下载，去「订阅」里挑着下": "Too many at once to download automatically. Pick the ones you want in Subscriptions"
+  "一次太多，没有自动下载，去「订阅」里挑着下": "Too many at once to download automatically. Pick the ones you want in Subscriptions",
+  "更多": "More",
+  "配对码": "Pairing code",
+  "加入 Captae 用户交流群": "Join the Captae user group",
+  "有问题、有建议，或者想看看别人怎么用，都可以来群里聊。": "Ask questions, share ideas, or see how other people use Captae. The groups are in Chinese.",
+  "打开 QQ 加群": "Join in QQ",
+  "知道了": "Got it",
+  "微信群": "WeChat group",
+  "微信群的二维码": "QR code for the WeChat group",
+  "用微信扫一扫": "Scan with WeChat",
+  "{date}前有效": "Valid until {date}",
+  "QQ 群": "QQ group",
+  "QQ 群的二维码": "QR code for the QQ group",
+  "用 QQ 扫一扫，或者搜群号": "Scan with QQ, or search for the group number",
+  "以后可以在「设置 › 关于 Captae」里找到它们。": "You can find them later in Settings › About Captae.",
+  "复制群号{n}": "Copy group number {n}",
+  "现在没有能加的群": "No groups to join right now",
+  "没有读到交流群的信息": "Couldn't load the user group info"
 }

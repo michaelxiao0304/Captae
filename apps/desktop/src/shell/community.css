@@ -1,0 +1,89 @@
+/* 加入用户交流群（shell/Community.tsx）：两个二维码并排、一样大，窗口窄时上下排。二维码放在白卡上，四周留出静区（扫码要求至少 4 个模块宽） */
+.cp-comm {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 20px 36px;
+  padding: 8px 0 2px;
+}
+.cp-comm section {
+  display: grid;
+  justify-items: center;
+  width: 176px;
+  text-align: center;
+}
+.cp-comm .qr {
+  box-sizing: border-box;
+  width: 176px;
+  height: 176px;
+  padding: 14px;
+  border-radius: var(--r-lg);
+  background: #fff;
+  box-shadow: var(--sh-card);
+  color: #000;
+}
+.cp-comm .qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.cp-comm b {
+  margin-top: 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cp-comm small {
+  display: grid;
+  justify-items: center;
+  font-size: 12.5px;
+  line-height: 20px;
+  color: var(--ink-3);
+}
+/* 群号：点一下复制。悬停只变色 120ms，按下缩一点（docs/MOTION.md 1.2），减少动效时不缩 */
+.cp-comm .num {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: text;
+  -webkit-user-select: text;
+  transition:
+    background-color var(--t-hover) ease,
+    transform 160ms var(--ease-out-quad);
+}
+.cp-comm .num:active {
+  transform: scale(0.97);
+}
+@media (hover: hover) and (pointer: fine) {
+  .cp-comm .num:hover {
+    background: var(--hover);
+  }
+}
+.cp-comm .num:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-comm .num {
+    transition: background-color var(--t-hover) ease;
+  }
+  .cp-comm .num:active {
+    transform: none;
+  }
+}
+.cp-comm-more {
+  margin: 16px 0 0;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}

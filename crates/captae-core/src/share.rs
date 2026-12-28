@@ -39,6 +39,9 @@ pub struct ShareOpts {
     pub user_agent: Option<String>,
     /// 多视频的帖子里只发第几个（从 1 开始，yt-dlp `--playlist-items`）：插件比对过网页上的是哪一个（content.js 的 verify）时带来
     pub playlist_item: Option<u32>,
+    /// 地址是网页给的（浏览器插件交来的，本机接口 `/v1/share` 填；不从请求里读）：下载时一律查内网地址
+    #[serde(skip)]
+    pub web: bool,
 }
 
 /// 文字稿按约 30 秒一段，带时间戳。
@@ -150,6 +153,7 @@ pub async fn share(core: &Core, o: ShareOpts, on: impl Fn(f64, &str)) -> Result<
                         user_agent: o.user_agent.clone(),
                         playlist_item: o.playlist_item,
                         origin: Some("share".into()),
+                        web: o.web,
                         ..Default::default()
                     })?;
                     // 用户中途取消「发给 AI」时，这个 future 会被丢掉，顺手把为它开的下载也停掉
@@ -194,7 +198,7 @@ pub async fn share(core: &Core, o: ShareOpts, on: impl Fn(f64, &str)) -> Result<
     on(0.8, &tr!("正在提取关键帧"));
     // 截短以后结尾可能是空格或点（Windows 会悄悄去掉，目录名就对不上了），截完再理一次
     let slug = crate::util::safe_name(&crate::util::safe_name(&a.title).chars().take(40).collect::<String>());
-    let dir = core.paths.shares.join(format!("{}-{slug}", crate::util::now_ms()));
+    let dir = core.paths.shares.join(format!("{}-{slug}", crate::util::stamp()));
     let frames = crate::ffmpeg::keyframes(&core.toolbox(), &a.path, &dir.join("frames"), o.max_frames.map(|n| n.clamp(1, crate::ffmpeg::MAX_FRAMES)).unwrap_or_else(|| crate::ffmpeg::auto_frames(a.duration)), a.duration).await?;
 
     // 4. 打包

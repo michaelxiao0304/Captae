@@ -122,6 +122,14 @@ CREATE TRIGGER IF NOT EXISTS cues_au AFTER UPDATE ON cues BEGIN
   INSERT INTO cues_fts(cues_fts, rowid, text) VALUES ('delete', old.id, old.text);
   INSERT INTO cues_fts(rowid, text) VALUES (new.id, new.text);
 END;
+-- 剪辑方案（edl.rs，1.0）：一条素材最多一份，data 是 JSON（结构和版本号见 edl::Edl、docs/DESIGN.md 6.2）；素材删掉时一起删。
+-- 表写在这里（CREATE … IF NOT EXISTS），旧库打开时就有；旧版 Captae 不认识这张表，照样能读写素材库
+CREATE TABLE IF NOT EXISTS edls (
+  asset_id   INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+  version    INTEGER NOT NULL,
+  data       TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS agent_calls (
   id        INTEGER PRIMARY KEY,
   at        INTEGER NOT NULL,
@@ -191,6 +199,19 @@ pub struct Asset {
     pub when: String,
     pub day: i64,
     pub exists: bool,
+    /// M4 加入 Apple Music：加进去过的才有（`asset_cache` 的 `music`，music/mod.rs 的 `MusicAdded`），桌面端详情的音符按它画「加过了」。
+    /// 在「音乐」里删掉了这里还在（要问「音乐」才知道），弹窗打开时 `music_prepare` 再核对
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<MusicMark>,
+}
+
+/// M4：素材上「加进 Apple Music 过」的记号（只带界面要的两样）
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MusicMark {
+    pub at: i64,
+    /// 改放进「自动添加到音乐」文件夹的没有
+    pub persistent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -284,9 +305,44 @@ pub fn human_size(b: u64) -> String {
     }
 }
 
+/// AI 助手的一次调用是哪一类：记录按类删旧的（`Library::call_start`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallKind {
+    /// 会改东西的（下载、转换、改标签……）
+    Write,
+    /// 只读的
+    Read,
+    /// 没让做的（关了 AI 访问、关了这个功能、没开高级模式）
+    Refused,
+}
+
+impl CallKind {
+    fn code(self) -> &'static str {
+        match self {
+            CallKind::Write => "w",
+            CallKind::Read => "r",
+            CallKind::Refused => "x",
+        }
+    }
+}
+
+/// 参数记进调用记录之前把特别长的截短（一段文字最多 2000 字节、一个列表最多 200 项）：记录留得久，不让它把素材库撑大
+fn brief(v: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value as V;
+    match v {
+        V::String(s) if s.len() > 2000 => V::String(format!("{}…", crate::util::cut_bytes(s, 2000))),
+        V::Array(a) => V::Array(a.iter().take(200).map(brief).collect()),
+        V::Object(o) => V::Object(o.iter().take(200).map(|(k, v)| (crate::util::cut_bytes(k, 200).to_string(), brief(v))).collect()),
+        x => x.clone(),
+    }
+}
+
 pub struct Library {
     db: Mutex<Connection>,
 }
+
+/// 库正被别的进程用着时最多等多久
+const BUSY: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Library {
     /// 同一个 SQLite 里别的表（订阅 subs.rs）用：拿着连接做一件事
@@ -296,11 +352,35 @@ impl Library {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
+        // 先按「只给自己」建好再交给 SQLite：-wal、-shm 的权限它照着库文件来（2026-12-08 安全扫描 F8）
+        let mut o = std::fs::OpenOptions::new();
+        o.append(true).create(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        let _ = o.open(path);
+        for tail in ["", "-wal", "-shm"] {
+            let mut p = path.as_os_str().to_owned();
+            p.push(tail);
+            crate::config::only_mine(Path::new(&p));
+        }
         let db = Connection::open(path).with_context(|| crate::tr!("打开素材库失败：{path}", path = path.display()))?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
-        db.execute_batch(SCHEMA)?;
-        Self::migrate(&db)?;
+        db.busy_timeout(BUSY)?;
+        Self::set_up(&db)?;
         Ok(Library { db: Mutex::new(db) })
+    }
+
+    /// 建表、补列。新库切到 WAL 要独占一下，这时撞上别的进程，SQLite 当场报「database is locked」、不按 busy_timeout 等
+    /// （刚装好时桌面端和插件宿主、命令行同时第一次打开就会碰上），所以自己等一会儿再来。这几句都能重复执行
+    fn set_up(db: &Connection) -> Result<()> {
+        let t0 = std::time::Instant::now();
+        loop {
+            let r = db.execute_batch(SCHEMA).map_err(anyhow::Error::from).and_then(|_| Self::migrate(db));
+            let busy = r.as_ref().err().and_then(|e| e.downcast_ref::<rusqlite::Error>()).and_then(|e| e.sqlite_error_code());
+            match busy {
+                Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) if t0.elapsed() < BUSY => std::thread::sleep(std::time::Duration::from_millis(20)),
+                _ => return r,
+            }
+        }
     }
 
     pub fn memory() -> Result<Self> {
@@ -346,7 +426,11 @@ impl Library {
         add("assets", "category_id", "category_id INTEGER")?;
         add("assets", "category_by", "category_by TEXT NOT NULL DEFAULT ''")?;
         add("tags", "by", "by TEXT NOT NULL DEFAULT 'user'")?;
+        // 这次调用改没改东西（2026-12-22，CallKind）：旧的记录都当改过的留着
+        add("agent_calls", "kind", "kind TEXT NOT NULL DEFAULT 'w'")?;
         db.execute_batch("CREATE INDEX IF NOT EXISTS assets_category ON assets(category_id)")?;
+        // 搜画面的三张表（帧的向量、每条素材看过没有、开关），见 vision/store.rs
+        db.execute_batch(crate::vision::store::SCHEMA)?;
         Ok(())
     }
 
@@ -436,6 +520,13 @@ impl Library {
         Ok(v)
     }
 
+    /// M4：加入 Apple Music 的记号（`asset_cache` 的 `music`）；读不出、写坏了都当没加过
+    fn music_of(db: &Connection, id: i64) -> Option<MusicMark> {
+        let mut st = db.prepare_cached("SELECT value FROM asset_cache WHERE asset_id = ?1 AND key = 'music'").ok()?;
+        let v: String = st.query_row([id], |r| r.get(0)).optional().ok()??;
+        serde_json::from_str(&v).ok()
+    }
+
     fn tags_of(db: &Connection, id: i64) -> Result<Vec<String>> {
         let mut st = db.prepare_cached("SELECT tag FROM tags WHERE asset_id = ?1 ORDER BY rowid")?;
         let v = st.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
@@ -485,7 +576,9 @@ impl Library {
             size: human_size(size as u64),
             when: crate::util::when(created),
             day,
-            exists: path.exists(),
+            // 对象存储下文件不在本地盘上：在不在看库里记的（storage/ 的 server_objects 表）。本地有就不问
+            exists: path.exists() || crate::storage::in_object_store(db, &path),
+            music: Self::music_of(db, id),
             path,
         })
     }
@@ -544,6 +637,34 @@ impl Library {
             Ok(crate::subtitle::Cue { start: r.get::<_, i64>(0)? as f64 / 1000.0, end: r.get::<_, i64>(1)? as f64 / 1000.0, text: r.get(2)? })
         })?;
         Ok((lang, rows.collect::<rusqlite::Result<_>>()?))
+    }
+
+    // ------------------------------------------------------------------ 剪辑方案（edl.rs）
+
+    /// 这条素材存着的剪辑方案（JSON 原文）；没存过是 None
+    pub fn edl_get(&self, asset_id: i64) -> Result<Option<String>> {
+        let db = self.db.lock().unwrap();
+        Ok(db.query_row("SELECT data FROM edls WHERE asset_id = ?1", [asset_id], |r| r.get(0)).optional()?)
+    }
+
+    /// 存（换掉原来的那一份）。校验在 edl::set 里做，这里只管写
+    pub fn edl_set(&self, asset_id: i64, version: u32, data: &str) -> Result<()> {
+        let db = self.db.lock().unwrap();
+        db.execute("INSERT OR REPLACE INTO edls(asset_id, version, data, updated_at) VALUES (?1, ?2, ?3, ?4)", params![asset_id, version, data, crate::util::now_ms()])?;
+        Ok(())
+    }
+
+    /// 标成「不是整个视频」（按剪辑方案导出的结果）：按链接查「下载过没有」时不算
+    pub fn mark_clip(&self, id: i64) -> Result<()> {
+        let db = self.db.lock().unwrap();
+        db.execute("UPDATE assets SET clip = 1 WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn edl_delete(&self, asset_id: i64) -> Result<()> {
+        let db = self.db.lock().unwrap();
+        db.execute("DELETE FROM edls WHERE asset_id = ?1", [asset_id])?;
+        Ok(())
     }
 
     /// 有文字稿、还没有逐句字幕的素材（旧素材回填用；不含网页、整站）
@@ -638,13 +759,21 @@ impl Library {
                 sql.push_str(" AND a.id IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH ?)");
                 args.push(Box::new(format!("\"{}\"", text.replace('"', "\"\""))));
             } else {
+                // 不到 3 个字也查字幕（1.0）：3 个字以上的全文检索里有文字稿那一栏，原来这一路没有，中文两个字的词（很常见）搜不到字幕里说过它的素材。
+                // 逐句字幕（cues）和文字稿（transcript）都查：有的旧素材只有文字稿、没有逐句。两处都要扫表，耗时见 DESIGN 6.0
                 sql.push_str(
                     " AND (a.title LIKE ? OR a.description LIKE ? OR a.site LIKE ? OR a.id IN (SELECT asset_id FROM tags WHERE tag LIKE ?)
-                      OR a.category_id IN (SELECT id FROM categories WHERE name LIKE ?) OR a.id IN (SELECT asset_id FROM asset_cache WHERE key = 'ai_caption' AND value LIKE ?))",
+                      OR a.category_id IN (SELECT id FROM categories WHERE name LIKE ?) OR a.id IN (SELECT asset_id FROM asset_cache WHERE key = 'ai_caption' AND value LIKE ?)
+                      OR a.transcript LIKE ? ESCAPE '\\' OR a.id IN (SELECT asset_id FROM cues WHERE text LIKE ? ESCAPE '\\'))",
                 );
                 let like = format!("%{text}%");
                 for _ in 0..6 {
                     args.push(Box::new(like.clone()));
+                }
+                // 字幕这两处转义通配符（和搜台词 search_cues_in 一样）：搜「%」不该把有字幕的素材全搜出来
+                let escaped = format!("%{}%", text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+                for _ in 0..2 {
+                    args.push(Box::new(escaped.clone()));
                 }
             }
         }
@@ -853,15 +982,30 @@ impl Library {
     }
 
     // ---- Agent 调用记录 ----
-    pub fn call_start(&self, client: &str, tool: &str, args: &serde_json::Value) -> Result<i64> {
+    /// 三类各删各的，一类再多也挤不掉另一类（2026-12-08 安全扫描 F23：原来一起只留最近 500 条，AI 助手做完一件事再查 500 次素材库，
+    /// 或者用户关了访问以后接着敲，那件事就从「最近做了什么」里消失了）：
+    /// 会改东西的 30 天以内都留、再早的留最近 500 条，一共不超过 5000 条；只读的留最近 500 条；没让做的留最近 200 条
+    pub fn call_start(&self, client: &str, tool: &str, args: &serde_json::Value, kind: CallKind) -> Result<i64> {
         let db = self.db.lock().unwrap();
         db.execute(
-            "INSERT INTO agent_calls(at, client, tool, args, status) VALUES (?1, ?2, ?3, ?4, 'run')",
-            params![crate::util::now_ms(), client, tool, args.to_string()],
+            "INSERT INTO agent_calls(at, client, tool, args, status, kind) VALUES (?1, ?2, ?3, ?4, 'run', ?5)",
+            params![crate::util::now_ms(), client, tool, brief(args).to_string(), kind.code()],
         )?;
         let id = db.last_insert_rowid();
-        // 只保留最近 500 条
-        db.execute("DELETE FROM agent_calls WHERE id <= ?1 - 500", [id])?;
+        let trim = |keep: i64, before: i64| {
+            db.execute(
+                "DELETE FROM agent_calls WHERE kind = ?1 AND at < ?3 AND id <= (SELECT id FROM agent_calls WHERE kind = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+                params![kind.code(), keep, before],
+            )
+        };
+        match kind {
+            CallKind::Write => {
+                trim(500, crate::util::now_ms() - 30 * 86_400_000)?;
+                trim(5000, i64::MAX)?;
+            }
+            CallKind::Read => _ = trim(500, i64::MAX)?,
+            CallKind::Refused => _ = trim(200, i64::MAX)?,
+        }
         Ok(id)
     }
 
@@ -881,9 +1025,14 @@ impl Library {
         Ok(())
     }
 
+    /// 最近 `limit` 条，另外带上会改东西的最近 `limit` 条（后面查了很多次也看得到前面改过什么）
     pub fn calls(&self, limit: u32) -> Result<Vec<crate::agent::CallRecord>> {
         let db = self.db.lock().unwrap();
-        let mut st = db.prepare("SELECT id, at, client, tool, args, status, result, ms FROM agent_calls ORDER BY id DESC LIMIT ?1")?;
+        let mut st = db.prepare(
+            "SELECT id, at, client, tool, args, status, result, ms, kind FROM agent_calls
+             WHERE id IN (SELECT id FROM agent_calls ORDER BY id DESC LIMIT ?1) OR id IN (SELECT id FROM agent_calls WHERE kind = 'w' ORDER BY id DESC LIMIT ?1)
+             ORDER BY id DESC",
+        )?;
         let v = st
             .query_map([limit], |r| {
                 Ok(crate::agent::CallRecord {
@@ -895,6 +1044,7 @@ impl Library {
                     st: r.get(5)?,
                     res: r.get::<_, Option<String>>(6)?.and_then(|s| serde_json::from_str(&s).ok()),
                     ms: r.get(7)?,
+                    wrote: r.get::<_, String>(8)? == "w",
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1085,7 +1235,51 @@ mod tests {
         l.add(&a("Sintel 原声", "audio", "YouTube", "/m/Sintel.mp3", &["配乐"])).unwrap();
         l
     }
+
+
+    /// 刚装好时几个进程（桌面端、插件宿主、命令行）同时第一次打开同一个新库：都要打得开
     #[test]
+    fn many_open_a_new_library_at_once() {
+        for round in 0..15 {
+            let dir = std::env::temp_dir().join(format!("captae-lib-open-{}-{round}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let (path, gate) = (dir.join("library.sqlite"), std::sync::Barrier::new(8));
+            std::thread::scope(|s| {
+                let all: Vec<_> = (0..8).map(|_| s.spawn(|| { gate.wait(); Library::open(&path).map(|_| ()) })).collect();
+                for t in all {
+                    t.join().unwrap().unwrap_or_else(|e| panic!("第 {round} 轮：{e:#}"));
+                }
+            });
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// 调用记录：只读的、没让做的再多，也挤不掉做过的事（安全扫描 F23）
+    #[test]
+    fn calls_rotate_by_kind() {
+        let l = Library::memory().unwrap();
+        let args = serde_json::json!({"url": "https://a.com/v", "text": "长".repeat(5000)});
+        let did = l.call_start("agent", "captae.download", &args, CallKind::Write).unwrap();
+        for _ in 0..700 {
+            l.call_start("agent", "captae.library.query", &serde_json::json!({}), CallKind::Read).unwrap();
+            l.call_start("agent", "captae.download", &serde_json::json!({}), CallKind::Refused).unwrap();
+        }
+        let count = |k: &str| l.with_db(|db| Ok(db.query_row("SELECT COUNT(*) FROM agent_calls WHERE kind = ?1", [k], |r| r.get::<_, i64>(0))?)).unwrap();
+        assert_eq!((count("w"), count("r"), count("x")), (1, 500, 200));
+        let v = l.calls(100).unwrap();
+        assert_eq!((v.len(), v.last().unwrap().id, v.last().unwrap().wrote), (101, did, true));
+        assert_eq!(v.last().unwrap().args["url"], "https://a.com/v");
+        assert!(v.last().unwrap().args["text"].as_str().unwrap().len() < 2100);
+        // 会改东西的：30 天以内的都留，再早的只留最近 500 条
+        for _ in 0..600 {
+            l.call_start("agent", "captae.library.add_tag", &serde_json::json!({}), CallKind::Write).unwrap();
+        }
+        assert_eq!(count("w"), 601);
+        l.with_db(|db| Ok(db.execute("UPDATE agent_calls SET at = at - 31 * 86400000 WHERE kind = 'w'", [])?)).unwrap();
+        l.call_start("agent", "captae.library.add_tag", &serde_json::json!({}), CallKind::Write).unwrap();
+        assert_eq!(count("w"), 500);
+    }    #[test]
     fn cues_search_and_sync() {
         use crate::subtitle::Cue;
         let l = lib();
@@ -1144,6 +1338,78 @@ mod tests {
         assert_eq!(l.query(&Query { q: Some("sintel".into()), ..Default::default() }).unwrap().1, 2);
         // 中文两个字走 LIKE，也能搜标签
         assert_eq!(l.query(&Query { q: Some("奇幻".into()), ..Default::default() }).unwrap().1, 1);
+    }
+
+    /// 两个字的中文词：字幕里说过它的素材，网格那一路也搜得到（原来只有 3 个字以上的全文检索查得到字幕）
+    #[test]
+    fn short_words_also_search_subtitles() {
+        use crate::subtitle::Cue;
+        let l = lib();
+        let q = |text: &str| l.query(&Query { q: Some(text.into()), ..Default::default() }).unwrap();
+        assert_eq!(q("蝴蝶").1, 0);
+        // 逐句字幕里说到了
+        l.set_cues(2, "zh", "platform", &[Cue { start: 131.0, end: 134.0, text: "一只蝴蝶停在它的鼻子上".into() }]).unwrap();
+        let (items, total) = q("蝴蝶");
+        assert_eq!((total, items[0].id), (1, 2));
+        // 只有文字稿、没有逐句的旧素材也算
+        l.set_transcript(3, "原声里有人说了一句：蝴蝶飞走了").unwrap();
+        assert_eq!(q("蝴蝶").1, 2);
+        // 一个字也行；和类型筛选一起用
+        assert_eq!(q("蝶").1, 2);
+        assert_eq!(l.query(&Query { q: Some("蝴蝶".into()), kind: Some("audio".into()), ..Default::default() }).unwrap().1, 1);
+        // 标题、标签照旧
+        assert_eq!(q("奇幻").1, 1);
+        // 字幕删了（素材换了字幕）就搜不到了
+        l.set_cues(2, "zh", "platform", &[Cue { start: 1.0, end: 2.0, text: "换了一份".into() }]).unwrap();
+        assert_eq!(q("蝴蝶").1, 1);
+    }
+
+    /// 量一下：几万句字幕时，两个字的词在网格那一路要多久（LIKE 要扫整张逐句字幕表）。平时不跑：
+    /// `cargo test -p captae-core --release --lib short_query_timing -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn short_query_timing() {
+        use crate::subtitle::Cue;
+        let dir = tempfile::tempdir().unwrap();
+        let l = Library::open(&dir.path().join("lib.db")).unwrap();
+        let words = ["今天", "我们", "来看", "这个", "视频", "下载", "的时候", "要注意", "画面", "声音", "字幕", "然后", "所以", "大家", "可以", "试试", "非常", "简单", "一下", "就好"];
+        let mut seed = 0x2545F4914F6CDD1Du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for (assets, per) in [(100usize, 300usize), (300, 300)] {
+            let have: i64 = l.with_db(|db| Ok(db.query_row("SELECT count(*) FROM assets", [], |r| r.get(0))?)).unwrap();
+            for i in have as usize..assets {
+                let id = l.add(&NewAsset { kind: "video".into(), title: format!("第 {i} 条"), path: format!("/m/{i}.mp4").into(), ..Default::default() }).unwrap();
+                let cues: Vec<Cue> = (0..per).map(|k| Cue { start: k as f64 * 4.0, end: k as f64 * 4.0 + 3.0, text: (0..8).map(|_| words[(next() % 20) as usize]).collect::<String>() }).collect();
+                l.set_cues(id, "zh", "platform", &cues).unwrap();
+                l.set_transcript(id, &cues.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" ")).unwrap();
+            }
+            // 一句里有「蝴蝶」的只有一条素材
+            l.set_cues(1, "zh", "platform", &[Cue { start: 1.0, end: 2.0, text: "一只蝴蝶".into() }]).unwrap();
+            let n: i64 = l.with_db(|db| Ok(db.query_row("SELECT count(*) FROM cues", [], |r| r.get(0))?)).unwrap();
+            for (label, text) in [("搜得到的（蝴蝶）", "蝴蝶"), ("搜不到的（企鹅）", "企鹅"), ("很常见的（视频）", "视频")] {
+                let mut ms = vec![];
+                let mut total = 0;
+                for _ in 0..7 {
+                    let t = std::time::Instant::now();
+                    total = l.query(&Query { q: Some(text.into()), limit: Some(60), ..Default::default() }).unwrap().1;
+                    ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                }
+                ms.sort_by(|a, b| a.total_cmp(b));
+                let mut ms2 = vec![];
+                for _ in 0..7 {
+                    let t = std::time::Instant::now();
+                    let _ = l.search_cues_in(text, None, 3, 50).unwrap();
+                    ms2.push(t.elapsed().as_secs_f64() * 1000.0);
+                }
+                ms2.sort_by(|a, b| a.total_cmp(b));
+                eprintln!("{assets} 条素材、{n} 句字幕：网格 {label} {total} 条，中位 {:.1} 毫秒；搜台词那一路 中位 {:.1} 毫秒", ms[3], ms2[3]);
+            }
+        }
     }
     #[test]
     fn tags_and_fts() {
@@ -1392,5 +1658,112 @@ mod tests {
         assert_eq!(titles, ["旧的", "新录的", "旧版又下了一个"]);
         let live: i64 = c.query_row("SELECT live FROM assets WHERE title = '旧版又下了一个'", [], |r| r.get(0)).unwrap();
         assert_eq!(live, 0, "旧版写进来的默认不是直播");
+    }
+}
+
+// ------------------------------------------------------------------ 服务器程序的表（crates/captae-server，1.0 第 3 阶段）
+//
+// 自己部署的网页版把登录相关的状态（通行密钥、恢复码、会话、设备令牌、限速、访问密码的哈希）和交上来的 cookies
+// 都存进素材库这一个 SQLite 文件：以后按用量计费的平台上只要复制这一个库，全部状态就跟着走（docs/DESIGN.md 第 17 节）。
+// 表名一律以 `server_` 开头。桌面端、手机端不建这些表：只有服务器程序第一次调 [`Library::server_db`] 时才建。
+
+const SERVER_SCHEMA: &str = r#"
+-- 零散的几样：认领码、主人的编号、访问密码的哈希、上次查新版的结果……
+CREATE TABLE IF NOT EXISTS server_kv (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+-- 通行密钥：data 是 webauthn-rs 的 Passkey（JSON，里面只有公钥）；rp_id 是注册时的域名，只在同一个域名下能用
+CREATE TABLE IF NOT EXISTS server_passkeys (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL DEFAULT '',
+  rp_id      TEXT NOT NULL,
+  data       TEXT NOT NULL,
+  added_at   INTEGER NOT NULL,
+  last_used  INTEGER
+);
+-- 恢复码：只存哈希（argon2id，每个自己的盐），用过记下时间
+CREATE TABLE IF NOT EXISTS server_recovery (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  hash       TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  used_at    INTEGER
+);
+-- 会话：只存令牌的 SHA-256。via：passkey / recovery / password；passkey_id：这次登录用的是哪一把
+CREATE TABLE IF NOT EXISTS server_sessions (
+  hash       TEXT PRIMARY KEY,
+  via        TEXT NOT NULL,
+  passkey_id TEXT,
+  agent      TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  last_seen  INTEGER NOT NULL
+);
+-- 设备令牌（浏览器插件，以后还有手机）：只存令牌的 SHA-256。scope 决定它能调什么
+CREATE TABLE IF NOT EXISTS server_devices (
+  id         TEXT PRIMARY KEY,
+  hash       TEXT NOT NULL UNIQUE,
+  scope      TEXT NOT NULL,
+  name       TEXT NOT NULL DEFAULT '',
+  browser    TEXT NOT NULL DEFAULT '',
+  os         TEXT NOT NULL DEFAULT '',
+  version    TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  last_seen  INTEGER
+);
+-- 限速：每个桶（入口 + 来源地址，或者全局）在这段时间里失败了几次、锁到什么时候
+CREATE TABLE IF NOT EXISTS server_limits (
+  bucket       TEXT PRIMARY KEY,
+  fails        INTEGER NOT NULL DEFAULT 0,
+  first_at     INTEGER NOT NULL DEFAULT 0,
+  locked_until INTEGER NOT NULL DEFAULT 0,
+  locks        INTEGER NOT NULL DEFAULT 0
+);
+-- 交到服务器上的登录状态（cookies）：上传的 cookies.txt 或者浏览器插件交的。值只在下载时读出来给下载工具
+CREATE TABLE IF NOT EXISTS server_cookies (
+  domain    TEXT NOT NULL,
+  path      TEXT NOT NULL DEFAULT '/',
+  name      TEXT NOT NULL,
+  value     TEXT NOT NULL,
+  secure    INTEGER NOT NULL DEFAULT 0,
+  http_only INTEGER NOT NULL DEFAULT 0,
+  host_only INTEGER NOT NULL DEFAULT 0,
+  expires   INTEGER,
+  site      TEXT NOT NULL,              -- 归到哪个网站：youtube / bilibili / host:example.com（login::site_key）
+  via       TEXT NOT NULL,              -- file / extension
+  source    TEXT NOT NULL DEFAULT '',   -- 插件交的：哪个浏览器
+  at        INTEGER NOT NULL,
+  PRIMARY KEY (domain, path, name)
+);
+CREATE INDEX IF NOT EXISTS server_cookies_site ON server_cookies(site);
+"#;
+
+/// 服务器程序用同一个版本的 rusqlite（`captae_core::library::rusqlite`），不另外依赖一份
+pub use rusqlite;
+
+impl Library {
+    /// 服务器程序拿着素材库的连接读写自己的 `server_` 表。第一次调时把表建好（`CREATE … IF NOT EXISTS`）
+    pub fn server_db<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let db = self.db.lock().unwrap();
+        // 看一眼建过没有（查 sqlite_master 的一行，很便宜）；没建过就建
+        let fresh = !db.prepare_cached("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'server_cookies'")?.exists([])?;
+        if fresh {
+            db.execute_batch(SERVER_SCHEMA)?;
+        }
+        f(&db)
+    }
+
+    /// 直接放在这个文件夹里（不算子文件夹）的素材：编号和路径，先入库的在前
+    pub fn files_in(&self, dir: &Path) -> Result<Vec<(i64, PathBuf)>> {
+        let db = self.db.lock().unwrap();
+        let rows: Vec<(i64, String)> = db.prepare("SELECT id, path FROM assets ORDER BY id")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.filter_map(|x| x.ok()).collect();
+        Ok(rows.into_iter().map(|(id, p)| (id, PathBuf::from(p))).filter(|(_, p)| p.parent() == Some(dir)).collect())
+    }
+
+    /// 路径在这个文件夹下面的素材（图集下完以后一条条传到对象存储用，storage/）
+    pub fn ids_under(&self, dir: &Path) -> Result<Vec<i64>> {
+        let db = self.db.lock().unwrap();
+        let rows: Vec<(i64, String)> = db.prepare("SELECT id, path FROM assets ORDER BY id")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.filter_map(|x| x.ok()).collect();
+        Ok(rows.into_iter().filter(|(_, p)| Path::new(p).starts_with(dir)).map(|(id, _)| id).collect())
     }
 }

@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, Dialog } from "@/components/ui/dialog";
 import { t } from "@/i18n";
-import { announceUpdated, downloadUpdate, interrupted, onUpdateStatus, openRelease, requestRestart, restartNow, setRestartAsk, useRestartAsk } from "@/lib/appUpdate";
+import { announceUpdated, downloadUpdate, interrupted, markWhatsNewDone, onUpdateStatus, openRelease, requestRestart, restartNow, setRestartAsk, useRestartAsk } from "@/lib/appUpdate";
 import { noteParts, notesSince, upcomingNotes } from "@/lib/releaseNotes";
 import { useApp } from "@/lib/store";
 import { Collapse, Icon } from "@/parts";
@@ -62,7 +62,10 @@ export function AppUpdateHost() {
       const groups = notesSince(st.updatedFrom, st.current);
       // 应用里没有这一版的说明（不该发生）：退回原来的提示条
       if (groups.length) setSince(groups);
-      else announceUpdated(st);
+      else {
+        announceUpdated(st);
+        markWhatsNewDone();
+      }
     }
     onUpdateStatus(st);
   }, [st]);
@@ -87,7 +90,7 @@ export function AppUpdateHost() {
         {recordings > 0 && <p className="cp-dlg-p">{t("正在录的{n}个直播会停止，录到的部分在重新打开后保存好。", { n: recordings })}</p>}
       </AlertDialog>
       {st && (
-        <WhatsNew groups={since ?? []} open={!!since} onClose={() => setSince(null)} from={st.updatedFrom ?? ""} current={st.current} />
+        <WhatsNew groups={since ?? []} open={!!since} onClose={() => (setSince(null), markWhatsNewDone())} from={st.updatedFrom ?? ""} current={st.current} />
       )}
     </>
   );
