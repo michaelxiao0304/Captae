@@ -94,6 +94,23 @@ function createClient(wx, base, local) {
     return localPath
   }
   return {
+    activity(receive, end) {
+      if (!wx.connectSocket || !/^https:\/\//i.test(base)) return end()
+      let task, closed = false
+      token().then(value => {
+        if (closed) return
+        task = wx.connectSocket({
+          url: base.replace(/^https:/i, 'wss:').replace(/\/$/, '') + '/v1/events',
+          header: { Authorization: 'Bearer ' + value },
+          success() {}, fail: end,
+        })
+        task.onMessage(event => receive(event.data))
+        task.onClose(end)
+        task.onError(end)
+        if (closed) task.close()
+      }).catch(end)
+      return () => { closed = true; task?.close() }
+    },
     async request(method, path, data) {
       const res = await authorized(t => call(method, path, data, t))
       return res.data

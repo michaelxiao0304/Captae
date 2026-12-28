@@ -1,4 +1,5 @@
 export default {
+  "正在生成预览": "Generating previews", "正在处理视频": "Processing video", "正在下载": "Downloading",
   "HTTPS 地址": "HTTPS URL", "主图": "Main image", "主页上方": "Above the form", "仅展示": "Display only",
   "优先级": "Priority", "使用主图": "Use main image", "保存草稿": "Save draft", "允许的域名": "Allowed domains",
   "全部广告": "All ads", "关闭广告": "Close ad", "发布历史": "Publication history", "发布广告": "Publish ad",

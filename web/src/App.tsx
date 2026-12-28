@@ -103,7 +103,7 @@ export function App() {
     {state.error && <p id="error" className="error" role="alert">{state.error}</p>}
     <div className="workspace"><Panel className="result"><div id="result" data-job-id={job?.id}>
       {job ? <><div className="result-heading"><span className="eyebrow">{t('下载任务')}</span><h2>{job.title || t('新任务')}</h2></div>
-        <p className={`status ${job.error ? 'fail' : ''}`} role="status">{job.error ? model.message(job.error) : model.states[job.state]}</p>
+        <p className={`status ${job.error ? 'fail' : ''}`} role="status">{job.error ? model.message(job.error) : model.stateLabel(job)}</p>
         {!!job.entries?.length && <Gallery key={job.id} job={job} selected={selections[job.id] || []} busy={state.preparing}
           onSelect={n => setSelections(prev => { const list = prev[job.id] || []; return { ...prev, [job.id]: list.includes(n) ? list.filter(v => v !== n) : [...list, n] } })}
           onDownload={choose} onSave={index => {
@@ -119,7 +119,7 @@ export function App() {
         return <div key={item.id} className="history-item" data-current={item.id === state.currentId}>
           <Button size="md" className="w-full" onClick={() => model.setCurrent(item.id)} aria-pressed={item.id === state.currentId}>
             <span className="job-title">{item.title || t('新任务')}</span></Button>
-          <span className="job-state">{item.error === 'no_media' ? model.message(item.error) : model.states[item.state]}</span></div>
+          <span className="job-state">{item.error === 'no_media' ? model.message(item.error) : model.stateLabel(item)}</span></div>
       }) : <p className="muted">{t('暂无任务，粘贴链接开始。')}</p>}</div>
     </aside></div>
     <footer><p>{t('文件保留约 1 小时，每个任务最多 48 项、合计 190 MiB。')}</p><p>{t('手机保存需要在系统菜单中确认，网页无法自动写入相册。')}</p>

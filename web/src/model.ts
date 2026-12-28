@@ -1,4 +1,5 @@
 import { t } from '../i18n.js'
+import { createActivity, progressText } from '../../miniapp/lib/activity.js'
 import type { Job, Billing } from './types'
 
 export const pending = new Set(['probe_queued', 'probing', 'download_queued', 'downloading'])
@@ -86,6 +87,19 @@ function stillReading(jobs: Job[]) {
   return !!activeRead
 }
 export const setCurrent = (currentId: string) => update({ currentId })
+export const stateLabel = (job: Job) => progressText(job.progress, t) || states[job.state]
+const live = createActivity((receive: (text: string) => void, lost: () => void) => {
+  if (location.protocol !== 'https:') return lost()
+  const socket = new WebSocket('wss://' + location.host + '/captae/api/events')
+  socket.onmessage = event => receive(event.data)
+  socket.onerror = socket.onclose = lost
+  return () => socket.close()
+}, () => void refresh(), (active: Pick<Job, 'id' | 'state' | 'progress'>[]) => {
+  update({ jobs: state.jobs.map(job => {
+    const item = active.find(a => a.id === job.id && a.state === job.state)
+    return item ? { ...job, progress: item.progress } : job
+  }) })
+})
 export async function refresh() {
   clearTimeout(timer)
   if (syncing) { resync = true; return }
@@ -98,7 +112,8 @@ export async function refresh() {
     const jobs = result.jobs || []
     update({ jobs, billing: result.billing || state.billing, error: '', reading: stillReading(jobs),
       currentId: jobs.some(j => j.id === state.currentId) ? state.currentId : jobs[0]?.id || '' })
-    if (jobs.some(j => pending.has(j.state))) delay = 1800
+    if (running && !document.hidden) live.watch(jobs)
+    if (jobs.some(j => pending.has(j.state))) delay = live.online() ? 10000 : 1800
   } catch (error) {
     if (before === version) update({ error: message(error) })
     delay = 6000
@@ -111,11 +126,11 @@ export async function refresh() {
 }
 export function start() {
   running = true
-  const visible = () => { clearTimeout(timer); if (!document.hidden) void refresh() }
+  const visible = () => { clearTimeout(timer); if (document.hidden) live.stop(); else void refresh() }
   document.addEventListener('visibilitychange', visible)
   void api<Billing>('GET', '/config').then(billing => update({ billing })).catch(error => update({ error: message(error) }))
   void refresh()
-  return () => { running = false; clearTimeout(timer); document.removeEventListener('visibilitychange', visible) }
+  return () => { running = false; live.stop(); clearTimeout(timer); document.removeEventListener('visibilitychange', visible) }
 }
 export async function read(text: string, token: string) {
   if (state.reading || !text.trim()) return

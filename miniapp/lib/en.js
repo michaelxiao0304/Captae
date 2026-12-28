@@ -1,4 +1,5 @@
 module.exports = {
+  "正在生成预览": "Generating previews", "正在处理视频": "Processing video",
   "广告": "Ad", "关闭广告": "Close ad", "查看详情": "View details", "进入下载主页": "Open downloader",
   "图片与视频保存": "Save pictures and videos", "返回存图咪": "Back to Cuntumi",
   "粘贴作品链接，预览并保存所选素材到相册。": "Paste a link to preview and save selected media to your album.",

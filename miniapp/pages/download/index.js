@@ -1,4 +1,5 @@
 const gallery = require('../../lib/gallery')
+const { createActivity, progressText } = require('../../lib/activity')
 const { shareLink, platform, usesAWS, example } = require('../../lib/links')
 const { qualityOptions } = require('../../lib/quality')
 const album = require('../../lib/album')
@@ -105,6 +106,9 @@ Page({
     this.setData({ l: labels() })
     wx.setNavigationBarTitle({ title: this.data.l.title })
     this.api = getApp().api
+    this.live = createActivity(this.api.activity, () => {
+      if (this.visible && !this.data.busy) void this.refresh()
+    }, active => this.paintProgress(active))
     this.tasks = new Map()
     this.memory = new Map()
     this.activePreviews = 0
@@ -136,6 +140,7 @@ Page({
     return this.refresh()
   },
   onHide() {
+    this.live.stop()
     this.promos?.hide()
     this.visible = false
     this.keepAwake(false)
@@ -218,12 +223,25 @@ Page({
     if (this.currentId === example.id) this.setData({ text: '' })
     this.showTask(this.tasks.get(id))
   },
+  paintProgress(active) {
+    const patch = {}
+    for (const item of active) {
+      const job = this.tasks.get(item.id)
+      if (job?.state !== item.state) continue
+      const label = progressText(item.progress, t) || stateName(job.state)
+      const i = this.data.jobs.findIndex(row => row.id === item.id)
+      if (i >= 0 && label !== this.data.jobs[i].label) patch['jobs[' + i + '].label'] = label
+      if (this.data.current?.id === item.id && this.data.current.label !== label) patch['current.label'] = label
+      job.progress = item.progress
+    }
+    if (Object.keys(patch).length) this.setData(patch)
+  },
   render(jobs) {
     const list = jobs.map(raw => {
       const job = gallery.displayJob(raw)
       // Responses carry arbitrary third-party titles. Only show local labels and counts.
       const source = this.memory.get(job.id)?.platform
-      return { ...job, title: gallery.summary(job, source, this.data.l) }
+      return { ...job, progress: raw.progress, title: gallery.summary(job, source, this.data.l) }
     })
     this.tasks = new Map(list.map(job => [job.id, job]))
     if (this.readAttempt?.id) {
@@ -236,7 +254,7 @@ Page({
     }
     // Keep the history small. Previews and file receipts belong to the active gallery only.
     this.setData({ jobs: list.map(job => ({
-      id: job.id, title: job.title || '', label: job.error === 'no_media' ? message(job.error) : stateName(job.state),
+      id: job.id, title: job.title || '', label: job.error === 'no_media' ? message(job.error) : progressText(job.progress, t) || stateName(job.state),
     })) })
     if (!inExample) this.showTask(this.tasks.get(this.currentId) || list[0])
   },
@@ -255,7 +273,7 @@ Page({
     const downloading = gallery.downloading(job?.state)
     const qualityOpen = this.data.qualityOpen && !changed && !downloading && selected.some(e => e.kind === 'video')
     this.setData({
-      current: job ? { id: job.id, state: job.state, title: job.title || '', label: stateName(job.state),
+      current: job ? { id: job.id, state: job.state, title: job.title || '', label: progressText(job.progress, t) || stateName(job.state),
         example: job.id === example.id } : null,
       entries, downloading, selectedCount: selected.length, imageCount: gallery.availableImages(entries).length,
       qualityOpen,
@@ -330,7 +348,8 @@ Page({
       if (!this.visible || version !== this.version) return
       this.render(jobs)
       this.setData({ syncError: '', authenticated: true })
-      if (jobs.some(j => pending.includes(j.state))) delay = 1500
+      this.live.watch(jobs)
+      if (jobs.some(j => pending.includes(j.state))) delay = this.live.online() ? 10000 : 1500
       await this.finishBatch()
     } catch (err) {
       if (!this.visible || version !== this.version) return
