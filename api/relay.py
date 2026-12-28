@@ -9,6 +9,7 @@ import re
 import socket
 import time
 from downloads import requested
+from progress import public as public_progress
 from urllib.parse import urlsplit
 
 from worker import Failure, MAX_FILE
@@ -177,31 +178,41 @@ class RelayWorker:
             if target == 'ready' and remote.get('state') == 'select' and remote.get('error'): break
             if time.monotonic() >= deadline:
                 raise Failure("timeout")
-            time.sleep(1.5)
+            time.sleep(0.8)
             remote = self.client.get(owner, remote["id"])
         if remote.get("state") == "failed":
             code = remote.get("error", "download_failed")
             raise Failure(code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code) else "download_failed")
         return remote
 
-    def step(self):
-        self.store.cleanup()
-        job = self.store.claim("aws")
+    def step(self, lane=None):
+        if lane is None:
+            self.store.cleanup()
+        job = self.store.claim("aws", lane)
         if not job:
             return False
         try:
             owner = remote_owner(job)
+            previous = None
+
+            def progress(value):
+                nonlocal previous
+                fields = {'progress': json.dumps(public_progress(value.get('progress')))}
+                if job['state'] == 'download_queued':
+                    fields.update(files=json.dumps(value.get('files', [])),
+                                  download_errors=json.dumps(value.get('downloadErrors', {})))
+                if fields != previous:
+                    self.store.update(job['id'], **fields)
+                    previous = fields
+
             if job["state"] == "probe_queued":
                 remote = (self.client.get(owner, job["remote_id"]) if job["remote_id"] else
                           self.client.create(owner, job["url"], "relay-" + job["id"]))
                 RelayClient.path(remote.get("id"))
                 self.store.update(job["id"], remote_id=remote["id"])
-                remote = self.wait(owner, remote, "select", 480)
+                remote = self.wait(owner, remote, "select", 480, progress)
             else:
                 remote = self.client.download(owner, job['remote_id'], job['entry'], job['quality'], requested(job))
-                def progress(value):
-                    self.store.update(job['id'], files=json.dumps(value.get('files', [])),
-                                      download_errors=json.dumps(value.get('downloadErrors', {})))
                 remote = self.wait(owner, remote, 'ready', 2400, progress)
             choices = {key: remote[key] for key in ("entries", "qualities", "album") if key in remote}
             self.store.update(job["id"], state=remote["state"], title=remote.get("title", ""),

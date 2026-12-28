@@ -8,6 +8,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import progress
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
@@ -164,15 +165,20 @@ def run_command(args, directory, env, timeout, error):
                     raise Failure("timeout")
                 if output.tell() > 8 * 1024 * 1024:
                     raise Failure("too_large")
-                size = 0
+                size = output_bytes = 0
                 for path in directory.rglob("*"):
                     try:
                         if path.is_file():
-                            size += path.stat().st_size
+                            length = path.stat().st_size
+                            size += length
+                            if path.is_relative_to(directory / 'out'):
+                                output_bytes += length
                     except FileNotFoundError:
                         pass  # CLI may rename partial files during this walk.
                 if size > MAX_WORK:
                     raise Failure("too_large")
+                if output_bytes and args[1:2] == ['download']:
+                    progress.report('transfer', bytes=output_bytes)
                 time.sleep(0.25)
         finally:
             if process.poll() is None:
@@ -328,6 +334,7 @@ class Engine:
         try:
             for source, path in zip(streams, paths):
                 total += self.fetch_media(source, path, url, MAX_FILE - total, deadline)
+            progress.report('convert')
             env = {'PATH': os.environ['PATH'], 'HOME': str(directory)}
             args = ['ffmpeg', '-nostdin', '-y', '-v', 'error']
             for path in paths:
@@ -345,6 +352,8 @@ class Engine:
     def fetch_media(url, target, referer, remaining, deadline):
         size = 0
         with response(url, CDNS[site(referer)], referer) as stream, target.open('wb') as dest:
+            raw = str(getattr(stream, 'headers', {}).get('Content-Length', ''))
+            length = int(raw) if re.fullmatch('[0-9]{1,10}', raw) else None
             if site(referer) == "weibo.com" and urlsplit(stream.geturl()).path != urlsplit(url).path:
                 raise Failure("unsupported_media")
             while chunk := stream.read(256 * 1024):
@@ -354,10 +363,16 @@ class Engine:
                 if size > remaining:
                     raise Failure('too_large')
                 dest.write(chunk)
+                # Separate audio and video tracks have no shared Content-Length.
+                if target.suffix == '.m4s':
+                    progress.report('transfer', bytes=MAX_FILE - remaining + size)
+                else:
+                    progress.report('transfer', bytes=size, size=length)
         return size
 
     @staticmethod
     def compatible_video(media, directory, target):
+        progress.report('convert')
         # Use MP4/H.264/AAC for both phone platforms. Copy compatible streams.
         env = {"PATH": os.environ["PATH"], "HOME": str(directory / "home")}
         flags = ["-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,matroska,webm,mpegts,avi,flv,mpeg"]
@@ -431,9 +446,10 @@ class Worker:
     def __init__(self, store, engine):
         self.store, self.engine = store, engine
 
-    def step(self):
-        self.store.cleanup()
-        job = self.store.claim()
+    def step(self, lane=None):
+        if lane is None:
+            self.store.cleanup()
+        job = self.store.claim('local', lane)
         if not job:
             return False
         directory = self.store.root / job["id"]
@@ -469,7 +485,8 @@ class Worker:
                     entries = [{"n": 0, "kind": "video"}]
                 if len(entries) > 48:
                     raise Failure('too_large')
-                make_previews({**info, 'media': media}, entries, url, directory, run_command)
+                with progress.track(self.store, job['id'], len(entries)):
+                    make_previews({**info, 'media': media}, entries, url, directory, run_command)
                 self.store.update(job["id"], state="select", url=url, title=info.get("title") or urlsplit(url).hostname,
                                   choices=json.dumps({"entries": entries, "qualities": qualities, "album": bool(media)}),
                                   media=json.dumps(media))
@@ -538,11 +555,13 @@ class Worker:
         self.clean_staging(directory, files)
         errors = json.loads(job['download_errors'])
         deadline = time.monotonic() + 900
-        for entry in entries:
+        for index, entry in enumerate(entries):
             if any(f.get('entry') == entry for f in files): continue
             try:
                 if time.monotonic() >= deadline: raise Failure('timeout')
-                file = self.download_one(job, directory, media, entry, files)
+                with progress.track(self.store, job['id'], len(entries), index):
+                    progress.report('transfer')
+                    file = self.download_one(job, directory, media, entry, files)
                 files.append(file); errors.pop(str(entry), None)
             except Failure as err:
                 errors[str(entry)] = err.code

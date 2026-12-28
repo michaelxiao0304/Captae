@@ -11,6 +11,8 @@ import shutil
 import sqlite3
 import threading
 import time
+import progress
+from scheduler import schedule
 from http import HTTPStatus
 from pathlib import Path
 from socketserver import ThreadingMixIn
@@ -49,7 +51,7 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             columns = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
             for name, default in (("backend", "local"), ("remote_id", ""), ("relay_owner", ""), ("charge", "free"),
-                                  ("download_entries", "[]"), ("download_errors", "{}")):
+                                  ("download_entries", "[]"), ("download_errors", "{}"), ("progress", "{}")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")
 
@@ -152,17 +154,28 @@ class Store:
             row = db.execute('SELECT * FROM jobs WHERE id=?', (job,)).fetchone()
         if row: self.update(job, **failure_fields(row, error))
 
-    def claim(self, backend="local"):
+    def claim(self, backend="local", lane=None):
+        states = {None: ('probe_queued', 'download_queued'), 'probe': ('probe_queued',),
+                  'download': ('download_queued',)}[lane]
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM jobs WHERE backend=? AND (state='probe_queued' OR (state='download_queued' AND (charge='free' OR granted=1))) AND expires>? ORDER BY rowid LIMIT 1",
-                             (backend, time.time())).fetchone()
+            row = db.execute("""SELECT * FROM jobs WHERE backend=? AND state IN (?,?)
+                             AND (state='probe_queued' OR charge='free' OR granted=1)
+                             AND expires>? ORDER BY rowid LIMIT 1""",
+                             (backend, states[0], states[-1], time.time())).fetchone()
             if row:
                 state = "probing" if row["state"] == "probe_queued" else "downloading"
-                db.execute("UPDATE jobs SET state=?,expires=? WHERE id=?", (state, int(time.time()) + TTL, row["id"]))
+                db.execute("UPDATE jobs SET state=?,expires=?,progress='{}' WHERE id=?", (state, int(time.time()) + TTL, row["id"]))
             return row
 
+    def report(self, job, value):
+        with self.connect() as db:
+            db.execute("""UPDATE jobs SET progress=? WHERE id=? AND state IN ('probing','downloading')""",
+                       (json.dumps(value), job))
+
     def update(self, job, **fields):
+        if 'state' in fields:
+            fields['progress'] = '{}'
         fields['expires'] = int(time.time()) + TTL
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -176,7 +189,10 @@ class Store:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
-            for row in db.execute("SELECT id FROM jobs WHERE expires<=?", (time.time(),)).fetchall():
+            # Workers can still be writing another job's files while the supervisor runs.
+            # Recovery moves abandoned claims out of the in-flight states on restart.
+            for row in db.execute("""SELECT id FROM jobs WHERE expires<=?
+                                  AND state NOT IN ('probing','downloading')""", (time.time(),)).fetchall():
                 self.billing.release(db, row["id"])
                 shutil.rmtree(self.root / row["id"], ignore_errors=True)
                 db.execute("DELETE FROM jobs WHERE id=?", (row["id"],))
@@ -188,7 +204,9 @@ def public_job(row):
         legacy = row['charge'] == 'wechat'
         return {'id': row['id'], 'state': 'failed' if legacy else row['state'], 'title': '',
                 'error': 'task_unavailable' if legacy else row['error'], 'files': []}
+    metrics = progress.public(json.loads(row['progress'])) if row['state'] in ('probing', 'downloading') else {}
     return {"id": row["id"], "state": row["state"], "title": row["title"], "error": row["error"],
+            **({'progress': metrics} if metrics else {}),
             "files": json.loads(row["files"]), "downloadEntries": requested(row) if row["state"] in ("download_queued", "downloading") else [],
             "downloadErrors": json.loads(row["download_errors"]), **json.loads(row["choices"])}
 
@@ -354,10 +372,9 @@ def work(store, backend="local"):
     with (store.root / ("relay.lock" if backend == "aws" else "worker.lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         store.billing.recover(backend)
-        worker = RelayWorker(store, relay_from_env()) if backend == "aws" else Worker(store, Engine())
-        while True:
-            if not worker.step():
-                time.sleep(1)
+        def factory():
+            return RelayWorker(store, relay_from_env()) if backend == "aws" else Worker(store, Engine())
+        schedule(factory, store)
 
 
 class ThreadedServer(ThreadingMixIn, WSGIServer):

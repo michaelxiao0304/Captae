@@ -2,7 +2,8 @@
 import os
 import shutil
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import progress
 from pathlib import Path
 
 from media import CDNS, Failure, response, safe_remote, site
@@ -79,8 +80,13 @@ def make_previews(info, entries, url, directory, run):
                 original.unlink(missing_ok=True)
         return None
 
+    kinds = [None] * len(entries)
+    progress.report('previews')
     with ThreadPoolExecutor(max_workers=3) as pool:
-        kinds = list(pool.map(render, entries))
+        pending = {pool.submit(render, entry): i for i, entry in enumerate(entries)}
+        for n, future in enumerate(as_completed(pending), start=1):
+            kinds[pending[future]] = future.result()
+            progress.report('previews', done=n)
     for entry, kind in zip(entries, kinds):
         # Private extractor metadata must not be exposed in task responses.
         entry.pop('thumbnail', None)
