@@ -140,6 +140,7 @@ class Zhibo8(unittest.TestCase):
         info['sourceVideo']['size'] = 200 * 1024**2
         info['transcodeList'] = [None, track(540, 'ok.mp4'), track(720, 'index.m3u8'), track(2160, 'large.mp4'),
                                  track(1080, 'locked.mp4', encryptType='SimpleAES'),
+                                 dict(track(720, 'sub.mp4'), url=CDN.replace('https://', 'https://sub.') + 'sub.mp4'),
                                  dict(track(720, 'bad.mp4'), url='https://example.org/video.mp4')]
         self.assertEqual(self.probe()['media'][0]['variants'], {'540p': [CDN + 'ok.mp4']})
         info['transcodeList'].clear()

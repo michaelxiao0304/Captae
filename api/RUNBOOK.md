@@ -58,6 +58,7 @@ DNS 将 `techsync.cn` 解析到阿里云 `101.132.60.65`。小程序客户端自
 | B 站，包括 `b23.tv` 短链、移动站和动态链接 | 阿里云本机 Captae CLI / 下载工具 |
 | 小红书，包括 `xhslink.com`、`xhslink.cn` 短链 | 阿里云本机 Captae CLI / 下载工具 |
 | 抖音，包括 `v.douyin.com` 短链、视频和图文直链 | 阿里云本机展开短链、解析公开分享页、生成预览并下载 |
+| 直播吧移动站公开短视频，仅网页版 | 阿里云本机读取文章中的腾讯云播放器，生成首帧并按所选清晰度下载。支持范围和实测见[直播吧记录](deploy/ZHIBO8.md) |
 | 微博公开图片，包括 `weibo.com/<用户号>/<帖子编号>`、`m.weibo.cn/detail/` 和 `m.weibo.cn/status/` | 阿里云本机通过 gallery-dl 读取指定正文，只下载其中的原图 |
 | X、Instagram、Threads、TikTok | 经校验证书的 HTTPS 委托 AWS 下载（含短链展开）；文件经阿里云流式返回 |
 
