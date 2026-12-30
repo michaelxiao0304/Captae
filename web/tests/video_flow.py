@@ -23,6 +23,7 @@ def check(browser, mobile, manual=False):
 
     page.route('**/api/jobs**', respond)
     page.goto('http://127.0.0.1:8791/captae/')
+    expect(page.locator('.intro')).to_contain_text('直播吧短视频')
     page.locator('.media-choice').click()
     prepare = page.get_by_role('button', name='下载所选素材', exact=False)
     field = page.get_by_role('combobox', name='清晰度')

@@ -34,6 +34,7 @@ export default {
   "小红书": "Xiaohongshu",
   "抖音": "Douyin",
   "微博图片": "Weibo photos",
+  "直播吧短视频": "Zhibo8 short videos",
   "已下载": "Ready",
   "点击保存": "Save",
   "存图咪": "存图咪",
