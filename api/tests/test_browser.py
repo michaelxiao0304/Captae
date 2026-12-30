@@ -49,6 +49,20 @@ class BrowserFlow(unittest.TestCase):
         self.assertIn('Path=/captae', headers['Set-Cookie'])
         return headers['Set-Cookie'].split(';')[0]
 
+    def test_zhibo8_is_only_available_to_authenticated_browser_sessions(self):
+        self.store.routing = True
+        data = {'requestId': 'read-12345', 'text': 'https://m.zhibo8.com/zuqiu/2026/1230-pt1297279-svideo.htm'}
+        cookie = self.session()
+        status, _, body = self.call('POST', '/captae/api/jobs', data, cookie)
+        self.assertEqual(status, 202)
+        path = '/v1/jobs/' + json.loads(body)['id']
+        mini = 'Bearer ' + self.store.login('wechat-user')
+        status, _, body = self.call('POST', '/v1/jobs', {**data, 'web': True}, HTTP_AUTHORIZATION=mini)
+        self.assertEqual((status, json.loads(body)['error']), (400, 'unsupported'))
+        self.assertEqual(self.call('GET', path, HTTP_AUTHORIZATION=mini)[0], 404)
+        self.assertEqual(self.call('POST', path + '/download', {}, HTTP_AUTHORIZATION=mini)[0], 404)
+        self.assertEqual(self.call('GET', path + '/files/0', HTTP_AUTHORIZATION=mini)[0], 404)
+
     def test_browser_identity_isolated_and_reuses_existing_job_contract(self):
         alice, bob = self.session(), self.session()
         status, _, body = self.call('POST', '/captae/api/jobs', {'text': 'https://x.com/demo/status/123', 'requestId': 'request-12345'}, alice)

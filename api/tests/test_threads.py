@@ -86,8 +86,11 @@ class Threads(unittest.TestCase):
                     self.assertNotIn('https:', str(args))
                     self.assertIn('1:a:0', args)
                     Path(args[-1]).write_bytes(b'merged')
+                def convert(src, _, dest, *, low_memory=False):
+                    self.assertFalse(low_memory)
+                    dest.write_bytes(src.read_bytes())
                 with patch.object(Engine, 'fetch_media', side_effect=fetch), patch('worker.run_command', side_effect=merge), \
-                        patch.object(Engine, 'compatible_video', side_effect=lambda src, _, dest: dest.write_bytes(src.read_bytes())):
+                        patch.object(Engine, 'compatible_video', side_effect=convert):
                     self.assertTrue(self.worker.step())
                 self.assertEqual(fetched, expected)
                 self.assertEqual(self.store.list_jobs(self.owner)[0]['files'][0]['entry'], 1)

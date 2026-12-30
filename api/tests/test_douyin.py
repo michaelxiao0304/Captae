@@ -99,8 +99,11 @@ class Douyin(unittest.TestCase):
                 self.assertEqual(url, PLAY.replace('720p', expected))
                 target.write_bytes(b'test')
                 return 4
+            def convert(src, _, dst, *, low_memory=False):
+                self.assertFalse(low_memory)
+                src.rename(dst)
             with patch.object(worker.engine, 'fetch_media', side_effect=fetch), \
-                    patch.object(worker.engine, 'compatible_video', side_effect=lambda src, _, dst: src.rename(dst)):
+                    patch.object(worker.engine, 'compatible_video', side_effect=convert):
                 self.assertTrue(worker.step())
             self.assertEqual(store.list_jobs(owner)[0]['state'], 'ready')
 

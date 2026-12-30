@@ -86,7 +86,7 @@ class Store:
         return row[0]
 
     def create(self, owner, data):
-        url = source_url(data.get("text"))
+        url = source_url(data.get("text"), web=owner.startswith("web:"))
         request = data.get("requestId")
         if not isinstance(request, str) or not re.fullmatch(r"[\w-]{8,80}", request, re.ASCII):
             raise Failure("bad_request")

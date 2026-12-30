@@ -18,6 +18,7 @@ from media import CDNS, MOBILE_AGENT, Failure, gallery_media, public_album, resp
 from media import check_page_path, safe_remote, source_http_error
 from bilibili import resolve as bilibili_resolve
 from douyin import resolve as douyin_resolve
+import zhibo8
 from previews import make_previews, MAX_PREVIEW_SOURCE
 from downloads import requested
 
@@ -44,7 +45,7 @@ SHORT = {"b23.tv": r"/[A-Za-z0-9]+", **dict.fromkeys(XHS_SHORT_HOSTS, XHS_SHORT_
          "threads.com": r"/share/[A-Za-z0-9_-]+", "instagram.com": r"/share/(?:reel/|p/)?[A-Za-z0-9_-]+"}
 
 
-def source_url(text):
+def source_url(text, *, web=False):
     if not isinstance(text, str) or len(text) > 4096:
         raise Failure("invalid_link")
     found = re.search(r'https?://[^\s<>"【】「」，。！？、]+', text)
@@ -59,6 +60,9 @@ def source_url(text):
     host = (u.hostname or "").removeprefix("www.")
     host = ALIASES.get(host, host)
     path = u.path.rstrip("/")
+    # Keep this opt-in out of short-link redirects and non-browser sessions.
+    if web and u.hostname == zhibo8.HOST and re.fullmatch(zhibo8.SHORT_VIDEO, path):
+        return urlunsplit(("https", zhibo8.HOST, path, "", ""))
     if host in ("iesdouyin.com", "douyin.com") and path.startswith("/share/"):
         host, path = "douyin.com", path.removeprefix("/share")
     if host == "t.bilibili.com" and re.fullmatch(r"/[0-9]+", path):
@@ -234,6 +238,8 @@ class Engine:
         platform = site(url)
         if platform == "douyin.com":
             return douyin_resolve(url, MAX_FILE)
+        if platform == zhibo8.HOST:
+            return zhibo8.resolve(url, MAX_FILE)
         album = []
         detail_error = None
         if platform in ("weibo.com", "x.com", "instagram.com", "tiktok.com") or "/opus/" in url or "/read/cv" in url:
@@ -371,7 +377,7 @@ class Engine:
         return size
 
     @staticmethod
-    def compatible_video(media, directory, target):
+    def compatible_video(media, directory, target, *, low_memory=False):
         progress.report('convert')
         # Use MP4/H.264/AAC for both phone platforms. Copy compatible streams.
         env = {"PATH": os.environ["PATH"], "HOME": str(directory / "home")}
@@ -384,10 +390,18 @@ class Engine:
             raise Failure("no_media")
         audio = next((s for s in streams if s["codec_type"] == "audio"), {})
         vcodec = "copy" if video.get("codec_name") == "h264" and video.get("pix_fmt") == "yuv420p" else "libx264"
+        if low_memory and vcodec != "copy":
+            # Bound both the decoder's frame pool and x264's lookahead on the shared host.
+            if video.get("width", 0) * video.get("height", 0) > zhibo8.MAX_PIXELS:
+                raise Failure("unsupported_media")
+            flags.extend(["-threads", "1", "-filter_threads", "1"])
         args = ["ffmpeg", "-nostdin", "-y", "-v", "error", *flags, "-i", str(media), "-map", "0:v:0", "-map", "0:a:0?",
                 "-c:v", vcodec, "-c:a", "copy" if audio.get("codec_name") == "aac" else "aac"]
         if vcodec != "copy":
             args.extend(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p"])
+            if low_memory:
+                args.extend(["-threads:v", "1", "-preset", "veryfast", "-crf", "22",
+                             "-x264-params", "rc-lookahead=3:sync-lookahead=0"])
         run_command([*args, "-movflags", "+faststart", str(target)], directory, env, 600, "conversion_failed")
         if not 0 < target.stat().st_size <= MAX_FILE:
             raise Failure("too_large")
@@ -402,7 +416,7 @@ class Engine:
             total += self.fetch_media(item['url'], source, url, MAX_FILE - total, deadline)
             if item["kind"] == "video":
                 name, mime = f"{n}.mp4", "video/mp4"
-                self.compatible_video(source, directory, directory / name)
+                self.compatible_video(source, directory, directory / name, low_memory=site(url) == zhibo8.HOST)
             else:
                 name, mime = self.save_image(source, n, directory, original_only=site(url) == "weibo.com")
             source.unlink(missing_ok=True)
