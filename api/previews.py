@@ -33,8 +33,9 @@ def make_previews(info, entries, url, directory, run):
         if isinstance(source.get('url'), str) and source['url']:
             candidates.append((source['url'], 'frame' if source.get('kind') == 'video' else 'image'))
         if isinstance(cover, str) and cover:
-            if site(url) == 'weibo.com' or media_guard.prefer_cover():
-                # Weibo originals can exceed 30 MP. Decode a small copy first.
+            if (site(url) == 'weibo.com' or (media_guard.enabled() and source.get('kind') == 'image')
+                    or media_guard.prefer_lightweight(80)):
+                # Prefer the platform's small preview. Keep the original for downloads.
                 candidates.insert(0, (cover, 'image'))
             else:
                 candidates.append((cover, 'cover'))
@@ -42,6 +43,7 @@ def make_previews(info, entries, url, directory, run):
         target = directory / f'preview-{n}.jpg'
         for remote, kind in candidates:
             try:
+                thumbnail = source.get('kind') == 'image' and remote == cover and cover != source.get('url')
                 if time.monotonic() >= deadline or media_guard.preview_expired():
                     break
                 if isinstance(remote, bytes):
@@ -64,6 +66,7 @@ def make_previews(info, entries, url, directory, run):
                             remaining -= len(chunk)
                     if not remaining and kind != 'frame':
                         raise Failure('too_large')
+                small = thumbnail and original.stat().st_size <= 512 * 1024
                 # Only local, bounded input is passed to FFmpeg, never a remote URL.
                 run(['ffmpeg', '-nostdin', '-y', '-v', 'error', '-threads', '1', '-filter_threads', '1', '-max_alloc', '67108864',
                      '-protocol_whitelist', 'file,pipe', '-format_whitelist',
@@ -71,7 +74,7 @@ def make_previews(info, entries, url, directory, run):
                      '-i', str(original), '-frames:v', '1', '-vf',
                      'scale=640:640:force_original_aspect_ratio=decrease', '-threads', '1',
                      '-q:v', '5', str(target)], directory, {'PATH': os.environ['PATH'], 'HOME': str(directory)},
-                    12, 'no_media', 80)
+                    12, 'no_media', 48 if small else 80)
                 if not 0 < target.stat().st_size <= 512 * 1024:
                     raise Failure('too_large')
                 return kind

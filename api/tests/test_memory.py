@@ -1,4 +1,5 @@
 """Shared-host guards. Unit tests never allocate large amounts of memory."""
+import io
 import json
 import tempfile
 import threading
@@ -66,6 +67,112 @@ class ResourceTests(unittest.TestCase):
         self.assertTrue(p.admit(288, 0, 112, 0))
         self.assertFalse(p.abort(193, 0, 1))
         self.assertTrue(p.admit(288, 0, 112, 2))
+
+    def test_idle_queue_counts_recovery_without_touching_inflight_commands(self):
+        import media_guard as guard
+        worker = Worker(self.store, Engine())
+        group = guard.Group(self.root)
+        group.pressure.observe(220, 1, 0)
+        with patch.object(guard, '_guard', group), patch.object(guard, 'sample', return_value=(280, 0)) as sample, \
+                patch('time.monotonic') as clock:
+            with group.slot:
+                self.assertFalse(worker.step('probe'))
+                sample.assert_not_called()
+            for t in range(1, 48):
+                clock.return_value = t
+                self.assertFalse(worker.step('probe'))
+            self.assertTrue(group.pressure.admit(280, 0, 112, 48))
+
+    def test_quiet_recovery_tolerates_small_dip_but_never_starts_heavy_work_below_threshold(self):
+        from media_guard import Pressure
+        p = Pressure()
+        p.observe(210, 1, 0)
+        for t in range(1, 46):
+            self.assertFalse(p.admit(255 if t == 44 else 280, 0, 112, t))
+        self.assertFalse(p.admit(255, 0, 80, 46))
+        self.assertFalse(p.admit(270, 0, 112, 47))
+        self.assertTrue(p.admit(280, 0, 112, 48))
+
+    def test_guarded_album_prefers_small_previews_and_keeps_original(self):
+        import media_guard as guard
+        from previews import make_previews
+        thumb = 'http://sns-img-qc.xhscdn.com/preview'
+        original = 'https://sns-img-qc.xhscdn.com/original'
+        item = dict(kind='image', url=original, thumbnail=thumb)
+        group = guard.Group(self.root)
+        for size in (200, 600 * 1024):
+            def render(command, *args):
+                self.assertEqual(args[-1] < guard.HEAVY, size == 200)
+                Path(command[-1]).write_bytes(b'jpeg')
+            with patch.object(guard, '_guard', group), patch.object(guard, 'sample', return_value=(300, 0)), \
+                    patch('previews.response', return_value=io.BytesIO(b'a' * size)) as fetch:
+                entries = [dict(n=1, kind='image')]
+                make_previews({'media': [item]}, entries, 'https://www.xiaohongshu.com/explore/a', self.root, render)
+                self.assertEqual(fetch.call_args.args[0], thumb.replace('http:', 'https:'))
+                self.assertEqual(entries[0]['preview'], 'image')
+                self.assertEqual(item['url'], original)
+
+    def test_preview_survives_observed_pressure_spike_but_stops_on_sustained_pressure(self):
+        import media_guard as guard
+        from unittest.mock import Mock
+        group = guard.Group(self.root)
+        now = 0
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+        def readings():
+            return 280, 1.2 if now < 12 or now >= 14 else 0.8
+        with patch.object(guard, '_guard', group), patch.object(guard, 'sample', readings), \
+                patch('time.monotonic', lambda: now), patch('time.sleep', sleep), \
+                patch.object(group, 'run', return_value=b'preview') as run, \
+                guard.job(Mock(), {}), guard.previews():
+            self.assertEqual(guard.run(48, None), b'preview')
+            now = 14
+            with self.assertRaisesRegex(Failure, 'busy'):
+                guard.run(48, None)
+            self.assertEqual(run.call_count, 1)
+            self.assertTrue(guard.preview_expired())
+            self.assertLessEqual(now, 32)
+
+    def test_paused_cli_does_not_block_an_already_resolved_public_video(self):
+        import media_guard as guard
+        group = guard.Group(self.root)
+        group.pressure.observe(244, 0, 1)
+        album = [dict(kind='video', url='https://v.xhscdn.com/public.mp4')]
+        engine = Engine()
+        with patch.object(guard, '_guard', group), patch('worker.public_album', return_value=album), \
+                patch.object(engine, 'cli_json', side_effect=Failure('busy')) as cli:
+            info = engine.probe('https://www.xiaohongshu.com/explore/a', self.root)
+            self.assertEqual(info['media'], album)
+            cli.assert_not_called()
+
+    def test_public_bilibili_fallback_when_cli_would_have_to_wait(self):
+        import media_guard as guard
+        url = 'https://www.bilibili.com/video/BV17x411w7KC?p=2'
+        engine = Engine()
+        info = {'title': 'part 2'}
+        group = guard.Group(self.root)
+        with patch.object(guard, '_guard', group), patch.object(guard, 'sample', return_value=(265, 0)), \
+                patch.object(engine, 'cli_json', side_effect=Failure('busy')) as cli, \
+                patch('worker.bilibili_resolve', return_value={'info': info, 'streams': ['v', 'a']}) as resolver, \
+                patch.object(engine, 'video_streams') as streams:
+            self.assertEqual(engine.probe(url, self.root), info)
+            engine.download(url, self.root, 0, '360p')
+            resolver.assert_called_with(url, 0, '360p')
+            streams.assert_called_once_with(url, self.root, ['v', 'a'])
+            cli.assert_not_called()
+
+    def test_public_path_cannot_drop_a_selected_cli_quality(self):
+        import media_guard as guard
+        url = 'https://www.bilibili.com/video/BV17x411w7KC?p=2'
+        engine = Engine()
+        group = guard.Group(self.root)
+        with patch.object(guard, '_guard', group), patch.object(guard, 'sample', return_value=(265, 0)), \
+                patch('worker.bilibili_resolve', side_effect=Failure('bad_selection')), \
+                patch.object(engine, 'cli_json', side_effect=Failure('busy')) as cli:
+            with self.assertRaisesRegex(Failure, 'busy'):
+                engine.download(url, self.root, 0, '1080p')
+            self.assertIn('1080p', cli.call_args.args[3])
 
     def test_recover_on_quiet_smaller_host_without_relaxing_reserve(self):
         from media_guard import Pressure

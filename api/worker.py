@@ -159,7 +159,7 @@ def command_error(args, payload, default):
     return code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code) else default
 
 
-def run_command(args, directory, env, timeout, error, cost=112):
+def run_command(args, directory, env, timeout, error, cost=media_guard.CLI_COST):
     def execute(group):
         return _execute(args, directory, env, timeout, error, group)
     return media_guard.run(cost, execute)
@@ -221,9 +221,10 @@ class Engine:
         self.cli = os.environ.get("CAPTAE_BIN", "captae")
 
     @staticmethod
-    def can_use_bilibili_fallback(url, error):
+    def can_use_bilibili_fallback(url, error=None):
         return (site(url) == 'bilibili.com' and '/video/' in url and
-                error.code in ('unsupported', 'no_media', 'download_failed', 'unknown', 'blocked'))
+                (media_guard.prefer_lightweight() if error is None else
+                 error.code in ('unsupported', 'no_media', 'download_failed', 'unknown', 'blocked')))
 
     def cli_json(self, action, url, directory, flags=(), timeout=None):
         home = directory / "home"
@@ -287,8 +288,13 @@ class Engine:
                 pass
         if len(album) > 48:
             raise Failure("too_large")
-        if album and (len(album) > 1 or album[0]["kind"] == "image" or album[0].get('variants')):
+        # A public H.264 stream already resolved from the note can use the normal
+        # album pipeline without waiting for an optional second CLI extraction.
+        if album and (len(album) > 1 or album[0]["kind"] == "image" or album[0].get('variants')
+                      or (platform == "xiaohongshu.com" and media_guard.prefer_lightweight())):
             return {"title": platform + " · " + urlsplit(url).path.split("/")[-1], "media": album}
+        if self.can_use_bilibili_fallback(url):
+            return bilibili_resolve(url)['info']
         try:
             result = self.cli_json("probe", url, directory)
             if album and not result.get('entries'):
@@ -321,6 +327,14 @@ class Engine:
             return {"title": platform, "media": album}
 
     def download(self, url, directory, entry, quality):
+        if self.can_use_bilibili_fallback(url):
+            try:
+                return self.bilibili_download(url, directory, entry, quality)
+            except Failure as err:
+                # The mobile endpoint can expose fewer qualities than the CLI
+                # did at probe time. Keep the user's exact selection.
+                if err.code != 'bad_selection':
+                    raise
         output = directory / "out"
         output.mkdir(exist_ok=True)
         # TikTok's HD variants can be H.265. Preserve the selected resolution
@@ -497,6 +511,7 @@ class Worker:
             self.store.cleanup()
         job = self.store.claim('local', lane)
         if not job:
+            media_guard.observe_idle()
             return False
         with media_guard.job(self.store, job):
             return self.perform(job)

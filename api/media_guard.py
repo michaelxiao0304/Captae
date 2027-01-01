@@ -13,6 +13,7 @@ MIB = 1024 * 1024
 RESERVE = 160
 MAX_MEDIA = 192
 HEAVY = 64
+CLI_COST = 112
 WAIT_LIMIT = 90
 HELD = '{"holding":true}'
 _job = contextvars.ContextVar("media_job", default=None)
@@ -60,11 +61,13 @@ class Pressure:
             self.paused = False
         # Some hosts settle below 300 MiB even when idle. Require a longer
         # quiet period there, then still charge the full estimate and reserve.
-        if free < 256 or full >= 0.2:
+        # A few KiB below 256 MiB must not restart a full quiet window.
+        # Observe down to 240 MiB but never resume below the admission threshold.
+        if free < 240 or full >= 0.2:
             self.quiet = None
         elif self.quiet is None:
             self.quiet = now
-        elif now - self.quiet >= 45:
+        elif free >= 256 and now - self.quiet >= 45:
             self.paused = False
 
     def admit(self, free, full, cost, now):
@@ -162,7 +165,9 @@ class Job:
         self.remaining = WAIT_LIMIT
         self.retries = 1
         self.preview = False
-        self.preview_wait = 10
+        # A cold FFmpeg launch can keep PSI avg10 above 1 for 12 seconds.
+        # Share the allowance across the album, never reset it for each file.
+        self.preview_wait = 25
 
     def wait(self, waiting):
         if self.remaining <= 0 or (self.preview and self.preview_wait <= 0):
@@ -223,11 +228,30 @@ def previews():
             task.preview = False
 
 
-def prefer_cover():
+def observe_idle():
+    # The scheduler already polls empty lanes. Count that time towards recovery
+    # without ever sampling a running command as an idle host.
+    group = _guard
+    if not group or not group.pressure.paused or not group.slot.acquire(blocking=False):
+        return
+    try:
+        now = time.monotonic()
+        last = group.pressure.last
+        if last is None or now - last >= 1:
+            group.pressure.observe(*sample(), now)
+    except Failure:
+        pass  # Missing samples cannot clear the pause.
+    finally:
+        group.slot.release()
+
+
+def prefer_lightweight(cost=CLI_COST):
     if not enabled():
         return False
     try:
-        return _guard.slot.locked() or _guard.pressure.paused or sample()[0] < 256
+        free, full = sample()
+        return (_guard.slot.locked() or _guard.pressure.paused or full >= 1 or
+                free < max(256, RESERVE + cost))
     except Failure:
         return True
 
