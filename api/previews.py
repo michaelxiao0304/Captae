@@ -4,6 +4,7 @@ import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import progress
+import media_guard
 from pathlib import Path
 
 from media import CDNS, Failure, response, safe_remote, site
@@ -32,7 +33,7 @@ def make_previews(info, entries, url, directory, run):
         if isinstance(source.get('url'), str) and source['url']:
             candidates.append((source['url'], 'frame' if source.get('kind') == 'video' else 'image'))
         if isinstance(cover, str) and cover:
-            if site(url) == 'weibo.com':
+            if site(url) == 'weibo.com' or media_guard.prefer_cover():
                 # Weibo originals can exceed 30 MP. Decode a small copy first.
                 candidates.insert(0, (cover, 'image'))
             else:
@@ -41,7 +42,7 @@ def make_previews(info, entries, url, directory, run):
         target = directory / f'preview-{n}.jpg'
         for remote, kind in candidates:
             try:
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= deadline or media_guard.preview_expired():
                     break
                 if isinstance(remote, bytes):
                     original.write_bytes(remote)
@@ -70,7 +71,7 @@ def make_previews(info, entries, url, directory, run):
                      '-i', str(original), '-frames:v', '1', '-vf',
                      'scale=640:640:force_original_aspect_ratio=decrease', '-threads', '1',
                      '-q:v', '5', str(target)], directory, {'PATH': os.environ['PATH'], 'HOME': str(directory)},
-                    12, 'no_media')
+                    12, 'no_media', 80)
                 if not 0 < target.stat().st_size <= 512 * 1024:
                     raise Failure('too_large')
                 return kind
@@ -82,11 +83,17 @@ def make_previews(info, entries, url, directory, run):
 
     kinds = [None] * len(entries)
     progress.report('previews')
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        pending = {pool.submit(render, entry): i for i, entry in enumerate(entries)}
-        for n, future in enumerate(as_completed(pending), start=1):
-            kinds[pending[future]] = future.result()
+    if media_guard.enabled():
+        # Keep the owning job's context (including its bounded wait) on this thread.
+        for n, entry in enumerate(entries, start=1):
+            kinds[n - 1] = render(entry)
             progress.report('previews', done=n)
+    else:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            pending = {pool.submit(render, entry): i for i, entry in enumerate(entries)}
+            for n, future in enumerate(as_completed(pending), start=1):
+                kinds[pending[future]] = future.result()
+                progress.report('previews', done=n)
     for entry, kind in zip(entries, kinds):
         # Private extractor metadata must not be exposed in task responses.
         entry.pop('thumbnail', None)

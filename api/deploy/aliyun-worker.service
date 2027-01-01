@@ -20,9 +20,14 @@ PrivateTmp=yes
 ReadWritePaths=/var/lib/captae
 IPAddressDeny=169.254.0.0/16 fd00:ec2::254/128
 IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7 fe80::/10
-MemoryHigh=320M
-MemoryMax=512M
-CPUQuota=100%
+Environment=CAPTAE_MEDIA_GUARD=1
+Delegate=memory
+DelegateSubgroup=manager
+OOMPolicy=continue
+MemoryHigh=216M
+MemoryMax=256M
+MemorySwapMax=0
+CPUQuota=80%
 Nice=10
 TasksMax=128
 KillMode=control-group

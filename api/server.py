@@ -12,6 +12,7 @@ import sqlite3
 import threading
 import time
 import progress
+import media_guard
 from scheduler import schedule
 from http import HTTPStatus
 from pathlib import Path
@@ -161,12 +162,26 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""SELECT * FROM jobs WHERE backend=? AND state IN (?,?)
                              AND (state='probe_queued' OR charge='free' OR granted=1)
-                             AND expires>? ORDER BY rowid LIMIT 1""",
-                             (backend, states[0], states[-1], time.time())).fetchone()
+                             AND expires>? AND progress<>? ORDER BY rowid LIMIT 1""",
+                             (backend, states[0], states[-1], time.time(), media_guard.HELD)).fetchone()
             if row:
                 state = "probing" if row["state"] == "probe_queued" else "downloading"
                 db.execute("UPDATE jobs SET state=?,expires=?,progress='{}' WHERE id=?", (state, int(time.time()) + TTL, row["id"]))
             return row
+
+    def hold(self, job, waiting):
+        # Keep the existing queued state visible to HTTP and WebSocket clients.
+        # The same consumer owns the staged source throughout the wait.
+        queued = job['state']
+        active = 'probing' if queued == 'probe_queued' else 'downloading'
+        state, expected = (queued, active) if waiting else (active, queued)
+        with self.connect() as db:
+            changed = db.execute("""UPDATE jobs SET state=?,progress=?,expires=? WHERE id=? AND state=?
+                                    AND (progress=?)=?""",
+                                 (state, media_guard.HELD if waiting else '{}', int(time.time()) + TTL,
+                                  job['id'], expected, media_guard.HELD, not waiting))
+            if not changed.rowcount:
+                raise Failure('interrupted')
 
     def report(self, job, value):
         with self.connect() as db:
@@ -371,6 +386,8 @@ def production():
 def work(store, backend="local"):
     with (store.root / ("relay.lock" if backend == "aws" else "worker.lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if backend == 'local':
+            media_guard.initialize()
         store.billing.recover(backend)
         def factory():
             return RelayWorker(store, relay_from_env()) if backend == "aws" else Worker(store, Engine())

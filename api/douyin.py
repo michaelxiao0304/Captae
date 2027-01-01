@@ -1,9 +1,10 @@
 """Read the requested work from Douyin's public mobile share page."""
 import json
 import re
-import subprocess
-from concurrent.futures import ThreadPoolExecutor
+import os
+import tempfile
 from http.client import HTTPException
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import media
@@ -118,7 +119,7 @@ def player_urls(play):
             yield parts._replace(query='&'.join(candidate)).geturl()
 
 
-def probe_video(url, referer, max_size):
+def probe_video(url, referer, max_size, run):
     # The player can silently serve a different size (e.g. 540p -> 576p).
     # Only a bounded, local MP4 prefix reaches ffprobe, never a remote URL.
     try:
@@ -128,34 +129,39 @@ def probe_video(url, referer, max_size):
             prefix = stream.read(512 * 1024)
         if b'ftyp' not in prefix[:128]:
             return
-        result = subprocess.run(
-            ['ffprobe', '-v', 'error', '-protocol_whitelist', 'pipe', '-format_whitelist', 'mov',
-             '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', 'pipe:0'],
-            input=prefix, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, check=True)
-        streams = json.loads(result.stdout).get('streams')
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'prefix.mp4'
+            source.write_bytes(prefix)
+            result = run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov',
+                          '-select_streams', 'v:0', '-show_entries', 'stream=width,height,codec_name,pix_fmt',
+                          '-of', 'json', str(source)], Path(tmp), {'PATH': os.environ['PATH'], 'HOME': tmp},
+                         4, 'no_media', 32)
+        streams = json.loads(result).get('streams')
         edge = media.short_edge(streams[0]) if streams else None
         if edge:
-            return edge, prefix
-    except (Failure, HTTPException, OSError, ValueError, subprocess.SubprocessError):
+            return edge, prefix, streams[0].get('codec_name') == 'h264' and streams[0].get('pix_fmt') == 'yuv420p'
+    except Failure as err:
+        if err.code == 'busy':
+            raise
+        return None
+    except (HTTPException, OSError, ValueError):
         return None
 
 
-def video_variants(play, referer, max_size):
-    candidates = list(player_urls(play))
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        probes = pool.map(lambda link: probe_video(link, referer, max_size), candidates)
-    # Prefer the original player when several ratios serve the same file.
+def video_variants(play, referer, max_size, run):
+    # Probe serially. Prefer a compatible stream only at the same measured resolution.
     variants = {}
-    sample = None
-    for link, probe in zip(candidates, probes):
+    for link in player_urls(play):
+        probe = probe_video(link, referer, max_size, run)
         if probe:
-            edge, prefix = probe
-            variants.setdefault(edge, [link])
-            sample = sample or prefix
-    return {f'{edge}p': variants[edge] for edge in sorted(variants, reverse=True)}, sample
+            edge, prefix, compatible = probe
+            if edge not in variants or (compatible and not variants[edge][2]):
+                variants[edge] = (link, prefix, compatible)
+    ranked = sorted(variants, reverse=True)
+    return {f'{edge}p': [variants[edge][0]] for edge in ranked}, variants[ranked[0]][1] if ranked else None
 
 
-def resolve(url, max_size):
+def resolve(url, max_size, run):
     _, kind, ident = urlsplit(url).path.split('/')
     share = f'https://www.iesdouyin.com/share/{kind}/{ident}/'
     html = media.document(share, ('www.iesdouyin.com', 'www.douyin.com'), url, media.MOBILE_AGENT)
@@ -163,7 +169,7 @@ def resolve(url, max_size):
     files = attachments(item, kind)
     result = {'title': 'douyin.com · ' + ident, 'media': files}
     if files[0]['kind'] == 'video':
-        variants, sample = video_variants(files[0]['url'], url, max_size)
+        variants, sample = video_variants(files[0]['url'], url, max_size, run)
         if variants:
             files[0]['variants'] = variants
             # Only the media list is persisted. Reuse the probe while this job is in memory.

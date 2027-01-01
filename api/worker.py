@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import progress
+import media_guard
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
@@ -158,13 +159,22 @@ def command_error(args, payload, default):
     return code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code) else default
 
 
-def run_command(args, directory, env, timeout, error):
+def run_command(args, directory, env, timeout, error, cost=112):
+    def execute(group):
+        return _execute(args, directory, env, timeout, error, group)
+    return media_guard.run(cost, execute)
+
+
+def _execute(args, directory, env, timeout, error, group):
     deadline = time.monotonic() + timeout
     with tempfile.TemporaryFile(dir=directory) as output:
-        process = subprocess.Popen(args, stdout=output, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+        process = subprocess.Popen(group.wrap(args) if group else args, stdout=output,
+                                   stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                                    env=env, cwd=directory, start_new_session=True)
         try:
             while process.poll() is None:
+                if group:
+                    group.check()
                 if time.monotonic() >= deadline:
                     raise Failure("timeout")
                 if output.tell() > 8 * 1024 * 1024:
@@ -183,14 +193,24 @@ def run_command(args, directory, env, timeout, error):
                     raise Failure("too_large")
                 if output_bytes and args[1:2] == ['download']:
                     progress.report('transfer', bytes=output_bytes)
-                time.sleep(0.25)
+                try:
+                    process.wait(timeout=0.25)
+                except subprocess.TimeoutExpired:
+                    pass
         finally:
             if process.poll() is None:
-                kill_tree(process)
+                if group:
+                    process.kill()
+                    group.kill()
+                    process.wait(timeout=5)
+                else:
+                    kill_tree(process)
         output.seek(0)
         payload = output.read(8 * 1024 * 1024 + 1)
         if len(payload) > 8 * 1024 * 1024:
             raise Failure("too_large")
+        if group and process.returncode == 125:
+            raise Failure('busy', 503)
         if process.returncode:
             raise Failure(command_error(args, payload, error))
         return payload
@@ -237,7 +257,7 @@ class Engine:
     def probe(self, url, directory):
         platform = site(url)
         if platform == "douyin.com":
-            return douyin_resolve(url, MAX_FILE)
+            return douyin_resolve(url, MAX_FILE, run_command)
         if platform == zhibo8.HOST:
             return zhibo8.resolve(url, MAX_FILE)
         album = []
@@ -246,6 +266,8 @@ class Engine:
             try:
                 album = self.gallery(url, directory)
             except Failure as err:
+                if err.code == 'busy':
+                    raise
                 detail_error = err
             except FileNotFoundError:
                 if platform == "weibo.com":
@@ -287,6 +309,8 @@ class Engine:
                     pass  # A preview failure must not change source availability.
             return result
         except Failure as err:
+            if err.code == 'busy':
+                raise
             if self.can_use_bilibili_fallback(url, err):
                 return bilibili_resolve(url)['info']
             if not album:
@@ -346,7 +370,7 @@ class Engine:
             for path in paths:
                 args.extend(['-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mov', '-i', str(path)])
             run_command([*args, '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', str(merged)],
-                        directory, env, 600, 'conversion_failed')
+                        directory, env, 600, 'conversion_failed', 48)
             for path in paths:
                 path.unlink()
             self.compatible_video(merged, directory, directory / 'video.mp4')
@@ -379,30 +403,37 @@ class Engine:
     @staticmethod
     def compatible_video(media, directory, target, *, low_memory=False):
         progress.report('convert')
+        low_memory = low_memory or media_guard.enabled()
         # Use MP4/H.264/AAC for both phone platforms. Copy compatible streams.
         env = {"PATH": os.environ["PATH"], "HOME": str(directory / "home")}
         flags = ["-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,matroska,webm,mpegts,avi,flv,mpeg"]
         probe = run_command(["ffprobe", "-v", "error", *flags, "-show_streams", "-of", "json", str(media)],
-                            directory, env, 30, "no_media")
+                            directory, env, 30, "no_media", 32)
         streams = json.loads(probe)["streams"]
         video = next((s for s in streams if s["codec_type"] == "video"), None)
         if not video:
             raise Failure("no_media")
         audio = next((s for s in streams if s["codec_type"] == "audio"), {})
         vcodec = "copy" if video.get("codec_name") == "h264" and video.get("pix_fmt") == "yuv420p" else "libx264"
+        cost = 48
         if low_memory and vcodec != "copy":
             # Bound both the decoder's frame pool and x264's lookahead on the shared host.
-            if video.get("width", 0) * video.get("height", 0) > zhibo8.MAX_PIXELS:
+            pixels = video.get("width", 0) * video.get("height", 0)
+            if not 0 < pixels <= zhibo8.MAX_PIXELS:
                 raise Failure("unsupported_media")
+            cost = 96 if pixels <= 1280 * 720 else 128
             flags.extend(["-threads", "1", "-filter_threads", "1"])
         args = ["ffmpeg", "-nostdin", "-y", "-v", "error", *flags, "-i", str(media), "-map", "0:v:0", "-map", "0:a:0?",
                 "-c:v", vcodec, "-c:a", "copy" if audio.get("codec_name") == "aac" else "aac"]
         if vcodec != "copy":
             args.extend(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p"])
             if low_memory:
+                # Shorter lookahead and one B-frame keep 1080p below memory.high.
+                buffers = ("rc-lookahead=1:sync-lookahead=0:bframes=1" if pixels > 1280 * 720
+                           else "rc-lookahead=3:sync-lookahead=0")
                 args.extend(["-threads:v", "1", "-preset", "veryfast", "-crf", "22",
-                             "-x264-params", "rc-lookahead=3:sync-lookahead=0"])
-        run_command([*args, "-movflags", "+faststart", str(target)], directory, env, 600, "conversion_failed")
+                             "-x264-params", buffers])
+        run_command([*args, "-movflags", "+faststart", str(target)], directory, env, 600, "conversion_failed", cost)
         if not 0 < target.stat().st_size <= MAX_FILE:
             raise Failure("too_large")
 
@@ -431,7 +462,7 @@ class Engine:
         allowed = "image2,jpeg_pipe,png_pipe,apng,webp_pipe,gif,heif,mov,avif"
         flags = ["-protocol_whitelist", "file,pipe", "-format_whitelist", allowed]
         raw = run_command(["ffprobe", "-v", "error", *flags, "-show_entries",
-                           "stream=codec_name,width,height", "-of", "json", str(source)], directory, env, 20, "no_media")
+                           "stream=codec_name,width,height", "-of", "json", str(source)], directory, env, 20, "no_media", 32)
         tracks = json.loads(raw).get("streams") or []
         if not tracks or tracks[0].get("width", 0) * tracks[0].get("height", 0) > 65000000:
             raise Failure("unsupported_media")
@@ -451,8 +482,9 @@ class Engine:
             raise Failure("unsupported_media")
         else:
             name, mime = f"{n}.jpg", "image/jpeg"
-            run_command(["ffmpeg", "-nostdin", "-y", "-v", "error", *flags, "-i", str(source), "-frames:v", "1",
-                         "-q:v", "2", str(directory / name)], directory, env, 45, "conversion_failed")
+            run_command(["ffmpeg", "-nostdin", "-y", "-v", "error", *flags, "-threads", "1", "-filter_threads", "1",
+                         "-i", str(source), "-frames:v", "1", "-threads", "1", "-q:v", "2", str(directory / name)],
+                        directory, env, 45, "conversion_failed")
         return name, mime
 
 
@@ -466,6 +498,10 @@ class Worker:
         job = self.store.claim('local', lane)
         if not job:
             return False
+        with media_guard.job(self.store, job):
+            return self.perform(job)
+
+    def perform(self, job):
         directory = self.store.root / job["id"]
         directory.mkdir(mode=0o700, exist_ok=True)
         try:
@@ -499,7 +535,7 @@ class Worker:
                     entries = [{"n": 0, "kind": "video"}]
                 if len(entries) > 48:
                     raise Failure('too_large')
-                with progress.track(self.store, job['id'], len(entries)):
+                with progress.track(self.store, job['id'], len(entries)), media_guard.previews():
                     make_previews({**info, 'media': media}, entries, url, directory, run_command)
                 self.store.update(job["id"], state="select", url=url, title=info.get("title") or urlsplit(url).hostname,
                                   choices=json.dumps({"entries": entries, "qualities": qualities, "album": bool(media)}),
@@ -578,6 +614,9 @@ class Worker:
                     file = self.download_one(job, directory, media, entry, files)
                 files.append(file); errors.pop(str(entry), None)
             except Failure as err:
+                if err.code == 'busy':
+                    # End this batch once. Keep all published items and allow an in-place retry.
+                    raise
                 errors[str(entry)] = err.code
             except Exception:
                 logging.exception('Entry download error for job %s, entry %s', job['id'], entry)

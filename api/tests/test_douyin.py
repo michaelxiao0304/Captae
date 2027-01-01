@@ -77,7 +77,7 @@ class Douyin(unittest.TestCase):
         item = dict(aweme_id=VIDEO_ID, video=dict(self.video, width=1920, height=1080, bit_rate=[]))
         def probe_video(url, *_):
             ratio = parse_qs(urlsplit(url).query)['ratio'][0]
-            return {'1080p': 1080, '720p': 720, '540p': 576}[ratio], b'prefix'
+            return {'1080p': 1080, '720p': 720, '540p': 576}[ratio], b'prefix', False
 
         store = Store(self.root, routing=True)
         worker = Worker(store, Engine())
@@ -109,7 +109,7 @@ class Douyin(unittest.TestCase):
 
     def test_duplicate_resolutions_keep_original_and_skip_unavailable_alternates(self):
         def measure(url, *_):
-            return None if '540p' in url else (720, b'prefix')
+            return None if '540p' in url else (720, b'prefix', True)
         with patch('media.document', return_value=page('video', [dict(aweme_id=VIDEO_ID, video=self.video)])), \
                 patch('douyin.probe_video', side_effect=measure):
             source = Engine().probe(VIDEO, self.root)['media'][0]
@@ -120,7 +120,7 @@ class Douyin(unittest.TestCase):
                     'https://v5.douyinvod.com/a.mp4?ratio=720p']:
             item = dict(aweme_id=VIDEO_ID, video={'play_addr': {'url_list': [url]}})
             with patch('media.document', return_value=page('video', [item])), \
-                    patch('douyin.probe_video', return_value=(720, b'prefix')) as measured:
+                    patch('douyin.probe_video', return_value=(720, b'prefix', True)) as measured:
                 source = Engine().probe(VIDEO, self.root)['media'][0]
             self.assertEqual([call.args[0] for call in measured.call_args_list], [url])
             self.assertEqual(source['variants'], {'720p': [url]})

@@ -5,6 +5,7 @@ import secrets
 import time
 from worker import Failure
 from downloads import failure_fields
+from media_guard import HELD
 
 AMOUNT = 50  # CNY fen; never accept a price from a client.
 
@@ -126,6 +127,9 @@ class Billing:
     def recover(self, backend):
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            # A dead worker no longer owns these queued jobs. Keep token and selection.
+            db.execute("""UPDATE jobs SET progress='{}' WHERE backend=? AND progress=?
+                          AND state IN ('probe_queued','download_queued')""", (backend, HELD))
             rows = db.execute("SELECT * FROM jobs WHERE backend=? AND state IN ('probing','downloading')", (backend,)).fetchall()
             for row in rows:
                 self.release(db, row['id'])
