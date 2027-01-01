@@ -1,5 +1,7 @@
 # techsync.cn 部署记录
 
+2027-01-01 至 02，阿里云国内下载进程更新至 `d635523`，按内存余量调度本地媒体命令。资源限制、线上样本和回滚方法见[内存保护记录](MEMORY.md)。
+
 2026-12-31，阿里云网关、国内下载进程和网页更新至 `611c739`，支持网页版直播吧公开短视频。隔离测试期间的内存故障、修复、上线验证与回滚路径见[直播吧记录](ZHIBO8.md)。
 
 2026-12-28，双机 Python 服务启用独立解析和下载调度。阿里云增加回环实时进度服务，网页已同步更新。运行参数、验证结果和本次回滚路径见[调度与实时进度](PROGRESS.md)。
@@ -97,7 +99,7 @@ AWS 新站点复用已有 `captae_login` 限流区、`captae-upstream.conf` 和 
 
 阿里云使用与 AWS 相同的 Captae CLI 0.5.0、yt-dlp 2026.11.23、gallery-dl 1.32.21、gunicorn 27.0.1，系统 FFmpeg 6.1.1、aria2 1.37.0。CLI 直接使用上游二进制，升级和回滚见[双机升级记录](#2026-12-20-双机-cli-升级与小红书失败提示)。阿里云 apt 安装缺少的媒体工具及其依赖，未升级既有软件包。Python 包安装到独立 venv。
 
-阿里云内存约 1.7 GiB，已有 Java/MySQL 应用。新增 API 内存上限 192 MiB，本地 worker 上限 512 MiB、CPU 上限一核，relay 上限 96 MiB；启用独立 `/opt/captae/swapfile` 2 GiB 及对应 swap unit，没有改 `/etc/fstab`。worker 开始处理前检查至少 570 MiB 工作空间加 512 MiB 余量，不足则返回 `busy`。这些限制降低对原应用的影响，但并发容量仍需负载验收。
+阿里云内存约 1.7 GiB，已有 Java/MySQL 应用。API 内存上限 192 MiB，国内 worker 软阈值 216 MiB、硬上限 256 MiB、CPU 上限单核的 80%，relay 上限 96 MiB。主机沿用独立 `/opt/captae/swapfile` 2 GiB，国内 worker 禁用交换。worker 启动媒体命令前按[内存保护规则](MEMORY.md)检查余量，磁盘仍需至少 570 MiB 工作空间加 512 MiB 余量。资源不足时可能返回 `busy`。
 
 数据库启动时事务性补齐 `backend`、`remote_id` 两列，旧任务默认 `local`；AWS 因而仍由原 worker 执行。阿里云切换前已复制 AWS 的 4 个有效会话，切换时没有存续任务。以后迁移旧 AWS 任务时须设 `backend=aws`、`remote_id=旧 ID`，保留原 ID/用户归属；**不要再次导入 `request` 以 `relay-` 开头的新委托任务**，它们已经有阿里云索引。复制 SQLite 时使用 backup API 或事务导出，不直接复制正在使用的数据库文件。
 
