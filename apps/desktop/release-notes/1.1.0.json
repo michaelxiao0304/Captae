@@ -1,0 +1,77 @@
+{
+  "version": "1.1.0",
+  "notes": {
+    "zh-CN": [
+      "**深色外观**：设置 › 通用 ›「外观」里可以选跟随系统、浅色、深色。默认跟随系统，电脑开着深色模式的话，更新以后 Captae 会直接变成深色",
+      "**Threads**：粘 Threads 帖子的链接就能下视频和图片；装了浏览器插件，帖子下面那一排也有下载按钮。公开的帖子不用登录",
+      "**Instagram 图片帖**：帖子下面有了下载按钮，能下全部原图，也能只下正在看的这一张。要在浏览器里登录 Instagram，没登录时只有网页上显示的那几张",
+      "**X 存成 Markdown**：普通帖子也能存了，图片、引用的帖子和链接一起存下来。打开一条帖子，鼠标停在上面，或者在帖子上点右键",
+      "**Intel 芯片的 Mac**：有了单独的安装包（文件名带 x64）。这一版里没有搜画面，重新编码只用 CPU",
+      "**macOS 上装浏览器插件**：插件文件夹放到了「影片 › Captae」，浏览器的选文件夹窗口里选得中了，也可以从访达直接拖进扩展程序页",
+      "**修好的问题**：取消正在下的 M3U8 时，Captae 有时会突然退出；小红书图文笔记一直提示要验证；没登录小红书，登录窗口却自己关掉、还显示已登录；在 X 的图片上右键下载，存下来的是只有一帧的视频；X 的「做成图片」读不到帖子；取消录直播以后，临时文件夹偶尔删不掉；有些视频（比如 853×480）剪一段会失败；Windows、Linux 上全屏播放时画面顶上有一条边；Windows 上「浏览器插件」页给的文件夹路径开头多了几个符号"
+    ],
+    "en": [
+      "**Dark appearance**: choose System, Light or Dark in Settings › General › “Appearance”. It follows your system by default, so if your computer is in dark mode, Captae turns dark after this update",
+      "**Threads**: paste a link to a Threads post to download its videos and images. With the browser extension, there's also a download button in the row under each post. Public posts don't need a sign-in",
+      "**Instagram image posts**: there's now a download button under the post, for all the original images or just the one you're looking at. Sign in to Instagram in your browser first; otherwise you only get the images shown on the page",
+      "**Save X posts as Markdown**: this now works for regular posts too, with their images, quoted posts and links. Open a post and hover over it, or right-click a post",
+      "**Intel Macs**: there's a separate installer (with x64 in the file name). It doesn't have visual search, and re-encoding runs on the CPU only",
+      "**Installing the browser extension on macOS**: the extension folder is now in Movies › Captae, so you can select it in the browser's folder picker, or drag it from Finder onto the extensions page",
+      "**Fixed**: Captae sometimes quit unexpectedly when you canceled an M3U8 download; RedNote image notes kept asking for verification; the RedNote sign-in window closed by itself and showed you as signed in when you weren't; right-clicking an image on X to download it saved a one-frame video; “Make image” on X couldn't read posts; a temporary folder was sometimes left behind after canceling a live recording; trimming some videos (853×480, for example) failed; on Windows and Linux, a strip showed above the video in full screen; on Windows, the folder path on the Browser extension page started with extra characters"
+    ],
+    "zh-TW": [
+      "**深色外觀**：設定 › 一般 ›「外觀」裡可以選跟隨系統、淺色、深色。預設跟隨系統，電腦開著深色模式的話，更新以後 Captae 會直接變成深色",
+      "**Threads**：貼上 Threads 貼文的連結就能下載影片和圖片；裝了瀏覽器擴充功能，貼文下面那一排也有下載按鈕。公開的貼文不用登入",
+      "**Instagram 圖片貼文**：貼文下面有了下載按鈕，能下載全部原圖，也能只下載正在看的這一張。要在瀏覽器裡登入 Instagram，沒登入時只有網頁上顯示的那幾張",
+      "**X 存成 Markdown**：一般貼文也能存了，圖片、引用的貼文和連結一起存下來。打開一則貼文，滑鼠停在上面，或在貼文上按右鍵",
+      "**Intel 晶片的 Mac**：有了單獨的安裝檔（檔名帶 x64）。這一版裡沒有搜尋畫面，重新編碼只用 CPU",
+      "**macOS 上裝瀏覽器擴充功能**：擴充功能的資料夾放到了「影片 › Captae」，瀏覽器選資料夾的視窗裡選得到了，也可以從 Finder 直接拖進擴充功能頁面",
+      "**修好的問題**：取消下載中的 M3U8 時，Captae 有時會突然結束；小紅書圖文筆記一直提示要驗證；沒登入小紅書，登入視窗卻自己關掉、還顯示已登入；在 X 的圖片上按右鍵下載，存下來的是只有一格畫面的影片；X 的「做成圖片」讀不到貼文；取消錄直播以後，暫存資料夾偶爾刪不掉；有些影片（例如 853×480）剪一段會失敗；Windows、Linux 上全螢幕播放時畫面頂端有一條邊；Windows 上「瀏覽器擴充功能」頁給的資料夾路徑開頭多了幾個符號"
+    ],
+    "ja": [
+      "**ダークモード**：設定 › 一般 ›「外観モード」でシステム、ライト、ダークを選べます。初期設定はシステムに従うので、コンピュータがダークモードの場合、アップデート後は Captae もダークになります",
+      "**Threads**：Threads の投稿のリンクを貼り付けると、動画と画像をダウンロードできます。ブラウザ拡張機能を入れると、投稿の下の並びにもダウンロードボタンが表示されます。公開投稿ならサインインは不要です",
+      "**Instagram の画像投稿**：投稿の下にダウンロードボタンが付きました。元の画像をすべて、または表示中の 1 枚だけをダウンロードできます。ブラウザで Instagram にサインインしておいてください。サインインしていないと、ページに表示されている画像だけになります",
+      "**X の投稿を Markdown で保存**：通常の投稿も、画像、引用された投稿、リンクごと保存できるようになりました。投稿を開いてマウスを重ねるか、投稿を右クリックします",
+      "**Intel Mac**：専用のインストーラができました（ファイル名に x64 が付きます）。映像検索はなく、再エンコードは CPU だけで行います",
+      "**macOS でのブラウザ拡張機能のインストール**：拡張機能のフォルダを「ムービー › Captae」に置くようにしたので、ブラウザのフォルダ選択画面で選べます。Finder から拡張機能のページへ直接ドラッグすることもできます",
+      "**修正した問題**：M3U8 のダウンロードをキャンセルすると、Captae が突然終了することがある問題。RedNote の画像ノートで認証を求められ続ける問題。RedNote にサインインしていないのにサインイン画面が勝手に閉じ、サインイン済みと表示される問題。X の画像を右クリックでダウンロードすると 1 フレームだけの動画になる問題。X の「画像にする」で投稿を読み取れない問題。ライブの録画をキャンセルした後、一時フォルダが残ることがある問題。一部の動画（853×480 など）でトリムに失敗する問題。Windows と Linux でフルスクリーン再生中に映像の上に帯が表示される問題。Windows でブラウザ拡張機能ページのフォルダのパスの先頭に余分な文字が付く問題"
+    ],
+    "ko": [
+      "**다크 모드**: 설정 › 일반 › ‘화면 모드’에서 시스템, 라이트, 다크 중에 고를 수 있습니다. 기본값은 시스템을 따르므로 컴퓨터가 다크 모드라면 업데이트 후 Captae도 어둡게 바뀝니다",
+      "**Threads**: Threads 게시물 링크를 붙여넣으면 동영상과 이미지를 다운로드할 수 있습니다. 브라우저 확장 프로그램을 설치하면 게시물 아래 버튼 줄에도 다운로드 버튼이 나타납니다. 공개 게시물은 로그인하지 않아도 됩니다",
+      "**Instagram 이미지 게시물**: 게시물 아래에 다운로드 버튼이 생겨 원본 이미지를 모두 받거나 보고 있는 한 장만 받을 수 있습니다. 브라우저에서 Instagram에 로그인해 두세요. 로그인하지 않으면 페이지에 표시된 이미지만 받을 수 있습니다",
+      "**X 게시물을 Markdown으로 저장**: 이제 일반 게시물도 이미지, 인용한 게시물, 링크까지 함께 저장됩니다. 게시물을 열고 마우스를 올리거나 게시물을 오른쪽 클릭하세요",
+      "**Intel Mac**: 별도 설치 파일이 생겼습니다(파일 이름에 x64가 붙음). 장면 검색은 없고 다시 인코딩할 때는 CPU만 사용합니다",
+      "**macOS에서 브라우저 확장 프로그램 설치**: 확장 프로그램 폴더를 ‘동영상 › Captae’에 두어 브라우저의 폴더 선택 창에서 고를 수 있습니다. Finder에서 확장 프로그램 페이지로 바로 끌어다 놓아도 됩니다",
+      "**해결된 문제**: M3U8 다운로드를 취소하면 Captae가 가끔 갑자기 종료되던 문제, RedNote 이미지 노트에서 계속 인증을 요구하던 문제, RedNote에 로그인하지 않았는데 로그인 창이 저절로 닫히고 로그인한 것으로 표시되던 문제, X 이미지를 오른쪽 클릭해 다운로드하면 한 프레임짜리 동영상으로 저장되던 문제, X의 ‘이미지로 만들기’가 게시물을 읽지 못하던 문제, 라이브 녹화를 취소한 뒤 임시 폴더가 가끔 남던 문제, 일부 동영상(예: 853×480)을 자르지 못하던 문제, Windows와 Linux에서 전체 화면 재생 시 영상 위쪽에 띠가 보이던 문제, Windows에서 브라우저 확장 프로그램 페이지의 폴더 경로 앞에 불필요한 문자가 붙던 문제"
+    ],
+    "de": [
+      "**Dunkles Erscheinungsbild**: Unter Einstellungen › Allgemein › „Erscheinungsbild“ wählst du System, Hell oder Dunkel. Standardmäßig richtet sich Captae nach dem System: Ist dein Computer im Dunkelmodus, wird auch Captae nach diesem Update dunkel",
+      "**Threads**: Füge den Link zu einem Threads-Beitrag ein, um Videos und Bilder herunterzuladen. Mit der Browsererweiterung gibt es auch in der Leiste unter jedem Beitrag eine Schaltfläche zum Herunterladen. Für öffentliche Beiträge ist keine Anmeldung nötig",
+      "**Bildbeiträge auf Instagram**: Unter dem Beitrag gibt es jetzt eine Schaltfläche zum Herunterladen, für alle Originalbilder oder nur das gerade angezeigte. Melde dich dafür im Browser bei Instagram an, sonst bekommst du nur die auf der Seite angezeigten Bilder",
+      "**X-Beiträge als Markdown speichern**: Das geht jetzt auch mit normalen Beiträgen, samt Bildern, zitierten Beiträgen und Links. Öffne einen Beitrag und bewege die Maus darüber oder klicke ihn mit der rechten Maustaste an",
+      "**Intel-Macs**: Es gibt ein eigenes Installationspaket (mit x64 im Dateinamen). Die visuelle Suche fehlt darin, und neu codiert wird nur mit der CPU",
+      "**Browsererweiterung unter macOS installieren**: Der Ordner der Erweiterung liegt jetzt unter Filme › Captae und lässt sich im Ordnerdialog des Browsers auswählen. Du kannst ihn auch aus dem Finder auf die Erweiterungsseite ziehen",
+      "**Behoben**: Captae beendete sich manchmal unerwartet, wenn du einen M3U8-Download abgebrochen hast; Bildnotizen auf RedNote verlangten immer wieder eine Bestätigung; das Anmeldefenster für RedNote schloss sich von selbst und zeigte dich als angemeldet an, obwohl du es nicht warst; per Rechtsklick heruntergeladene Bilder auf X wurden als Video mit nur einem Einzelbild gespeichert; „Bild erstellen“ auf X konnte Beiträge nicht lesen; nach dem Abbrechen einer Livestream-Aufnahme blieb manchmal ein temporärer Ordner zurück; einige Videos (z. B. 853×480) ließen sich nicht kürzen; unter Windows und Linux war im Vollbild ein Streifen über dem Video zu sehen; unter Windows begann der Ordnerpfad auf der Seite „Browsererweiterung“ mit überflüssigen Zeichen"
+    ],
+    "es": [
+      "**Apariencia oscura**: elige Sistema, Clara u Oscura en Ajustes › General › «Apariencia». De forma predeterminada sigue al sistema: si tu equipo está en modo oscuro, Captae también se verá oscuro después de esta actualización",
+      "**Threads**: pega el enlace de una publicación de Threads para descargar sus vídeos e imágenes. Con la extensión del navegador, también hay un botón de descarga en la fila de debajo de cada publicación. Las publicaciones públicas no requieren iniciar sesión",
+      "**Publicaciones de imágenes de Instagram**: ahora hay un botón de descarga debajo de la publicación, para todas las imágenes originales o solo la que estás viendo. Inicia sesión en Instagram en el navegador; si no, solo obtendrás las imágenes que se muestran en la página",
+      "**Guardar publicaciones de X como Markdown**: ahora también funciona con las publicaciones normales, con sus imágenes, publicaciones citadas y enlaces. Abre una publicación y pasa el ratón por encima, o haz clic derecho en ella",
+      "**Mac con Intel**: hay un instalador aparte (con x64 en el nombre del archivo). No incluye la búsqueda visual y la recodificación usa solo la CPU",
+      "**Instalar la extensión del navegador en macOS**: la carpeta de la extensión está ahora en Películas › Captae, así que puedes elegirla en la ventana de selección de carpetas del navegador o arrastrarla desde el Finder a la página de extensiones",
+      "**Problemas corregidos**: Captae a veces se cerraba de repente al cancelar una descarga M3U8; las notas de imágenes de RedNote pedían verificación una y otra vez; la ventana de inicio de sesión de RedNote se cerraba sola e indicaba que habías iniciado sesión sin haberlo hecho; al descargar una imagen de X con el clic derecho se guardaba un vídeo de un solo fotograma; «Crear imagen» en X no podía leer las publicaciones; a veces quedaba una carpeta temporal tras cancelar la grabación de un directo; algunos vídeos (por ejemplo, de 853×480) no se podían recortar; en Windows y Linux se veía una franja encima del vídeo a pantalla completa; en Windows, la ruta de la carpeta en la página «Extensión del navegador» empezaba con caracteres de más"
+    ],
+    "fr": [
+      "**Apparence sombre** : choisissez Système, Clair ou Sombre dans Réglages › Général › « Apparence ». Par défaut, Captae suit le système : si votre ordinateur est en mode sombre, Captae le sera aussi après cette mise à jour",
+      "**Threads** : collez le lien d'une publication Threads pour télécharger ses vidéos et ses images. Avec l'extension de navigateur, un bouton de téléchargement apparaît aussi dans la rangée sous chaque publication. Les publications publiques ne demandent pas de connexion",
+      "**Publications d'images Instagram** : un bouton de téléchargement se trouve désormais sous la publication, pour toutes les images d'origine ou seulement celle que vous regardez. Connectez-vous à Instagram dans votre navigateur, sinon vous n'aurez que les images affichées sur la page",
+      "**Enregistrer les publications X en Markdown** : cela fonctionne maintenant aussi avec les publications ordinaires, avec leurs images, les publications citées et les liens. Ouvrez une publication et survolez-la, ou faites un clic droit dessus",
+      "**Mac Intel** : un programme d'installation séparé est disponible (avec x64 dans le nom du fichier). Il n'inclut pas la recherche visuelle, et le réencodage n'utilise que le processeur",
+      "**Installer l'extension de navigateur sur macOS** : le dossier de l'extension se trouve désormais dans Vidéos › Captae. Vous pouvez le choisir dans la fenêtre de sélection du navigateur, ou le faire glisser du Finder vers la page des extensions",
+      "**Problèmes corrigés** : Captae se fermait parfois brusquement quand vous annuliez un téléchargement M3U8 ; les notes d'images RedNote demandaient sans cesse une vérification ; la fenêtre de connexion à RedNote se fermait toute seule et vous indiquait comme connecté alors que vous ne l'étiez pas ; télécharger une image sur X par un clic droit enregistrait une vidéo d'une seule image ; « Faire une image » sur X n'arrivait pas à lire les publications ; un dossier temporaire restait parfois après l'annulation de l'enregistrement d'un direct ; certaines vidéos (853×480, par exemple) ne pouvaient pas être rognées ; sous Windows et Linux, une bande apparaissait au-dessus de la vidéo en plein écran ; sous Windows, le chemin du dossier sur la page « Extension de navigateur » commençait par des caractères en trop"
+    ]
+  }
+}

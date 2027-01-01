@@ -649,7 +649,7 @@ fn login_marks(key: &str, cookies: &[Cookie]) -> Vec<String> {
     let now = now_secs();
     let mut v: Vec<String> = cookies
         .iter()
-        .filter(|c| site.login_cookies.contains(&c.name.as_str()) && !c.value.is_empty() && !c.expired(now) && site.domains.iter().any(|d| login::host_under(c.bare_domain(), d)))
+        .filter(|c| login::is_login_cookie(site, c, now))
         .map(|c| format!("{}={}", c.name, c.value))
         .collect();
     v.sort();
@@ -963,6 +963,7 @@ fn show(app: &AppHandle, s: &Session, target: &str) -> R<()> {
         }
         return Ok(());
     }
+    let bg = crate::theme::login_background();
     #[allow(unused_mut)]
     let mut wb = tauri::window::WindowBuilder::new(app, WINDOW)
         .title(title_of(s))
@@ -971,7 +972,9 @@ fn show(app: &AppHandle, s: &Session, target: &str) -> R<()> {
         .min_inner_size(560.0, 520.0)
         .center()
         .visible(false)
-        .background_color(tauri::window::Color(246, 246, 246, 255));
+        // Windows 上外观按窗口算，新开的窗口要自己带上（theme.rs）
+        .theme(app.try_state::<crate::App>().and_then(|a| crate::theme::picked(&a.core.settings())))
+        .background_color(bg);
     // 开发调试：台前调度开着时，从终端启动的开发版拿不到前台，窗口缩在侧边条里截不了图；实测时设 CAPTAE_TEST_ONTOP 让窗口浮在最上面
     #[cfg(debug_assertions)]
     if std::env::var_os("CAPTAE_TEST_ONTOP").is_some() {
@@ -980,7 +983,7 @@ fn show(app: &AppHandle, s: &Session, target: &str) -> R<()> {
     let win = wb.build().map_err(e)?;
     let size = win.inner_size().map_err(e)?.to_logical::<f64>(win.scale_factor().map_err(e)?);
     win.add_child(
-        WebviewBuilder::new(BAR, WebviewUrl::App("index.html#/login-bar".into())).background_color(tauri::window::Color(246, 246, 246, 255)),
+        WebviewBuilder::new(BAR, WebviewUrl::App("index.html#/login-bar".into())).background_color(bg),
         LogicalPosition::new(0.0, 0.0),
         LogicalSize::new(size.width, size.height),
     )

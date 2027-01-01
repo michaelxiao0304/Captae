@@ -48,7 +48,7 @@
 }
 .cp-eng-note .cp-note {
   background: var(--card);
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.07);
+  box-shadow: 0 0 0 0.5px rgba(var(--k), 0.07);
 }
 /* 许可证：点开在卡片里展开 */
 .cp-eng-lic {

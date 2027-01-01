@@ -7,6 +7,7 @@ import type { AddRequest, AppUpdateStatus, Boot, CallRecord, CaptaeEvent, Catego
 import { notify } from "./notify";
 import { reconcileTasks } from "./reconcile";
 import { WEB } from "@/web/env";
+import { applyTheme, onShown, parseTheme } from "./theme";
 
 export type AppState = {
   /** 外部工具（yt-dlp、ffmpeg、aria2、语音识别……）装没装、什么版本；null = 还没查 */
@@ -149,6 +150,7 @@ function apply(ev: CaptaeEvent) {
     case "settings":
       setState({ settings: ev.settings });
       switchLang(effectiveLang(ev.settings));
+      if (!WEB) applyTheme(parseTheme(ev.settings.theme));
       break;
     case "sniffed":
       setState((s) => ({ sniffed: [ev.item, ...s.sniffed.filter((x) => x.url !== ev.item.url)].slice(0, 50) }));
@@ -245,6 +247,11 @@ export async function boot() {
     const l = WEB ? effectiveLang(b.settings) : (parseLang(b.lang) ?? effectiveLang(b.settings));
     await loadAndSetLang(l).catch((e) => console.error(e));
     state = { ...state, lang: l };
+    // 网页版的外观是这个浏览器自己的（main.tsx 已经定好），不看服务器的设置
+    if (!WEB) {
+      onShown((dark) => void invoke("theme_shown", { dark }).catch(() => undefined));
+      applyTheme(parseTheme(b.settings.theme));
+    }
     const jobs: Record<number, Job> = {};
     for (const j of b.jobs) jobs[j.id] = j;
     setState(
@@ -344,13 +351,34 @@ export function loadDeps(): Promise<void> {
 
 /* ---------------- 常用操作 ---------------- */
 
+/** 正在存的外观：存着几次、后端手里是哪个、有没有哪次没存上 */
+const themeSave = { busy: 0, saved: undefined as Settings["theme"] | undefined, failed: false };
+
 /** 只发改动的字段，后端合并后返回完整设置 */
 export function setSettings(patch: Partial<Settings>): Promise<void> {
+  const theme = patch.theme !== undefined && !WEB;
+  if (theme && themeSave.busy++ === 0) {
+    themeSave.saved = state.settings?.theme;
+    themeSave.failed = false;
+  }
   if (state.settings) setState({ settings: { ...state.settings, ...patch } as Settings }, true);
   if (patch.language !== undefined) switchLang(effectiveLang(state.settings));
+  if (theme) applyTheme(parseTheme(patch.theme));
   return invoke<Settings>("set_settings", { patch })
-    .then((s) => setState({ settings: s }, true))
-    .catch((e) => void notify(t("设置没有保存"), errText(e)));
+    .then((s) => {
+      if (theme) themeSave.saved = s.theme;
+      setState({ settings: s }, true);
+    })
+    .catch((e) => {
+      if (theme) themeSave.failed = true;
+      void notify(t("设置没有保存"), errText(e));
+    })
+    .finally(() => {
+      // 没存上时窗口的外观没换（theme.rs），页面跟着退回去，不然标题栏和页面一深一浅。连着点了几次的，等都有结果了再退
+      if (!theme || --themeSave.busy > 0 || !themeSave.failed) return;
+      if (state.settings) setState({ settings: { ...state.settings, theme: themeSave.saved } as Settings }, true);
+      applyTheme(parseTheme(themeSave.saved));
+    });
 }
 
 export function setPresets(presets: Preset[]): Promise<void> {

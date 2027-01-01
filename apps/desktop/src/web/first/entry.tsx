@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import "@/theme.css";
 import { loadAndSetLang, parseLang, setCatalogs, t } from "@/i18n";
 import { Button } from "@/components/ui/button";
+import { applyTheme, webTheme } from "@/lib/theme";
 import { fetchState, pageFor } from "./api";
 import { FirstRun } from "./index";
 import { Elsewhere } from "./Login";
@@ -52,6 +53,7 @@ function toMain() {
 }
 
 async function start() {
+  applyTheme(webTheme());
   await loadAndSetLang(parseLang(navigator.language) ?? "en").catch((e) => console.error(e));
   const root = createRoot(document.getElementById("root")!);
   const st = await fetchState();

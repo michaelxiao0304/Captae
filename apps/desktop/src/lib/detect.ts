@@ -31,6 +31,8 @@ const SITES: [string, string, string][] = [
   ["x.com", "X", "x"],
   ["twitter.com", "X", "x"],
   ["instagram.com", "Instagram", "instagram"],
+  ["threads.com", "Threads", "threads"],
+  ["threads.net", "Threads", "threads"],
   ["vimeo.com", "Vimeo", "vimeo"],
   ["xiaohongshu.com", "小红书", "xiaohongshu"],
   ["rednote.com", "小红书", "xiaohongshu"],
@@ -77,8 +79,20 @@ export function detect(input: string): Detected | null {
   if (s) return { url, host: h, kind: "page", label: t("{site} 视频", { site: tAny(s[1]) }), note: t("会自动选最清晰的版本"), site: s[2] };
   if (p.endsWith(".m3u8")) return { url, host: h, kind: "hls", label: t("在线视频（M3U8）"), note: t("读到以后可以选清晰度，下完存成 MP4") };
   const m = p.match(/\.(mp4|mov|webm|mkv|mp3|m4a|flac|wav|png|jpe?g|webp|avif|gif)$/);
-  if (m) return { url, host: h, kind: "file", label: t("{fmt} 文件", { fmt: m[1].toUpperCase() }), note: t("直接下载，暂停后可以继续") };
+  // X 的图片：格式写在参数里，路径没有扩展名（和后端 detect.rs 的 x_image_ext 一样）
+  // 旧的写法把尺寸接在扩展名后面（….jpg:large）
+  const xi = h === "pbs.twimg.com" ? (p.match(/^\/media\/[\w-]+\.(jpe?g|png|webp|avif|gif)(?::\w+)?$/) ?? (/^\/media\/[\w-]+(?::\w+)?$/.test(p) ? (u.searchParams.get("format") ?? "").match(/^(jpe?g|png|webp|avif|gif)$/i) : null)) : null;
+  if (m ?? xi) return { url, host: h, kind: "file", label: t("{fmt} 文件", { fmt: (m ?? xi)![1].toUpperCase() }), note: t("直接下载，暂停后可以继续") };
   return { url, host: h, kind: "page", label: t("网页"), note: t("会找出网页里的视频") };
+}
+
+/** 直播间的链接（和后端 live.rs 的 maybe 一样）：抖音、哔哩哔哩的直播间。抖音的短链、个人主页要联网才知道是哪个直播间，也算（抖音别的都不能订阅） */
+export function isRoom(input: string): boolean {
+  const url = normalizeUrl(input);
+  if (!url) return false;
+  const u = new URL(url);
+  if (u.hostname === "live.douyin.com" || u.hostname === "live.bilibili.com") return /^\/(h5\/|blanc\/)?\d+/.test(u.pathname);
+  return u.hostname === "v.douyin.com" || (/(^|\.)douyin\.com$/.test(u.hostname) && u.pathname.startsWith("/user/"));
 }
 
 /** 一段文字里的链接（抖音、小红书、B 站、快手、微博这些 App 的「分享」复制出来的是「3.85 复制打开抖音，看看【某某的作品】… https://v.douyin.com/abc/ …」）。
@@ -142,8 +156,6 @@ const MORE: [string, string][] = [
   ["reddit.com", "Reddit"],
   ["soundcloud.com", "SoundCloud"],
   ["dailymotion.com", "Dailymotion"],
-  ["threads.net", "Threads"],
-  ["threads.com", "Threads"],
   ["weixin.qq.com", "微信"],
   ["v.qq.com", "腾讯视频"],
   ["iqiyi.com", "爱奇艺"],

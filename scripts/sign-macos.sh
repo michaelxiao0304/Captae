@@ -19,6 +19,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ENT="$ROOT/apps/desktop/src-tauri/entitlements"
 C="$APP/Contents"
 main="$(plutil -extract CFBundleExecutable raw -o - "$C/Info.plist")"
+arch="$(lipo -archs "$C/MacOS/$main")"   # 给哪种芯片的包（在 Apple 芯片的 Mac 上也签 Intel 版，自检靠 Rosetta 跑）
 
 opts=(--force --options runtime --sign "$ID")
 if [[ "$ID" != "-" ]]; then opts+=(--timestamp); fi
@@ -146,7 +147,7 @@ if [[ "$ID" != "-" ]]; then
   try "aria2c" "^aria2 version" "$C/MacOS/aria2c" --version
   # libmpv：编一个小程序（scripts/mpvload.c），和 app 用同一个证书签、开 hardened runtime，由它来加载。库校验、缺符号、缺依赖都在这里露出来
   if [[ -f "$C/Frameworks/libmpv.2.dylib" ]]; then
-    if clang -O1 -o "$home/mpvload" "$(dirname "$0")/mpvload.c" 2>/dev/null && codesign --force --options runtime --timestamp -s "$ID" "$home/mpvload" 2>/dev/null; then
+    if clang -arch "$arch" -O1 -o "$home/mpvload" "$(dirname "$0")/mpvload.c" 2>/dev/null && codesign --force --options runtime --timestamp -s "$ID" "$home/mpvload" 2>/dev/null; then
       try "libmpv 能加载" "^mpv v?[0-9]" "$home/mpvload" "$C/Frameworks/libmpv.2.dylib"
     else
       echo "  ✗ libmpv：验证用的小程序没编出来或没签上（要 Xcode 命令行工具）" >&2

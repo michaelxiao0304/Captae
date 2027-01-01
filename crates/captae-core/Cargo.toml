@@ -72,15 +72,18 @@ yaml-rust2 = "0.13"
 
 
 # 搜画面的 ONNX Runtime 怎么链接（S2 第 12 节第 4 条）：
-# macOS 用 ort 预编译的静态库（编译时从它的 CDN 下，约 30 MB，校验和写在 ort-sys 里；下载走 rustls，不引入 native-tls）
-[target.'cfg(target_os = "macos")'.dependencies]
+# Apple 芯片的 Mac 用 ort 预编译的静态库（编译时从它的 CDN 下，约 30 MB，校验和写在 ort-sys 里；下载走 rustls，不引入 native-tls）
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["download-binaries", "tls-rustls"], optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
 # macos-system-configuration：读不到 scutil 时退回 reqwest 自己读系统代理。只在 macOS 上开（iOS、Android 用不上）
 reqwest = { version = "0.12", default-features = false, features = ["macos-system-configuration"] }
 
+# Intel 芯片的 Mac 也走这一条：ort 没有这个平台的静态库（编译直接失败），微软从 1.24 起也不出它的动态库，所以安装包里不带、搜画面不出现。
 # 别的系统运行时加载微软官方的动态库（vision/runtime.rs 找它在哪）：ort 预编译的静态库要 glibc 2.38，Ubuntu 22.04（2.35）链接不上；
 # Windows 的 System32 里有一个系统自带的旧 onnxruntime.dll，按名字链接会加载到它，按完整路径加载才稳
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(not(all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic"], optional = true }
 
 # 手机上用系统的证书校验（认用户装的证书、企业代理的根证书），MIT OR Apache-2.0。桌面端不编进去，行为不变。

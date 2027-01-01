@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 检查打好的 macOS 安装包（dmg）。只读挂载、看完就卸载；不运行桌面端，不安装，不碰用户的数据。
 #
-#   1. 安装包和 Captae.app 的大小；Info.plist 的标识、版本（和 tauri.conf.json 对照）
+#   1. 安装包和 Captae.app 的大小；Info.plist 的标识、版本（和 tauri.conf.json 对照）；是给哪种芯片的，和文件名对得上
+#      （在 Apple 芯片的 Mac 上也能检查 Intel 版的包，要装着 Rosetta）
 #   2. 附带程序齐不齐：captae、yt-dlp、deno、ffmpeg、ffprobe、aria2c（依赖库都静态链在里面，只动态依赖系统的库），
 #      都跑得出版本（干净的 PATH、临时的 HOME 和 CAPTAE_HOME，用 sandbox-exec 挡住 /opt/homebrew 和 /usr/local，模拟没装 Homebrew 的 Mac），
 #      codesign -v 能过；版本和 fetch-sidecars.sh 写的一致；程序和库的加载路径里没有 Homebrew 的目录；
@@ -94,7 +95,24 @@ want_id="$(conf identifier)"
 want_ver="$(conf version)"
 if [[ -n "$want_id" && "$id" == "$want_id" ]]; then pass "标识 $id"; else fail "标识 ${id}（tauri.conf.json 是 ${want_id:-读不到}）"; fi
 if [[ -n "$want_ver" && "$ver" == "$want_ver" ]]; then pass "版本 ${ver}（构建号 ${build}）"; else fail "版本 ${ver}（tauri.conf.json 是 ${want_ver:-读不到}）"; fi
-pass "主程序 ${exe}"
+# 是给哪种芯片的包：看主程序。别的程序和库都要有这种芯片的代码（第 2 项），dmg 的文件名也要对得上（下载的人靠它挑）
+arch="$(lipo -archs "$C/MacOS/$exe" 2>/dev/null)"
+case "$arch" in
+  arm64) want_suffix=aarch64 ;;
+  x86_64) want_suffix=x64 ;;
+  *) want_suffix="" ;;
+esac
+if [[ -z "$want_suffix" ]]; then
+  fail "看不出主程序 ${exe} 是给哪种芯片的（lipo -archs：${arch:-没有输出}）"
+elif [[ "$(basename "$DMG")" == *"_${want_suffix}.dmg" ]]; then
+  pass "主程序 ${exe}（${arch}，和文件名对得上）"
+else
+  fail "主程序 ${exe} 是 ${arch} 的，文件名却不是 _${want_suffix}.dmg 结尾"
+fi
+if [[ "$arch" == x86_64 && "$(uname -m)" == arm64 ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+  echo "这是 Intel 版的包，附带程序要用 Rosetta 才能在这台电脑上跑：先运行 softwareupdate --install-rosetta" >&2
+  exit 2
+fi
 # Info.plist 写的最低系统要和 fetch-sidecars.sh 的 MACOS_MIN 一样：写低了，老系统上装得上、附带程序却跑不了；写高了，能跑的系统也打不开
 want_minos="$(grep -E '^MACOS_MIN=' "$ROOT/scripts/fetch-sidecars.sh" 2>/dev/null | head -1 | sed -E 's/^MACOS_MIN="?([^"]*)"?.*/\1/')"
 if [[ -n "$want_minos" && "$minos" == "$want_minos" ]]; then pass "最低系统版本 macOS ${minos}"; else fail "最低系统版本 ${minos:-没写}（fetch-sidecars.sh 的 MACOS_MIN 是 ${want_minos:-读不到}；改 tauri.conf.json 的 bundle.macOS.minimumSystemVersion）"; fi
@@ -113,7 +131,7 @@ run() { ${nobrew[@]+"${nobrew[@]}"} env -i PATH=/usr/bin:/bin HOME="$SANDBOX" CA
 want_of() { grep -E "^$1=" "$ROOT/scripts/fetch-sidecars.sh" 2>/dev/null | head -1 | sed -E 's/^[A-Z0-9_]+="?([^"]*)"?.*/\1/'; }
 want_ytdlp="$(want_of YTDLP_VER)"
 want_deno="$(want_of DENO_VER)"
-want_ffmpeg="$(want_of FFMPEG_BASE | sed -E 's/.*_([0-9.]+)$/\1/')"
+want_ffmpeg="$(want_of FFMPEG_VER)"
 want_aria2="$(want_of ARIA2_VER)"
 want_openssl="$(want_of OPENSSL_VER)"
 macos_min="$(want_of MACOS_MIN)"
@@ -155,10 +173,12 @@ machdirs=("$C/MacOS" "$C/Resources")
 [[ -d "$C/Frameworks" ]] && machdirs+=("$C/Frameworks")
 # 程序和库的加载路径里不能有 Homebrew 的目录（别人的 Mac 上没有）
 brewrefs=""
+noarch=""
 nmach=0
 while IFS= read -r -d '' f; do
   [[ "$(file -b "$f")" == *Mach-O* ]] || continue
   nmach=$((nmach + 1))
+  [[ " $(lipo -archs "$f" 2>/dev/null) " == *" $arch "* ]] || noarch="$noarch ${f#"$C"/}"
   refs="$(otool -L "$f" 2>/dev/null)"
   if grep -q -E '^[[:space:]]+/(opt/homebrew|usr/local)/' <<<"$refs"; then brewrefs="$brewrefs ${f#"$C"/}"; fi
 done < <(find "${machdirs[@]}" -type f -print0)
@@ -167,10 +187,15 @@ if [[ -z "$brewrefs" ]]; then
 else
   fail "这些的加载路径里有 Homebrew 的目录（别人的 Mac 上加载不了）：$(cut -c 1-300 <<<"$brewrefs")"
 fi
-# 每个程序和库要求的系统（arm64 那份的 minos；老的 LC_VERSION_MIN_MACOSX 也认）都不能高于 MACOS_MIN：
+if [[ -z "$noarch" ]]; then
+  pass "${nmach} 个程序和库都有 ${arch} 的代码"
+else
+  fail "这些没有 ${arch} 的代码（这种芯片上跑不了、加载不了）：$(cut -c 1-300 <<<"$noarch")"
+fi
+# 每个程序和库要求的系统（主程序那种芯片那份的 minos；老的 LC_VERSION_MIN_MACOSX 也认）都不能高于 MACOS_MIN：
 # Homebrew 的东西按打包那台电脑的系统版本编，混进来的话只有新系统能用（issue #3）。主程序也算在里面
 # 不接 head：pipefail 下 awk 被 head 提前关掉管道会算失败，set -e 时整个脚本悄悄退出
-minos_of() { vtool -arch arm64 -show-build "$1" 2>/dev/null | awk '$1 == "cmd" {c = $2} m == "" && ((c == "LC_BUILD_VERSION" && $1 == "minos") || (c == "LC_VERSION_MIN_MACOSX" && $1 == "version")) {m = $2} END {print m}' || true; }
+minos_of() { vtool -arch "$arch" -show-build "$1" 2>/dev/null | awk '$1 == "cmd" {c = $2} m == "" && ((c == "LC_BUILD_VERSION" && $1 == "minos") || (c == "LC_VERSION_MIN_MACOSX" && $1 == "version")) {m = $2} END {print m}' || true; }
 newer() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0) } exit 1 }'; }
 if [[ -z "$macos_min" ]]; then
   fail "读不到 scripts/fetch-sidecars.sh 里的 MACOS_MIN"
@@ -209,7 +234,7 @@ else
   else
     fail "libmpv 动态依赖了系统以外的库：$(tr '\n' ' ' <<<"$deps" | cut -c 1-300)"
   fi
-  if clang -O1 -o "$SANDBOX/mpvload" "$ROOT/scripts/mpvload.c" 2>/dev/null && { codesign --force -s - "$SANDBOX/mpvload" 2>/dev/null || true; }; then
+  if clang -arch "$arch" -O1 -o "$SANDBOX/mpvload" "$ROOT/scripts/mpvload.c" 2>/dev/null && { codesign --force -s - "$SANDBOX/mpvload" 2>/dev/null || true; }; then
     v="$(run "$SANDBOX/mpvload" "$mpvlib")"
     want_mpv="$(want_of MPV_VER)"
     if [[ "$v" == "mpv v${want_mpv}"* || "$v" == "mpv ${want_mpv}"* ]]; then pass "libmpv 能加载：${v}"; else fail "libmpv 加载不了，或者版本不是 fetch-sidecars.sh 写的 ${want_mpv}：${v:-没有输出}"; fi

@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <title>Captae</title>
+    <!-- 外观还没定下来的那一瞬（lib/theme.ts 执行之前）：系统是深色就先铺深色，不闪一下白 -->
+    <style>@media (prefers-color-scheme:dark){html:not([data-theme]),html:not([data-theme]) body{background:#1c1c1e}}</style>
     <script type="module" crossorigin src="./assets/ai.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/parts.js">
     <link rel="modulepreload" crossorigin href="./assets/button.js">

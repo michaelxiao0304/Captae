@@ -30,6 +30,7 @@ Captae 用子进程调用它，每一步一个进程，逐行输出 JSON：
 import argparse
 import json
 import os
+import platform
 import sys
 import time
 import unicodedata
@@ -581,6 +582,9 @@ def cmd_plan(a):
 def torch_device(want):
     import torch
     if want in ("auto", "mps"):
+        # Intel 芯片的 Mac：torch 停在 2.2.2，它的 MPS 不认 bfloat16（精确对齐的模型要用），带独立显卡时又会说 MPS 能用，所以只用 CPU
+        if sys.platform == "darwin" and platform.machine() == "x86_64":
+            return "cpu"
         if getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
             return "mps"
         return "cpu"

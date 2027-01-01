@@ -7,7 +7,7 @@
 //! | [`manifest`] | 模型从哪下：清单、下载、核对、断点续传、取消 | 不要 |
 //! | [`external`] | 下完以后把模型改存成外部数据格式 | 不要 |
 //! | `model` | 图、文两个塔（ONNX Runtime）、图片预处理、分词 | **要** |
-//! | `runtime` | Linux / Windows 上 ONNX Runtime 的动态库在哪 | 要 |
+//! | `runtime` | Linux / Windows / Intel 芯片的 Mac 上 ONNX Runtime 的动态库在哪 | 要 |
 //! | [`frames`] | 一条视频看哪几帧（镜头、每 30 秒补一帧、上限）、怎么截 | 不要 |
 //! | [`quant`] | 向量量化成 int8（一帧 772 字节） | 不要 |
 //! | [`store`] | 素材库里的表：向量、每条素材看过没有、开关 | 不要 |
@@ -15,7 +15,7 @@
 //! | [`search`] | 查询：减语言平均向量、打分、两道门、按素材分组 | 不要 |
 //! | [`selfcheck`] | 模型自检：下好以后拿固定输入算一遍和参考向量比，算不对就不用它 | 不要（算的那一步要） |
 //!
-//! **精度按平台选**（[`Precision`]）：macOS 用 int8，Linux、Windows 用 fp16。2026-12-03 在四台机器上量过：int8 的模型只在 macOS 上算得对，
+//! **精度按平台选**（[`Precision`]）：Apple 芯片的 Mac 用 int8，Linux、Windows、Intel 芯片的 Mac 用 fp16。2026-12-03 在四台机器上量过：int8 的模型只在 Apple 芯片的 Mac 上算得对，
 //! 别的平台上图片向量和 fp32 的余弦只有 0.65–0.91，建出来的索引搜不出东西；fp16 在各平台上都对（`docs/DESIGN.md` 6.3 有表）。
 //!
 //! 不开 `vision` 特性（手机端、`default-features = false` 的 `captae-api`）时照样编：状态里 `available` 是假的，搜不出画面，别的不受影响。
@@ -56,7 +56,7 @@ pub const PRECISION_ENV: &str = "CAPTAE_VISION_PRECISION";
 /// 模型用哪种精度。两种各有自己的一组模型文件（`manifest.json`）、平均向量（`data/mean_*_<精度>.f32`）和素材库里记的名字，互不通用
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Precision {
-    /// 量化成 8 位整数的：小（共 412 MB）、快。只在 macOS 上算得对
+    /// 量化成 8 位整数的：小（共 412 MB）、快。只在 Apple 芯片的 Mac 上算得对
     Int8,
     /// 半精度浮点的：共 785 MB，在各平台上算出来和 fp32 一样（余弦 0.9996 以上）
     Fp16,
@@ -65,10 +65,11 @@ pub enum Precision {
 impl Precision {
     pub const ALL: [Precision; 2] = [Precision::Int8, Precision::Fp16];
 
-    /// 这个平台正式用哪种：macOS 用 int8（S2 和第 2 阶段 C 的命中率都是在它上面量的），别的用 fp16。
+    /// 这个平台正式用哪种：Apple 芯片的 Mac 用 int8（S2 和第 2 阶段 C 的命中率都是在它上面量的），别的用 fp16。
+    /// Intel 芯片的 Mac 上没量过，x86_64 的 Linux、Windows 上 int8 都不对，所以也用 fp16（要自己放运行库才用得上，见 `model::runtime_available`）。
     /// 为什么不都用 fp16：大一倍，在 CPU 上还慢两成、内存多；为什么 Linux、Windows 不用 fp32：下载 1.5 GB，只快一成
     pub const fn platform() -> Precision {
-        if cfg!(target_os = "macos") {
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             Precision::Int8
         } else {
             Precision::Fp16
@@ -275,7 +276,7 @@ fn manifest_now(core: &Core) -> Manifest {
     Manifest::builtin()
 }
 
-/// ONNX Runtime 的动态库另外去哪找（Linux、Windows）：附带程序的目录、模型目录的 runtime/
+/// ONNX Runtime 的动态库另外去哪找（Apple 芯片的 Mac 以外）：附带程序的目录、模型目录的 runtime/
 #[cfg(feature = "vision")]
 fn lib_dirs(core: &Core) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = core.toolbox().sidecar_dir.into_iter().collect();

@@ -38,7 +38,7 @@ export function useExtStatus(): [ExtStatus | null, () => void, (s: ExtStatus) =>
   return [st, load, setSt];
 }
 
-/** 插件文件夹（安装包里的 Resources/extension）；找不到是空字符串，还没问到是 null */
+/** 插件文件夹（安装包里的那份，macOS 是拷到「影片 › Captae › Captae Extension」的，见 ext_cmds.rs 的 copy_target）；找不到是空字符串，还没问到是 null */
 export function useExtPath(): string | null {
   const [p, setP] = useState<string | null>(null);
   useEffect(() => {

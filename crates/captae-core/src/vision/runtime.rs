@@ -1,4 +1,5 @@
-//! ONNX Runtime 的动态库在哪（只有 Linux、Windows 用得上：macOS 是静态链接进来的，见 Cargo.toml）。
+//! ONNX Runtime 的动态库在哪（Apple 芯片的 Mac 用不上：是静态链接进来的，见 Cargo.toml）。
+//! Intel 芯片的 Mac 没有现成的库可带，安装包里没有；自己编一份 1.31 以上的 `libonnxruntime.dylib` 放到下面几处之一就能用。
 //!
 //! 为什么运行时加载（`work/1.0/spikes/s2/RESULT.md` 第 12 节第 4 条）：`ort` 预编译的静态库要 glibc 2.38，Linux 的安装包是在
 //! Ubuntu 22.04（2.35）上打的，链接不上；微软官方的动态库（manylinux，glibc 2.28 起）能用。Windows 的 System32 里有一个系统自带的
@@ -17,7 +18,8 @@ fn is_lib(name: &str) -> bool {
     if cfg!(windows) {
         name.eq_ignore_ascii_case("onnxruntime.dll")
     } else if cfg!(target_os = "macos") {
-        name.starts_with("libonnxruntime") && name.ends_with(".dylib")
+        // libonnxruntime.dylib、libonnxruntime.1.32.0.dylib；旁边的 libonnxruntime_providers_shared.dylib 不是
+        name.starts_with("libonnxruntime.") && name.ends_with(".dylib")
     } else {
         // libonnxruntime.so、libonnxruntime.so.1、libonnxruntime.so.1.32.0
         name == "libonnxruntime.so" || name.starts_with("libonnxruntime.so.")
@@ -64,6 +66,6 @@ mod tests {
         }
         let got = in_dir(dir.path()).unwrap();
         assert_eq!(got.file_name().unwrap().to_str().unwrap(), *names.last().unwrap());
-        assert!(is_lib(names[0]) && !is_lib("libonnxruntime_providers_shared.so") && !is_lib("onnxruntime.pdb"));
+        assert!(is_lib(names[0]) && !is_lib("libonnxruntime_providers_shared.so") && !is_lib("libonnxruntime_providers_shared.dylib") && !is_lib("onnxruntime.pdb"));
     }
 }

@@ -377,6 +377,15 @@ static void cap_pin(CapVideoView *v) {
     }
 }
 
+/// 在主线程调用。钉着、窗口底色换成了黑的时候换外观：只改记着的那个，出全屏时换回来的就是新的。
+/// 返回 1 = 记下了，0 = 没钉着，调用方照常改窗口的底色
+int cap_player_set_saved_bg(void *view, double r, double g, double b) {
+    CapVideoView *v = (__bridge CapVideoView *)view;
+    if (!v.savedBg) return 0;
+    v.savedBg = [NSColor colorWithSRGBRed:r green:g blue:b alpha:1];
+    return 1;
+}
+
 /// 网页给的是视口左上角为原点的坐标；AppKit 的视图默认左下角为原点。
 /// 还要加上标题栏那一段：tao 建的窗口不管标题栏什么样式都是 fullSizeContentView，标题栏是普通样式时 WebKit 自己把网页内容往下让出标题栏的高度，
 /// 网页的 y=0 不在视图顶边（Captae 主窗口是 Overlay 样式，这一段是 0）。用「视图高度 − 网页的 innerHeight」算，不用 safeAreaInsets（两种样式下它都是 32）

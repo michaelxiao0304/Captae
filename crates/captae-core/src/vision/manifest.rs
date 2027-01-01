@@ -6,7 +6,7 @@
 //! （现成的转换版仓库页没写许可、没有转换记录，见 `work/1.0/spikes/s2/RESULT.md` 第 1 节），到时候只改 `manifest.json`。
 //!
 //! **两种精度各一组文件**（`sets`：int8 一组、fp16 一组，分词器两组里都有、是同一个文件），程序按 [`Precision`] 选一组
-//! （macOS 用 int8，Linux、Windows 用 fp16，见 [`super::Precision::platform`]）；选出来的那一组就是 [`Manifest`]。
+//! （Apple 芯片的 Mac 用 int8，别的用 fp16，见 [`super::Precision::platform`]）；选出来的那一组就是 [`Manifest`]。
 //!
 //! 另外可以用环境变量 `CAPTAE_VISION_MANIFEST` 指到另一份清单（本机文件或 http(s) 地址）：测试用本机假服务，以后自己托管也用得上。
 //! 它可以和编进程序的一样带几组（`sets`），也可以只有一组（`model` + `files`）。没有现在这种精度的那一组时不用它（平均向量、分数下限都和型号、精度绑定）。
@@ -512,7 +512,7 @@ mod tests {
     /// 这个平台正式用哪种精度；环境变量里的名字怎么认
     #[test]
     fn precision_follows_the_platform() {
-        assert_eq!(Precision::platform(), if cfg!(target_os = "macos") { Precision::Int8 } else { Precision::Fp16 });
+        assert_eq!(Precision::platform(), if cfg!(all(target_os = "macos", target_arch = "aarch64")) { Precision::Int8 } else { Precision::Fp16 });
         assert_eq!((Precision::parse("int8"), Precision::parse(" FP16 "), Precision::parse("fp32"), Precision::parse("")), (Some(Precision::Int8), Some(Precision::Fp16), None, None));
     }
 

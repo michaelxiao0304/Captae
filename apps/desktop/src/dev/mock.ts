@@ -20,6 +20,7 @@
 //   &tour         官网「桌面」演示用（src/site/desk.tsx）：下载快 10 倍（312 MB 约 5 秒）、读取 1.4 秒；YouTube 链接读到以后让人挑清晰度；
 //                 官网用 postMessage({ captaeDemo: "clipboard", url }) 告诉它「刚复制了链接」，它照真后端那样弹出剪贴板提示
 //   &lang=en      界面换成这种语言（en、zh-TW、ja、ko、de、es、fr），演示数据也跟着换（mock-i18n.ts；不带就是中文，截图照旧）
+//   &theme=dark    深色外观（system 跟随系统）；不带一律浅色，官网里嵌的演示和截图不受看的人的系统影响
 //   #/login-bar    登录窗口里的工具条（&bar=verify 人机验证、&bar=insecure 没加密的网页、&bar=other 没有登录规则的网站、
 //                  &bar=browser 在浏览器里登录中、&bar=browser-other 没有登录规则的网站在浏览器里登录中、&bar=noext 浏览器里的插件没连上）
 // 带 &still 时先清掉界面偏好（localStorage 里 captae3: 开头的），每张截图都从同一个状态开始。
@@ -108,12 +109,19 @@ const SETTINGS: Settings = {
   llmVision: q.has("llm") ? "yes" : "",
   aiAutoCategorize: true,
   aiSendCovers: true,
+  skipSponsors: false,
+  sponsorKinds: ["sponsor"],
   ytdlpPath: "",
   ffmpegPath: "",
   aria2Path: "",
   pythonPath: "",
   ytdlpUseAria2: false,
   saveDir: "",
+  // &name={author}/{title}：自定义了文件名（截图用）
+  nameTemplate: q.get("name") ?? "",
+  embedInfo: true,
+  // &askdir：开着「每次下载都问我存到哪」
+  askDir: q.has("askdir"),
   browser: "chrome",
   jsRuntimePath: "",
   autoUpdate: true,
@@ -242,7 +250,7 @@ function demoJobs0(): Job[] {
     }),
     job({
       id: 23,
-      title: "Sintel · 完整版短片",
+      title: q.get("bili") === "parts" ? "【零基础学剪辑】三十天学会视频剪辑 从入门到独立做完一条片子 全套课程完整版 2026 新版 p02 第一单元 02 认识时间轴" : "Sintel · 完整版短片",
       url: q.get("bili") === "parts" ? "https://www.bilibili.com/video/BV1qJ411m7Sg?p=2" : "https://www.bilibili.com/video/BV1qJ411m7Sg",
       playlist: q.get("bili") === "parts" ? { id: "BV1qJ411m7Sg", url: "https://www.bilibili.com/video/BV1qJ411m7Sg", count: 5, index: 2 } : undefined,
       plat: "bilibili",
@@ -650,6 +658,8 @@ export function createMock() {
       ...SETTINGS,
       cookiesFromBrowser: q.get("browser") ?? "",
       language: q.get("lang") ?? "",
+      // &theme=dark / system：不带就是浅色（lib/theme.ts 的 mockTheme）
+      theme: q.get("theme") === "system" ? "" : q.get("theme") === "dark" ? "dark" : "light",
       // &proxy=socks：手动填了一个带用户名密码的 socks 代理（设置 › 代理多一句说明）
       ...(q.get("proxy") === "socks" ? { proxyMode: "manual" as const, proxyUrl: "socks5://sol:secret@127.0.0.1:1080" } : {}),
     },
@@ -762,6 +772,8 @@ export function createMock() {
     j.speed = 6;
   }
 
+  /** 要去掉赞助片段的任务（只有 YouTube，下完写去掉了多少） */
+  const skipping = new Set<number>();
   function finish(j: Job) {
     j.state = "done";
     j.phase = "done";
@@ -770,6 +782,10 @@ export function createMock() {
     j.doneAt = Date.now();
     j.assetId = ++state.libraryCount;
     j.path = `/Users/demo/Movies/Captae/${j.title}.mp4`;
+    if (skipping.delete(j.id)) {
+      j.sponsor = { n: 1, secs: 92 };
+      log(j, "去掉了 1 处赞助片段，一共 1:32");
+    }
     log(j, "已放进素材库");
     send(j);
     emit({ type: "finished", id: j.id, title: j.title, path: j.path, asset_id: j.assetId });
@@ -920,10 +936,15 @@ export function createMock() {
         audio: !!req.audio_only,
         pri: manual ? Math.min(0, ...pris) - 1 : Math.max(0, ...pris) + 1,
       });
+      if (state.settings.askDir && manual) {
+        j.state = "pause";
+        j.askDir = true;
+      }
       if (j.state === "run") {
         probeStart.set(id, Date.now());
         log(j, "正在读取视频信息");
       }
+      if ((req.skip_sponsors ?? state.settings.skipSponsors) && !sec && SITE_OF(req.url) === "youtube") skipping.add(id);
       state.jobs.set(id, j);
       send(j);
       return copy(j);
@@ -1148,6 +1169,19 @@ export function createMock() {
       return { model: state.settings.whisperModel };
     },
     save_dir_label: () => state.settings.saveDir || "影片 › Captae",
+    // 演示里不弹选文件夹的窗口，当成选好了
+    choose_job_dir: ({ id }) => {
+      const j = find(id);
+      j.outDir = "/Users/demo/Movies/课程";
+      if (j.askDir) {
+        delete j.askDir;
+        j.state = "run";
+        probeStart.set(id, Date.now());
+        log(j, `保存位置：${j.outDir}`);
+        send(j);
+      } else core.job_action({ id, action: "retry" }, ctx);
+      return true;
+    },
     choose_save_dir: () => {
       state.settings.saveDir = "/Users/demo/Movies/Captae 素材";
       emit({ type: "settings", settings: { ...state.settings } });
@@ -1156,6 +1190,24 @@ export function createMock() {
     // 演示：?share 时剪贴板里是抖音「分享」复制出来的一段文字（输入框只取里面的链接）
     read_clipboard: () =>
       q.has("share") ? "3.85 复制打开抖音，看看【Blender 基金会的作品】大兔子和三只松鼠 # 开放电影 https://v.douyin.com/iRNBho6u/ 07/18 a@B.gO kcN:/ " : "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+    // 选清晰度和格式：2026-12-30 从 YouTube 读到的真格式表。?probefail 演示读不出来
+    probe_link: async () => {
+      await new Promise((r) => setTimeout(r, STILL ? 0 : 900));
+      if (q.has("probefail")) throw "读取视频信息太久了，网络可能不稳定";
+      const S = (id: string, label: string, fmt: string, codec: string, kbps: number, mb: number) => ({ id, label, height: parseInt(label, 10), fmt, codec, kbps, bytes: mb * 1e6 });
+      return {
+        title: "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film",
+        audio: 10_271_496,
+        streams: [
+          S("401", "2160p60", "MP4", "AV1", 8974, 711.8), S("315", "2160p60", "WebM", "VP9", 18647, 1479.1),
+          S("400", "1440p60", "MP4", "AV1", 4240, 336.3), S("308", "1440p60", "WebM", "VP9", 6708, 532.1),
+          S("299", "1080p60", "MP4", "H.264", 3687, 292.5), S("399", "1080p60", "MP4", "AV1", 1843, 146.2), S("303", "1080p60", "WebM", "VP9", 3418, 271.1),
+          S("298", "720p60", "MP4", "H.264", 2146, 170.3), S("398", "720p60", "MP4", "AV1", 1007, 79.9), S("302", "720p60", "WebM", "VP9", 1747, 138.6),
+          S("135", "480p", "MP4", "H.264", 535, 42.4), S("397", "480p", "MP4", "AV1", 463, 36.7), S("244", "480p", "WebM", "VP9", 646, 51.2),
+          S("134", "360p", "MP4", "H.264", 380, 30.1), S("396", "360p", "MP4", "AV1", 323, 25.7), S("243", "360p", "WebM", "VP9", 451, 35.8),
+        ],
+      };
+    },
     // 素材库里有没有这个链接（演示：Big Buck Bunny 那条下过了）
     library_find_url: ({ url }) => (String(url).includes("aqz-KE-bpKQ") ? { id: 128, title: "Big Buck Bunny · 60fps 4K" } : null),
     // 页面开始听事件以后问一次（真后端：复制后 1 分钟内把 Captae 拿到前面才问）。演示带 ?clip 时当作刚复制过，问一次
@@ -1183,7 +1235,15 @@ export function createMock() {
     site_snapshot: ({ id }) => (Number(id) === 130 && !q.has("nosnap") ? "/Users/demo/Documents/Captae/Durian Open Movie 2026-11-25/snapshots/p01.html" : null),
     site_open_project: () => "http://127.0.0.1:50000/__captae/enter?t=0&to=%2F__captae%2Fproject%2F",
     js_log: () => undefined,
-    window_ctl: () => undefined,
+    // 演示：点关闭就出「留在后台还是退出」那个弹窗（&notray：Linux 桌面没有托盘时的说法）
+    window_ctl: ({ action }) => {
+      if (action === "close" && !state.settings.onClose) emit({ type: "close_ask", tray: !q.has("notray") });
+    },
+    close_choice: ({ choice, remember }) => {
+      if (choice === "cancel" || !remember) return;
+      state.settings = { ...state.settings, onClose: String(choice) };
+      emit({ type: "settings", settings: { ...state.settings } });
+    },
   };
 
   const tables = [core, libraryHandlers, categoryHandlers, agentHandlers, extensionHandlers, remoteHandlers, updateHandlers, subsHandlers];

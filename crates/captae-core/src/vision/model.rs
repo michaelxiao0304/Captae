@@ -1,5 +1,5 @@
 //! 图文向量模型：SigLIP 2 base（patch16，224），图、文两个塔的 ONNX，用 ONNX Runtime（`ort`）在 CPU 上算。只在开了 `vision` 特性时编。
-//! 精度按平台选（[`super::Precision`]）：macOS 是 int8 的，Linux、Windows 是 fp16 的；这里不关心是哪种，给什么文件就加载什么。
+//! 精度按平台选（[`super::Precision`]）：Apple 芯片的 Mac 是 int8 的，别的是 fp16 的；这里不关心是哪种，给什么文件就加载什么。
 //!
 //! 怎么配都出自 `work/1.0/spikes/s2/RESULT.md`（第 2、3、12、13 节），每一条都是量出来的：
 //! - **明确要 CPU**（`with_auto_device(PreferCPU)`）：`ort` 这一版建会话时默认「自动选设备 = 最省电」，在 Mac 上会悄悄用默认参数的 CoreML，
@@ -50,14 +50,14 @@ fn env(lib_dirs: &[PathBuf]) -> Result<&'static ort::environment::Environment> {
     ENV.get_or_init(|| build_env(lib_dirs).map_err(|e| format!("{e:#}"))).as_ref().map_err(|e| anyhow!("{e}"))
 }
 
-/// macOS：运行库是静态链接进来的
-#[cfg(target_os = "macos")]
+/// Apple 芯片的 Mac：运行库是静态链接进来的
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn build_env(_lib_dirs: &[PathBuf]) -> Result<ort::environment::Environment> {
     Ok(ort::init().with_name("captae").with_telemetry(false).build()?)
 }
 
-/// 别的系统：运行时加载官方的动态库（在哪找见 [`super::runtime`]）
-#[cfg(not(target_os = "macos"))]
+/// 别的（含 Intel 芯片的 Mac）：运行时加载动态库（在哪找见 [`super::runtime`]）
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 fn build_env(lib_dirs: &[PathBuf]) -> Result<ort::environment::Environment> {
     let lib = super::runtime::find(lib_dirs).ok_or_else(|| anyhow!(crate::tr!("没有找到 ONNX Runtime 的库，搜画面用不了。重新安装 Captae 可以修好")))?;
     tracing::info!("ONNX Runtime：{}", lib.display());
@@ -72,7 +72,7 @@ fn build_env(lib_dirs: &[PathBuf]) -> Result<ort::environment::Environment> {
 /// 运行库加载不了时给人看的话。Windows 上 onnxruntime.dll 依赖微软的 VC++ 运行库，Windows Server、精简过的系统上常常没有，
 /// 加载时只报一句「LoadLibraryExW failed」（2026-12-18 Devin 的 Windows Server 2022 实测）：缺这几个 DLL 时直接说去装运行库、装好重开
 /// （运行库在这个进程里只加载一次，装好以后要重新打开 Captae）。语音识别那边同样的情况见 `whisper_setup::whisper_failure`
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(not(all(target_os = "macos", target_arch = "aarch64")), test))]
 pub(crate) fn load_failure(raw: &str, vc_missing: bool) -> String {
     if vc_missing {
         return crate::tr!("这台电脑缺少微软的 Visual C++ 运行库。装上以后重新打开 Captae 再试：{url}", url = crate::whisper_setup::VC_REDIST_URL);
@@ -81,7 +81,7 @@ pub(crate) fn load_failure(raw: &str, vc_missing: bool) -> String {
 }
 
 /// Windows：微软 VC++ 运行库（x64）那几个 DLL 在不在系统目录里
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 fn vc_runtime_missing() -> bool {
     let sys = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32");
     ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"].iter().any(|n| !sys.join(n).is_file())
@@ -93,21 +93,22 @@ pub fn runtime_error() -> Option<String> {
     ENV.get().and_then(|r| r.as_ref().err().cloned())
 }
 
-/// 这台电脑上有没有算向量的运行库：macOS 一直有；别的系统看库文件在不在。
+/// 这台电脑上有没有算向量的运行库：Apple 芯片的 Mac 一直有；别的看库文件在不在。
+/// Intel 芯片的 Mac：官方从 1.24 起不出这个平台的库，安装包里不带，所以平常是「没有」，界面和 MCP 上都不出现搜画面（`docs/DESIGN.md` 6.3）。
 /// 文件在、加载失败（Windows 缺 VC++ 运行库）也算有：设置和素材库照样出「搜画面」，写明为什么用不了（[`super::ModelStatus::unusable`]）。
 /// 原来加载失败就算没有，整组藏起来，用的人看不到任何说明（2026-12-18 Devin 的 Windows 实测）
 pub fn runtime_available(lib_dirs: &[PathBuf]) -> bool {
-    if cfg!(target_os = "macos") {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         return true;
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     {
         if matches!(ENV.get(), Some(Ok(_))) {
             return true;
         }
         super::runtime::find(lib_dirs).is_some()
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         let _ = lib_dirs;
         true
@@ -337,7 +338,7 @@ pub(crate) mod testkit {
         Files { image: hub.join(format!("onnx/vision_model_{}.onnx", p.name())), text: hub.join(format!("onnx/text_model_{}.onnx", p.name())), tokenizer: hub.join("tokenizer.json") }
     }
 
-    /// int8 的（macOS 正式用的精度）
+    /// int8 的（Apple 芯片的 Mac 正式用的精度）
     pub fn int8(models: &Path) -> Files {
         of(models, Precision::Int8)
     }
@@ -382,10 +383,10 @@ pub(crate) mod testkit {
 /// | | 哪里执行 |
 /// |---|---|
 /// | 分词、fp32 对 Python、fp16 的各条（对 Python、平均向量、改存外部数据） | 所有平台 |
-/// | int8 的「和 Python 接近」「平均向量」 | **只在 macOS**：int8 只在 macOS 上算得对（2026-12-03 量的，见 `docs/DESIGN.md` 6.3），别的平台上这两条本来就过不了，不编进去 |
+/// | int8 的「和 Python 接近」「平均向量」 | **只在 Apple 芯片的 Mac**：int8 只在它上面算得对（2026-12-03 量的，见 `docs/DESIGN.md` 6.3），别的平台上这两条本来就过不了，不编进去 |
 /// | int8 改存外部数据前后一位不差 | 所有平台（算得对不对是另一回事，改存前后要一样） |
 ///
-/// int8 在别的平台上「算不对」这件事本身由模型自检的测试看着（`selfcheck.rs` 的 `int8_fails_the_self_check_off_macos`）。
+/// int8 在别的平台上「算不对」这件事本身由模型自检的测试看着（`selfcheck.rs` 的 `int8_fails_the_self_check_off_apple_silicon`）。
 #[cfg(test)]
 mod tests {
     use super::testkit::*;
@@ -489,9 +490,9 @@ mod tests {
         assert_eq!(e.loaded(), (false, false));
     }
 
-    /// macOS 正式用的 int8：S2 第 3 节量的是文字最小 0.9926、图片 0.981–0.988（base-256 的数；int8 的图片塔本来就到不了 0.99，命中率没受影响）。
-    /// 只在 macOS 上有这条：别的平台上 int8 算不对（图片 0.65–0.91），那里不用它
-    #[cfg(target_os = "macos")]
+    /// Apple 芯片的 Mac 正式用的 int8：S2 第 3 节量的是文字最小 0.9926、图片 0.981–0.988（base-256 的数；int8 的图片塔本来就到不了 0.99，命中率没受影响）。
+    /// 只在 Apple 芯片的 Mac 上有这条：别的平台上 int8 算不对（图片 0.65–0.91），那里不用它
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[test]
     fn int8_embeddings_stay_close_to_python() {
         let Some(m) = s2_models("int8_embeddings_stay_close_to_python") else { return };
@@ -537,8 +538,8 @@ mod tests {
         mean_vectors_match(Precision::Fp16, &m);
     }
 
-    /// 只在 macOS 上有这条（别的平台上 int8 的文字塔也偏：对 fp32 的余弦 0.955–0.988）
-    #[cfg(target_os = "macos")]
+    /// 只在 Apple 芯片的 Mac 上有这条（别的平台上 int8 的文字塔也偏：对 fp32 的余弦 0.955–0.988）
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[test]
     fn mean_vectors_match_the_bank_int8() {
         let Some(m) = s2_models("mean_vectors_match_the_bank_int8") else { return };

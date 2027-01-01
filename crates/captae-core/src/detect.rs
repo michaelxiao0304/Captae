@@ -37,6 +37,8 @@ const PLAT: &[(&str, &str, Option<&str>)] = &[
     ("x.com", "X", Some("x")),
     ("twitter.com", "X", Some("x")),
     ("instagram.com", "Instagram", Some("instagram")),
+    ("threads.com", "Threads", Some("threads")),
+    ("threads.net", "Threads", Some("threads")),
     ("vimeo.com", "Vimeo", None),
 ];
 
@@ -61,6 +63,7 @@ const AUDIO_RARE: &[&str] = &["m4b", "mka", "amr", "ac3", "eac3", "dts", "ape", 
 /// - B 站带语言前缀的地址：`bilibili.com/zh-Hans/video/BV…` → `bilibili.com/video/BV…`（海外打开会跳到这种，yt-dlp 不认，
 ///   读取只拿到标题、没有清晰度）。规则和插件 `extension/lib/sniff.js` 的 `canonicalPage` 一样
 /// - Dropbox 文件分享页：`?dl=0` → `?dl=1`（官方的直接下载参数），不然下到的是网页
+/// - X 的图片 `pbs.twimg.com/media/<编号>?format=jpg&name=small` → `name=orig`（原图，见 `x_original`）
 /// - Wikimedia Commons 文件页 `wiki/File:x.webm` → `wiki/Special:FilePath/x.webm`（直接给文件），不然下到的是网页
 pub fn canonical(input: &str) -> String {
     let mut cur = input.trim().to_string();
@@ -105,6 +108,10 @@ pub fn canonical(input: &str) -> String {
         if u.set_host(Some("www.xiaohongshu.com")).is_ok() {
             return u.to_string();
         }
+    } else if host == "pbs.twimg.com" {
+        if let Some(t) = x_original(&u) {
+            return t;
+        }
     } else if host == "commons.wikimedia.org" || host == "commons.m.wikimedia.org" {
         if let Some(name) = u.path().strip_prefix("/wiki/File:") {
             let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
@@ -114,6 +121,39 @@ pub fn canonical(input: &str) -> String {
         }
     }
     cur
+}
+
+/// X 帖子里的图片（`pbs.twimg.com/media/…`）是哪种格式，不是这种地址时 None。
+/// 网页上的地址是 `/media/<编号>?format=jpg&name=small`，格式写在参数里；老写法是 `/media/<编号>.jpg`（后面可能带 `:large`）。
+fn x_image_ext(u: &Url) -> Option<String> {
+    if u.host_str() != Some("pbs.twimg.com") {
+        return None;
+    }
+    let id = u.path().strip_prefix("/media/").filter(|p| !p.is_empty() && !p.contains('/'))?;
+    let file = id.split_once(':').map_or(id, |(f, _)| f);
+    let ext = match file.rsplit_once('.') {
+        Some((stem, e)) if !stem.is_empty() => e.to_string(),
+        Some(_) => return None,
+        None => u.query_pairs().find(|(k, _)| k == "format").map(|(_, v)| v.to_string())?,
+    };
+    Some(ext.to_ascii_lowercase()).filter(|e| IMAGE.contains(&e.as_str()))
+}
+
+/// X 的图片换成原图（`name=orig`），不用换时 None。
+/// 原图只有上传时的那种格式（jpg、png）：X 转出来的 webp 要不到 `name=orig`（404，2026-12-28 实测），照旧下网页上的那一档。
+fn x_original(u: &Url) -> Option<String> {
+    let ext = x_image_ext(u).filter(|e| matches!(e.as_str(), "jpg" | "png"))?;
+    let path = u.path().split_once(':').map_or(u.path(), |(p, _)| p).to_string();
+    let mut out = u.clone();
+    out.set_path(&path);
+    let mut q = out.query_pairs_mut();
+    q.clear();
+    if !path.contains('.') {
+        q.append_pair("format", &ext);
+    }
+    q.append_pair("name", "orig");
+    drop(q);
+    Some(out.to_string())
 }
 
 /// 拆一层跳转包装，拆不出来时 None。
@@ -299,7 +339,8 @@ pub fn detect(input: &str) -> Option<Detected> {
     if path.ends_with(".m3u8") {
         return Some(Detected { label: "在线视频".into(), plat: None, eng: Engine::Hls, host, kind: Kind::Hls, ext: Some("m3u8".into()) });
     }
-    let ext = path.rsplit_once('.').map(|(_, e)| e.to_string()).filter(|e| !e.contains('/'));
+    // X 的图片地址里格式写在参数上、路径没有扩展名：原来当成网页交给 yt-dlp，图片被装进只有一帧的 .mp4（2026-12-28 实测）
+    let ext = x_image_ext(&url).or_else(|| path.rsplit_once('.').map(|(_, e)| e.to_string()).filter(|e| !e.contains('/')));
     if let Some(e) = ext.as_deref() {
         if VIDEO.contains(&e) || AUDIO.contains(&e) || IMAGE.contains(&e) {
             return Some(Detected { label: format!("{} 文件", e.to_uppercase()), plat: None, eng: Engine::Aria2, host, kind: Kind::File, ext: Some(e.to_string()) });
@@ -449,6 +490,27 @@ mod tests {
         assert_eq!(canonical("https://rednote.com/discovery/item/6b0336bd000000001b01ff7f"), "https://www.xiaohongshu.com/discovery/item/6b0336bd000000001b01ff7f");
         // 登录页、首页不动
         assert_eq!(canonical("https://www.rednote.com/login?redirectPath=%2Fexplore"), "https://www.rednote.com/login?redirectPath=%2Fexplore");
+    }
+
+    /// X 的图片（右键「用 Captae 下载」给的就是 <img> 的地址）：换成原图、按文件下，不当成网页（2026-12-28）
+    #[test]
+    fn x_images() {
+        let small = canonical("https://pbs.twimg.com/media/HaVOSdDXsAAExYs?format=jpg&name=small");
+        assert_eq!(small, "https://pbs.twimg.com/media/HaVOSdDXsAAExYs?format=jpg&name=orig");
+        let d = detect(&small).unwrap();
+        assert_eq!((d.eng, d.kind, d.ext.as_deref()), (Engine::Aria2, Kind::File, Some("jpg")));
+        assert_eq!(canonical(&small), small, "再过一遍不变");
+        assert_eq!(canonical("https://pbs.twimg.com/media/AbC-_1?format=png&name=900x900"), "https://pbs.twimg.com/media/AbC-_1?format=png&name=orig");
+        assert_eq!(canonical("https://pbs.twimg.com/media/AbC-_1.jpg:large"), "https://pbs.twimg.com/media/AbC-_1.jpg?name=orig");
+        assert_eq!(canonical("https://pbs.twimg.com/media/AbC-_1.png"), "https://pbs.twimg.com/media/AbC-_1.png?name=orig");
+        // webp 没有原图：地址不动，照样按文件下
+        let webp = "https://pbs.twimg.com/media/AbC-_1?format=webp&name=large";
+        assert_eq!(canonical(webp), webp);
+        assert_eq!(detect(webp).unwrap().eng, Engine::Aria2);
+        // 头像、视频封面不是 /media/，别的网站的 format 参数不管
+        assert_eq!(canonical("https://pbs.twimg.com/profile_images/1/a_normal.jpg"), "https://pbs.twimg.com/profile_images/1/a_normal.jpg");
+        assert_eq!(detect("https://pbs.twimg.com/media/AbC").unwrap().eng, Engine::YtDlp);
+        assert_eq!(detect("https://example.com/media/AbC?format=jpg").unwrap().eng, Engine::YtDlp);
     }
 
     /// xhslink 短链跳到的地址（2026-11-26 实测）→ yt-dlp 认的 xiaohongshu.com 笔记链接

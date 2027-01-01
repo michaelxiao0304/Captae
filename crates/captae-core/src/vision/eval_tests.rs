@@ -2,7 +2,7 @@
 //! 走的是正式的那条路：图片塔 → 量化成 int8（存库的那种）→ 文字塔 → 减平均向量 → 整数点积打分 → 过门。
 //! 要真模型和测试集：设 `CAPTAE_TEST_VISION_MODELS`（见 `model::testkit`），没设就跳过。498 帧要算半分钟左右。
 //!
-//! **两种精度各一条**：fp16（Linux、Windows 正式用的）所有平台都执行；int8（macOS 正式用的）只在 macOS 上有，别的平台上它算不对。
+//! **两种精度各一条**：fp16（Linux、Windows、Intel 芯片的 Mac 正式用的）所有平台都执行；int8（Apple 芯片的 Mac 正式用的）只在那上面有，别的平台上它算不对。
 //! 两道门的数是同一组（`search.rs`），fp16 下的表现列在 `docs/DESIGN.md` 6.3；各自要过的线写在下面的 [`Want`] 里。
 
 use super::model::testkit::*;
@@ -42,8 +42,8 @@ struct Want {
     note: &'static str,
 }
 
-/// macOS 正式用的 int8。S2 的数（base-224 int8，α = 0.5）：主集中文 12/15、13/15，英文 14/15、15/15
-#[cfg(target_os = "macos")]
+/// Apple 芯片的 Mac 正式用的 int8。S2 的数（base-224 int8，α = 0.5）：主集中文 12/15、13/15，英文 14/15、15/15
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn s2_test_set_hit_rates_and_gates_int8() {
     let Some(m) = s2_models("s2_test_set_hit_rates_and_gates_int8") else { return };

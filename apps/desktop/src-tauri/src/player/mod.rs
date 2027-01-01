@@ -248,6 +248,13 @@ pub fn init(app: &tauri::AppHandle) {
     let _ = app;
 }
 
+/// 主窗口要换背景色时先问一声（主线程，theme.rs）：播放器正全屏、窗口底色临时是黑的就先记下，返回真，调用方不用改了
+#[cfg(target_os = "macos")]
+pub fn keep_window_bg(app: &tauri::AppHandle, rgb: (u8, u8, u8)) -> bool {
+    use tauri::Manager;
+    app.try_state::<Player>().is_some_and(|p| p.mac.keep_window_bg(rgb))
+}
+
 /// 退出时调（主线程，`RunEvent::Exit`）：摘掉原生画面层、让 mpv 退出、等事件线程结束再销毁
 pub fn shutdown(app: &tauri::AppHandle) {
     use tauri::Manager;

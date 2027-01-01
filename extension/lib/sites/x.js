@@ -4,15 +4,32 @@
  * 视频的编号取封面地址：amplify_video_thumb/<媒体编号>/（老视频 ext_tw_video_thumb），GIF 是 tweet_video_thumb/<文件名>。
  * 下载引擎读帖子地址回的 id 就是媒体编号，GIF 的封面地址里是同一个文件名（都实测过），交出去之前拿它们比（content.js 的 verify）。 */
 
+/** X 长文的正文。X 同时在用两套网页，给哪一套由 X 定（2026-12-28 用户群里有人还是旧版，长文存不了）：
+ *  新版是 .x-article-body；旧版是 data-testid="twitterArticleRichTextView"（标题 twitter-article-title，连封面、标题包在 twitterArticleReadView 里） */
+export const ARTICLE_BODY = '.x-article-body, [data-testid="twitterArticleRichTextView"], [data-testid="longformRichTextComponent"]';
+
 const POST = /^\/(\w{1,15})\/status\/(\d+)$/;
+
+/** 引用的帖子。新版网页是嵌着的 <article>；旧版是一块 role="link"，里面有作者名和正文或图片。
+ *  带社群笔记的帖子整条都包在一个 role="link" 里，那块里有外面这条自己的作者名，不是引用 */
+export function quoteOf(a) {
+  const q = [...a.querySelectorAll('article')].find(x => x.parentElement.closest('article') === a);
+  if (q) return q;
+  const NAME = '[data-testid="User-Name"]';
+  return [...a.querySelectorAll('[role="link"]')].find(x => x.querySelector(NAME) && !x.contains(a.querySelector(NAME)) && x.querySelector('[data-testid="tweetText"], img')) || null;
+}
+
+/** 引用的帖子占的整块：新版网页连外面那层 div[role=link] 一起算（盖满整块的链接在那一层里） */
+export function quoteBox(a) {
+  const q = quoteOf(a), w = q && q.parentElement.closest('[role="link"]');
+  return w && w !== a && a.contains(w) && !w.contains(a.querySelector('[data-testid="User-Name"]')) ? w : q;
+}
 
 /** 这条帖子自己的地址：属于这个 <article> 的第一个帖子链接（引用帖的链接、引用帖外面那层的链接都不算） */
 function postOf(a) {
+  const q = quoteBox(a);
   for (const l of a.querySelectorAll('a[href*="/status/"]')) {
-    if (l.closest('article') !== a) continue;
-    // 引用帖外面那层盖满整块的链接（div[role=link] 里面套着引用的 <article>）不算；别的 role=link（带社群笔记的帖子整条都包在一个 role=link 里）照常
-    const q = l.closest('[role="link"]');
-    if (q && q !== a && a.contains(q) && q.querySelector('article')) continue;
+    if (l.closest('article') !== a || q?.contains(l)) continue;
     const m = (l.getAttribute('href') || '').match(POST);
     if (m) return { user: m[1], id: m[2] };
   }
@@ -109,7 +126,7 @@ export function toolSlots(doc = document) {
   const out = [];
   for (const a of doc.querySelectorAll('article')) {
     if (a.parentElement?.closest('article')) continue;
-    if (a.querySelector('.x-article-body')) continue;
+    if (a.querySelector(ARTICLE_BODY)) continue;
     const bar = actionBar(a, [...a.querySelectorAll('video')]);
     if (!bar) continue;
     out.push({ bar: bar.group, parent: bar.share.parentElement, before: bar.share, ref: bar.share, style: 'x', post: a });
@@ -154,7 +171,8 @@ function photos(a) {
   }
   return [...ids.values()].slice(0, 20);
 }
-function sized(u, name) {
+/** 配图地址换一个尺寸（name），格式不变 */
+export function sized(u, name) {
   try {
     const x = new URL(u);
     if (!x.searchParams.get('format')) {

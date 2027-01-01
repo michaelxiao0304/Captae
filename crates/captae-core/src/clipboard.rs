@@ -49,6 +49,8 @@ pub fn is_media_link(text: &str) -> Option<String> {
     let d = detect(&link)?;
     match d.kind {
         Kind::Hls | Kind::File => Some(link),
+        // Threads 只有帖子链接能下（yt-dlp 不认它），主页、个人主页不提示
+        Kind::Page if d.plat == Some("threads") => crate::sites::Site::matches(&crate::sites::threads::Threads, &link).then_some(link),
         Kind::Page if d.plat.is_some() || d.host.contains("vimeo") => Some(link),
         _ => None,
     }
@@ -150,6 +152,8 @@ mod tests {
         assert!(is_media_link(" https://a.com/x.mp4 ").is_some());
         assert!(is_media_link("https://vimeo.com/1084537").is_some());
         assert!(is_media_link("https://news.example.com/article").is_none());
+        assert!(is_media_link("https://www.threads.com/@nasa/post/Df-IxZ8AgOO?xmt=1").is_some());
+        assert!(is_media_link("https://www.threads.com/@nasa").is_none());
         // App「分享」复制出来的一小段文字：取出里面那条链接（2026-11-30）
         assert_eq!(is_media_link("看这个 https://youtube.com/watch?v=1").as_deref(), Some("https://youtube.com/watch?v=1"));
         assert_eq!(

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# 准备安装包里附带的外部程序（Tauri externalBin），目前只做 macOS arm64。
+# 准备安装包里附带的外部程序（Tauri externalBin）：macOS，在 Apple 芯片的 Mac 上备 arm64 的，在 Intel 的 Mac 上备 x86_64 的（不交叉编译）。
 #
-#   yt-dlp        官方发布的 yt-dlp_macos.zip 2026.10.26（目录版，自带 Python），放在 binaries/yt-dlp/，
+#   yt-dlp        官方发布的 yt-dlp_macos.zip 2026.10.26（目录版，自带 Python，两种芯片都能跑），放在 binaries/yt-dlp/，
 #                 打包后在 Contents/Resources/yt-dlp/。不用单文件版：单文件版每次启动都把自己解压成新文件，
 #                 macOS 每次都要重新做安全检查，一次启动要 10 秒；目录版只在第一次检查。
 #                 核对官方 SHA2-256SUMS，装了 gpg 时再用 yt-dlp 官方公钥验证 SHA2-256SUMS.sig。
 #                 装好后 Captae 会自动更新它（数据目录 engines/yt-dlp/），这里的版本是兜底用的
-#   deno          官方发布的 deno-aarch64-apple-darwin.zip 2.9.8（MIT），yt-dlp 解 YouTube 的 JS 验证要用。
+#   deno          官方发布的 deno-<aarch64 或 x86_64>-apple-darwin.zip 2.9.8（MIT），yt-dlp 解 YouTube 的 JS 验证要用。
 #                 核对脚本里写死的 SHA256 和官方 .sha256sum 文件。保留 Deno 官方的代码签名，不重签
-#   ffmpeg/ffprobe ffmpeg.martin-riedl.de 的 arm64 静态构建（带 libass，字幕烧录要用），校验 sha256
-#   aria2c        没有官方 arm64 构建，和 Linux 版（scripts/fetch-sidecars-linux.sh）一样从官方源码包编：aria2 1.37.0，
+#   ffmpeg/ffprobe ffmpeg.martin-riedl.de 的静态构建（arm64、amd64 各一份）（带 libass，字幕烧录要用），校验 sha256
+#   aria2c        没有官方 macOS 构建，和 Linux 版（scripts/fetch-sidecars-linux.sh）一样从官方源码包编：aria2 1.37.0，
 #                 OpenSSL 3.5（LTS，no-module：legacy 提供者编进 libcrypto，不用另带模块文件）、c-ares、zlib、expat、SQLite
 #                 都编成静态库链进去，只动态依赖系统自带的库。源码包都核对写死的校验值，按 MACOS_MIN 编。
 #                 以前拷 Homebrew 的 aria2c 和它的动态库：Homebrew 按打包这台电脑的系统版本编（要求 macOS 26、27），
@@ -25,20 +25,40 @@
 #                 是 GPL 版（mpv -Dgpl=true，FFmpeg 没开 --enable-gpl 也没开 nonfree，整体按 GPL-2.0-or-later），Captae 是 AGPL-3.0-or-later。
 #                 第一次编要几分钟。
 # aria2、libmpv 的源码包和编译结果缓存在 target/sidecar-cache/（CAPTAE_SIDECAR_CACHE 可改），换版本才重编。
-# 需要：Xcode 命令行工具、pkg-config（brew install pkg-config，只在编 aria2、libmpv 时用，不进安装包）、python3（3.9 以上）。
+# 需要：Xcode 命令行工具、pkg-config（brew install pkg-config，只在编 aria2、libmpv 时用，不进安装包）、python3（3.9 以上）；
+# Intel 的 Mac 上编 libmpv 还要 nasm（brew install nasm：FFmpeg、dav1d 的 x86 汇编用它编，没有的话解码慢好几倍）。
 # 编 libmpv 还要 meson、ninja 和 libplacebo 生成代码用的 jinja2、glad2：脚本自己用 python3 -m venv 装进缓存目录，不动系统和 Homebrew 的 Python
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$ROOT/apps/desktop/src-tauri/binaries"
-TRIPLE="aarch64-apple-darwin"
-FFMPEG_BASE="https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_9.0.2"
+# 按这台电脑的芯片选：ARCH 是 vtool、FFmpeg 认的名字，TRIPLE 是 Tauri 认的后缀。FFMPEG_VER、DENO_VER 这些版本两种芯片一样，check-bundle.sh 按行首的变量名来读
+FFMPEG_VER="9.0.2"
+# DENO_SHA256：GitHub release 页面给的摘要（arm64 2026-11-23、x86_64 2026-12-28 核对），和官方 .sha256sum 文件两边都要对上
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64)
+    ARCH="arm64"
+    TRIPLE="aarch64-apple-darwin"
+    FFMPEG_BASE="https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_$FFMPEG_VER"
+    DENO_SHA256="9f0bf660393da2eaff044cdc7444cb08c73f235849b61d224d825a194ce7c98e"
+    OPENSSL_TARGET="darwin64-arm64-cc"
+    ;;
+  Darwin-x86_64)
+    ARCH="x86_64"
+    TRIPLE="x86_64-apple-darwin"
+    FFMPEG_BASE="https://ffmpeg.martin-riedl.de/download/macos/amd64/1789931006_$FFMPEG_VER"
+    DENO_SHA256="4b2f5edd2639b7470f034238b321d7002d8dfb4726d8558f52c17afac370eb2c"
+    OPENSSL_TARGET="darwin64-x86_64-cc"
+    ;;
+  *)
+    echo "只能在 macOS 上准备附带程序（Linux、Windows 用 fetch-sidecars-linux.sh、fetch-sidecars-windows.ps1）" >&2
+    exit 1
+    ;;
+esac
 YTDLP_VER="2026.10.26"
 YTDLP_BASE="https://github.com/yt-dlp/yt-dlp/releases/download/$YTDLP_VER"
 DENO_VER="2.9.8"
 DENO_BASE="https://github.com/denoland/deno/releases/download/v$DENO_VER"
-# GitHub release 页面给的摘要（2026-11-23 核对），和官方 .sha256sum 文件两边都要对上
-DENO_SHA256="9f0bf660393da2eaff044cdc7444cb08c73f235849b61d224d825a194ce7c98e"
 # 安装包能跑的最低系统。官方的 ffmpeg、deno 构建要求 macOS 12.0（vtool -show-build 看的 minos）；1.0 起是 12.3：搜画面链接的 ONNX Runtime 静态库
 # 硬引用了 12.3 才有的 libc++ 符号，12.0–12.2 上整个程序起不来（docs/DESIGN.md 6.3，check-bundle.sh 第 5 节对着 libcxx-availability.txt 查）。Info.plist 也写它
 # （apps/desktop/src-tauri/tauri.conf.json 的 bundle.macOS.minimumSystemVersion，check-bundle.sh 核对两边一致），build-release.sh 也按它编。
@@ -103,11 +123,6 @@ CACHE="${CAPTAE_SIDECAR_CACHE:-$ROOT/target/sidecar-cache}"
 FORCE=0
 [[ "${1:-}" == "--force" ]] && FORCE=1
 
-if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
-  echo "目前只支持在 Apple Silicon 的 macOS 上准备附带程序" >&2
-  exit 1
-fi
-
 mkdir -p "$BIN"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -167,8 +182,8 @@ echo "$YTDLP_VER" > "$BIN/yt-dlp/version.txt"
 # ---------- deno（JS 运行时） ----------
 if [[ $FORCE == 1 || ! -x "$BIN/deno-$TRIPLE" || "$(cat "$BIN/deno.version" 2>/dev/null)" != "$DENO_VER" ]]; then
   echo "下载 deno $DENO_VER …"
-  curl -fsSL "$DENO_BASE/deno-aarch64-apple-darwin.zip" -o "$TMP/deno.zip"
-  official="$(curl -fsSL "$DENO_BASE/deno-aarch64-apple-darwin.zip.sha256sum" | awk '{print $1}')"
+  curl -fsSL "$DENO_BASE/deno-$TRIPLE.zip" -o "$TMP/deno.zip"
+  official="$(curl -fsSL "$DENO_BASE/deno-$TRIPLE.zip.sha256sum" | awk '{print $1}')"
   got="$(shasum -a 256 "$TMP/deno.zip" | awk '{print $1}')"
   if [[ "$got" != "$DENO_SHA256" || "$official" != "$DENO_SHA256" ]]; then
     echo "deno 校验失败（脚本里写的 ${DENO_SHA256}，官方 .sha256sum ${official}，实际 ${got}）" >&2
@@ -241,7 +256,7 @@ build_aria2() {
     # OpenSSL：no-module，legacy 提供者编进 libcrypto；--openssldir=/etc/ssl，默认证书包就是 macOS 自带的 /etc/ssl/cert.pem。
     # 编译参数用它自己的默认值（加上 MACOSX_DEPLOYMENT_TARGET），它会把编译参数写进程序。
     # 安装前缀写一个不存在的目录（引擎、模块目录的默认值由它推出来，也写进程序），先装到 $work/stage 再拷进 $prefix
-    (cd "$work/src/openssl-$OPENSSL_VER" && ./Configure darwin64-arm64-cc no-shared no-module no-tests no-docs \
+    (cd "$work/src/openssl-$OPENSSL_VER" && ./Configure "$OPENSSL_TARGET" no-shared no-module no-tests no-docs \
       -mmacosx-version-min="$MACOS_MIN" -Werror=unguarded-availability \
       --prefix=/captae/aria2-deps --libdir=lib --openssldir=/etc/ssl && make -j"$jobs" build_sw && make install_sw DESTDIR="$work/stage") || exit 1
     cp -R "$work/stage/captae/aria2-deps/include/." "$prefix/include/" && cp -R "$work/stage/captae/aria2-deps/lib/." "$prefix/lib/" \
@@ -292,6 +307,10 @@ build_libmpv() {
   for c in clang make perl pkg-config python3; do
     command -v "$c" >/dev/null || { echo "编 libmpv 缺少 ${c}（Xcode 命令行工具：xcode-select --install；pkg-config：brew install pkg-config）" >&2; exit 1; }
   done
+  if [[ "$ARCH" == x86_64 ]] && ! command -v nasm >/dev/null; then
+    echo "编 libmpv 缺少 nasm（brew install nasm）" >&2
+    exit 1
+  fi
   # meson、ninja、jinja2、glad2 装进缓存目录里自己的 venv（版本写死在 LIBMPV_TOOLS），不动系统和 Homebrew 的 Python
   if [[ "$(cat "$tools/.tools" 2>/dev/null)" != "$LIBMPV_TOOLS" ]]; then
     echo "  准备编译工具（meson、ninja……装进 ${tools}）…"
@@ -361,7 +380,7 @@ build_libmpv() {
       && meson compile -C build && meson install -C build) || exit 1
     # FFmpeg 的库：只留解码、解封装、VideoToolbox 硬解；不带编码器（除了截一帧用的 PNG）、封装器、网络、设备，没开 --enable-gpl / nonfree。
     # 安装前缀写一个不存在的目录（configure 的参数会原样写进库里），先装到 $work/stage 再拷进 $prefix
-    (cd "$work/src/ffmpeg-$LIBAV_VER" && ./configure --prefix=/captae/libmpv-deps --cc=clang --arch=arm64 --target-os=darwin \
+    (cd "$work/src/ffmpeg-$LIBAV_VER" && ./configure --prefix=/captae/libmpv-deps --cc=clang --arch="$ARCH" --target-os=darwin \
       --enable-static --disable-shared --enable-pic --disable-programs --disable-doc --disable-debug --disable-autodetect \
       --disable-avdevice --disable-network --disable-encoders --disable-muxers --disable-devices --disable-filters --disable-bsfs \
       --enable-encoder=png --enable-filter=yadif,bwdif,scale,format,null,anull,aformat,aresample,setpts,asetpts,fps \
@@ -495,9 +514,9 @@ fi
 printf '  %-8s %s\n' "libmpv" "$out"
 echo "  libmpv 只动态依赖系统的库和框架（$(otool -L "$m" | tail -n +3 | wc -l | tr -d ' ') 个），$(awk -v b="$(stat -f %z "$m")" 'BEGIN { printf "%.1f", b / 1000000 }') MB"
 
-# 所有程序和库要求的系统都不能高于 MACOS_MIN（看 arm64 那份；老的 LC_VERSION_MIN_MACOSX 也认）
+# 所有程序和库要求的系统都不能高于 MACOS_MIN（看这台电脑的芯片那份：yt-dlp 的是两种芯片合在一起的；老的 LC_VERSION_MIN_MACOSX 也认）
 # 不接 head：pipefail 下 awk 被 head 提前关掉管道会算失败，set -e 时整个脚本悄悄退出
-minos_of() { vtool -arch arm64 -show-build "$1" 2>/dev/null | awk '$1 == "cmd" {c = $2} m == "" && ((c == "LC_BUILD_VERSION" && $1 == "minos") || (c == "LC_VERSION_MIN_MACOSX" && $1 == "version")) {m = $2} END {print m}' || true; }
+minos_of() { vtool -arch "$ARCH" -show-build "$1" 2>/dev/null | awk '$1 == "cmd" {c = $2} m == "" && ((c == "LC_BUILD_VERSION" && $1 == "minos") || (c == "LC_VERSION_MIN_MACOSX" && $1 == "version")) {m = $2} END {print m}' || true; }
 newer() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0) } exit 1 }'; }
 too_new=""
 nmach=0

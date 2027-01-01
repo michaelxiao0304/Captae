@@ -43,8 +43,8 @@ pub fn is_short(url: &str) -> bool {
     url::Url::parse(url.trim()).ok().and_then(|u| u.host_str().map(|h| host_ok(&h.to_ascii_lowercase(), "xhslink.com"))).unwrap_or(false)
 }
 
-/// 网页里的 `window.__INITIAL_STATE__=…</script>`。是 JS 字面量，里面会有 `undefined`：只换不在字符串里的
-pub fn initial_state(html: &str) -> Option<Value> {
+/// 网页里给 `window.__INITIAL_STATE__` 赋的那一段 JS（到 `</script>` 为止）。网页里没有这一段时是 None
+fn state_js(html: &str) -> Option<&str> {
     // 找「window.__INITIAL_STATE__」后面（隔着空白）紧跟一个 = 的那一处，不是 == / ===（网页别处可能写 if (window.__INITIAL_STATE__ …)）
     let key = "window.__INITIAL_STATE__";
     let mut from = 0;
@@ -57,9 +57,29 @@ pub fn initial_state(html: &str) -> Option<Value> {
         from = at;
     };
     let end = body.find("</script>")?;
-    let js = body[..end].trim().trim_end_matches(';');
+    Some(body[..end].trim().trim_end_matches(';'))
+}
+
+/// `new Set(`、`new Map(` 这样的开头有多长（到左括号为止，包括左括号）。不是这种写法时是 None
+fn new_call(js: &str) -> Option<usize> {
+    let rest = js.strip_prefix("new")?;
+    let name = rest.trim_start();
+    if name.len() == rest.len() {
+        return None;
+    }
+    let args = name.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '.');
+    let open = args.trim_start();
+    (args.len() < name.len() && open.starts_with('(')).then(|| js.len() - open.len() + 1)
+}
+
+/// 网页里的 `window.__INITIAL_STATE__=…</script>`。是 JS 字面量，不全是 JSON：`undefined` 换成 null，
+/// `new Set([…])`、`new Map([…])` 换成括号里的内容（空括号是 null；2026-12 起网页里有 `new Set([])`，issue #11）。只换不在字符串里的
+pub fn initial_state(html: &str) -> Option<Value> {
+    let js = state_js(html)?;
     let mut out = String::with_capacity(js.len());
     let (mut in_str, mut esc) = (false, false);
+    // 还没碰到右括号的 `new X(`：各自的内容从 out 的哪里开始
+    let mut calls: Vec<usize> = vec![];
     let b = js.as_bytes();
     let mut i = 0;
     while i < b.len() {
@@ -78,6 +98,18 @@ pub fn initial_state(html: &str) -> Option<Value> {
             out.push_str("null");
             i += "undefined".len();
             continue;
+        } else if let Some(n) = new_call(&js[i..]).filter(|_| !js[..i].ends_with(|x: char| x.is_ascii_alphanumeric() || x == '_')) {
+            calls.push(out.len());
+            i += n;
+            continue;
+        } else if c == ')' {
+            if let Some(from) = calls.pop() {
+                if out[from..].trim().is_empty() {
+                    out.push_str("null");
+                }
+                i += 1;
+                continue;
+            }
         }
         // 按字符拷（中文是多字节）
         let ch = js[i..].chars().next().unwrap();
@@ -245,12 +277,24 @@ pub async fn probe(http: &reqwest::Client, url: &str, jar: Option<&crate::login:
         return Some(Err(Failure::new(ErrorCode::Unavailable, crate::tr!("小红书说这条笔记暂时看不了：可能已经删了，或者链接不完整，用 App 里「分享」复制的完整链接试试"), format!("xiaohongshu page: {landed}"))));
     }
     let Some(state) = initial_state(&html) else {
+        // 笔记数据就在网页里，是 Captae 读不懂（网站改了写法）：不是「要验证」，验证多少次都没用（issue #11）
+        if state_js(&html).is_some() {
+            return Some(Err(unreadable(format!("xiaohongshu page: can't parse __INITIAL_STATE__ ({} bytes) at {landed}", html.len()))));
+        }
         return Some(Err(errors::by_code(ErrorCode::NeedVerify, &start, format!("xiaohongshu page: no __INITIAL_STATE__ ({} bytes) at {landed}", html.len()))));
     };
     let Some(note) = note_in_state(&state, &id) else {
         return Some(Err(missing_note(&start, &landed, &id)));
     };
     to_gallery(&note, &start).map(Ok)
+}
+
+/// 网页里有笔记数据、Captae 读不懂。`by_code` 的「还不认识这个网站」对不上，用「网站改版了」那一句（和 yt-dlp 跟不上网站时一样）
+fn unreadable(raw: String) -> Failure {
+    let mut f = Failure::new(ErrorCode::Unsupported, crate::tr!("Captae 暂时读不了这个网站（可能是网站改版了），可以用浏览器插件在网页里下"), raw);
+    f.brief = Some(crate::tr!("Captae 暂时读不了这个网站（可能是网站改版了）"));
+    f.site = Some("小红书".into());
+    f
 }
 
 /// 网页正常打开、里面却没有这条笔记时怎么报（issue #11）：落到验证页的才是「要验证」；
@@ -268,11 +312,11 @@ fn missing_note(start: &str, landed: &str, id: &str) -> Failure {
     errors::by_code(ErrorCode::NeedVerify, start, raw)
 }
 
-/// 带着登录状态的请求被挡在验证页、登录页时（登录过期了、网站不认这次请求），还不知道这条是图文还是视频：视频笔记不登录也能下，
+/// 带着登录状态的请求被挡在验证页、登录页时（登录过期了、网站不认这次请求），或者网页里的数据读不懂时，还不知道这条是图文还是视频：视频笔记不登录也能下，
 /// 让 yt-dlp 不带登录状态再读一次，读到了就用它的（issue #32：登录了小红书以后，本来能下的视频笔记反而一直报「要验证」）。
 /// 读不到（图文它报「图片帖」）还是报原来那一句；别的失败原样返回
 async fn signed_out(cx: &crate::sites::Cx<'_>, url: &str, blocked: Failure) -> Result<crate::engine::ytdlp::Probed, Failure> {
-    if !matches!(blocked.code, ErrorCode::NeedVerify | ErrorCode::NeedLogin) {
+    if !matches!(blocked.code, ErrorCode::NeedVerify | ErrorCode::NeedLogin | ErrorCode::Unsupported) {
         return Err(blocked);
     }
     let r = cx.req;
@@ -393,7 +437,7 @@ mod tests {
         let calls = || std::fs::read_to_string(&seen).unwrap_or_default().lines().count();
         let video = "https://www.xiaohongshu.com/explore/6b2b5e7300000000130074c5?xsec_token=VIDEO";
         let image = "https://www.xiaohongshu.com/explore/6b2b5e7300000000130074c5?xsec_token=IMAGE";
-        for code in [ErrorCode::NeedVerify, ErrorCode::NeedLogin] {
+        for code in [ErrorCode::NeedVerify, ErrorCode::NeedLogin, ErrorCode::Unsupported] {
             match run(video, code).await.unwrap() {
                 Probed::Video { info, .. } => assert_eq!((info.title.as_deref(), info.duration), (Some("视频笔记"), Some(61.0))),
                 p => panic!("应该读成视频：{p:?}"),
@@ -438,6 +482,24 @@ mod tests {
         // 前面有别的写法（判断有没有）时，找真正赋值的那一处
         let html2 = r#"<script>if (window.__INITIAL_STATE__ === undefined) {}</script><script>window.__INITIAL_STATE__ = {"a":1}</script>"#;
         assert_eq!(initial_state(html2).unwrap()["a"], 1);
+    }
+
+    /// issue #11：网页里有 `new Set([])` 时照样读得出来（原来整份读不出，误报「要验证」）；字符串里的 new Set()、括号原样
+    #[test]
+    fn state_with_js_constructors() {
+        let html = r#"<script>window.__INITIAL_STATE__={"a":new Set([]),"b":new Map([["k",new Set([1,undefined])]]),"c":new Set(),"d":new  Date( "2026-12-27" ),"e":"new Set([]) 不变 :)","renew":"x"};</script>"#;
+        let v = initial_state(html).unwrap();
+        assert_eq!(v, json!({"a": [], "b": [["k", [1, null]]], "c": null, "d": "2026-12-27", "e": "new Set([]) 不变 :)", "renew": "x"}));
+        // 还是读不懂的写法：读不出来，但认得出网页里有这份数据
+        let odd = r#"<script>window.__INITIAL_STATE__={"a":function(){return 1}}</script>"#;
+        assert!(initial_state(odd).is_none() && state_js(odd).is_some());
+        assert!(state_js("<html>验证页</html>").is_none());
+        let f = unreadable("x".into());
+        assert_eq!((f.code, f.message.contains("网站改版了"), f.site.as_deref()), (ErrorCode::Unsupported, true, Some("小红书")));
+        // 真网页那样：笔记旁边的字段是 new Set([])，图文照样读成图集
+        let page = format!(r#"<script>window.__INITIAL_STATE__={{"feed":{{"seen":new Set([])}},"note":{{"noteDetailMap":{{"6b07ec1b000000002303f531":{{"note":{}}}}}}}}}</script>"#, note());
+        let n = note_in_state(&initial_state(&page).unwrap(), "6b07ec1b000000002303f531").unwrap();
+        assert_eq!(to_gallery(&n, "p").unwrap().items.len(), 2);
     }
 
     fn note() -> Value {

@@ -46,6 +46,8 @@ type ObState = {
   extWait: boolean;
   /** 打开扩展程序页面没成功的原因 */
   extErr: string;
+  /** 后端给的插件文件夹在哪（extension_install_help 的返回值）；null = 还没回来 */
+  extPath: string | null;
 };
 
 /** 旧值可能缺字段（或者被手动改坏了），读出来先整理成固定形状 */
@@ -55,7 +57,7 @@ function normalize(v: unknown): Ob {
   return { items: { ...items }, hidden: !!o.hidden };
 }
 
-let st: ObState = { ob: normalize(getPref("ob", null)), finishing: false, ext: null, extWait: false, extErr: "" };
+let st: ObState = { ob: normalize(getPref("ob", null)), finishing: false, ext: null, extWait: false, extErr: "", extPath: null };
 const subs = new Set<() => void>();
 
 function set(patch: Partial<ObState>) {
@@ -148,7 +150,7 @@ function stopWait() {
 /** 「安装插件」：插件还没上架商店，打开浏览器的扩展程序页面并在访达里显示插件文件夹，用户照着「加载已解压的扩展程序」装；
  *  之后每 2 秒看一次连上没有，最多等 10 分钟（和旧界面一样）。关掉引导以后也接着等，连上时提示一下 */
 export function installExtension(browser: string) {
-  set({ extErr: "", extWait: true });
+  set({ extErr: "", extWait: true, extPath: null });
   if (!waitTimer) {
     waitStart = Date.now();
     waitTimer = window.setInterval(async () => {
@@ -159,10 +161,12 @@ export function installExtension(browser: string) {
       } else if (Date.now() - waitStart > 10 * 60_000) stopWait();
     }, 2000);
   }
-  invoke("extension_install_help", { browser }).catch((e) => {
-    stopWait();
-    set({ extErr: errText(e) });
-  });
+  invoke<string>("extension_install_help", { browser })
+    .then((p) => set({ extPath: p || "" }))
+    .catch((e) => {
+      stopWait();
+      set({ extErr: errText(e) });
+    });
 }
 
 /* ---------------- 自动打勾 ---------------- */

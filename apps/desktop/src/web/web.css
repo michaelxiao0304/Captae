@@ -369,7 +369,7 @@
   white-space: nowrap;
   color: var(--ink);
   background: var(--card);
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 0 0 0.5px rgba(var(--k), 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
   user-select: all;
 }
 
@@ -400,7 +400,7 @@
   font-size: 12.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  background: #efefef;
+  background: var(--tile);
 }
 .wb-ways b {
   display: block;
@@ -433,7 +433,7 @@
   margin-top: 8px;
   padding: 4px 6px 4px 12px;
   border-radius: var(--r-md);
-  background: rgba(0, 0, 0, 0.04);
+  background: rgba(var(--k), 0.04);
 }
 .wb-env code {
   flex: 1;
@@ -474,7 +474,7 @@
   color: var(--ink-3);
 }
 .wb-open:focus-visible {
-  outline: 2px solid rgba(0, 122, 255, 0.55);
+  outline: 2px solid rgba(var(--accent-rgb), 0.55);
   outline-offset: 2px;
 }
 .wb-next-link {
@@ -513,8 +513,8 @@
   border-radius: 9px;
   display: grid;
   place-items: center;
-  background: #fff;
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+  background: var(--card);
+  box-shadow: 0 0 0 0.5px rgba(var(--k), 0.1);
 }
 .wb-f-key b,
 .wb-f-net b {
@@ -604,7 +604,7 @@
   /* 卡片铺满：头图在上、内容能滚、底栏贴底；最上面那一行 logo 叠在头图上 */
   .wb {
     grid-template-rows: minmax(0, 1fr);
-    background: #f9f9f9;
+    background: var(--sheet);
   }
   .wb-top {
     position: absolute;
@@ -620,10 +620,10 @@
     border-radius: 99px;
     font-size: 13.5px;
     gap: 7px;
-    background: rgba(255, 255, 255, 0.62);
+    background: rgba(var(--g), 0.62);
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
-    box-shadow: var(--glass-edge), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+    box-shadow: var(--glass-edge), 0 0 0 0.5px rgba(var(--k), 0.08);
   }
   .wb-brand > svg {
     width: 20px;
@@ -669,7 +669,7 @@
   .wb-card .cp-ob-foot {
     padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
     border-top: 0.5px solid var(--line);
-    background: #f9f9f9;
+    background: var(--sheet);
   }
   /* 手机上输入框、按钮都高一点，好点 */
   .wb-card .cp-ob-next {
@@ -700,7 +700,7 @@
 }
 @media (prefers-reduced-transparency: reduce) {
   .wb-brand {
-    background: #ffffff;
+    background: var(--card);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -744,14 +744,14 @@
 .wb-usage .bar {
   height: 6px;
   border-radius: 99px;
-  background: rgba(0, 0, 0, 0.08);
+  background: rgba(var(--k), 0.08);
   overflow: hidden;
 }
 .wb-usage .bar i {
   display: block;
   height: 100%;
   border-radius: 99px;
-  background: #4a4a4a;
+  background: var(--dot-on);
 }
 .wb-usage .bar + .nums {
   margin-top: 7px;
@@ -975,6 +975,6 @@
 }
 @media (prefers-reduced-transparency: reduce) {
   .wb-up {
-    background: #ffffff;
+    background: var(--card);
   }
 }

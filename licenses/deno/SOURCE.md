@@ -6,6 +6,7 @@
 | 平台 | 官方文件 | SHA256 | 装好以后在 |
 |---|---|---|---|
 | macOS（arm64） | `deno-aarch64-apple-darwin.zip` | `9f0bf660393da2eaff044cdc7444cb08c73f235849b61d224d825a194ce7c98e` | `Contents/MacOS/deno`（保留 Deno 官方的代码签名） |
+| macOS（x86_64） | `deno-x86_64-apple-darwin.zip` | `4b2f5edd2639b7470f034238b321d7002d8dfb4726d8558f52c17afac370eb2c` | 同上 |
 | Windows（x64） | `deno-x86_64-pc-windows-msvc.zip` | `cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf` | 安装目录的 `deno.exe` |
 | Linux（x86_64） | `deno-x86_64-unknown-linux-gnu.zip` | `e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609` | `/usr/lib/Captae/deno` |
 

@@ -129,7 +129,7 @@
   background: var(--glass-strong);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-edge), 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 8px 24px -8px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--glass-edge), 0 0 0 0.5px rgba(var(--k), 0.1), 0 8px 24px -8px rgba(0, 0, 0, 0.4);
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease;
@@ -157,7 +157,7 @@
 }
 @media (prefers-reduced-transparency: reduce) {
   .pl-bar {
-    background: #ffffff;
+    background: var(--card);
   }
 }
 /* 控制条上的图标按钮：深色的字（affectUI 的幽灵按钮默认是灰的，压在玻璃上像不能点） */
@@ -168,10 +168,10 @@
 }
 .pl-bar .ui-icb[data-variant="ghost"]:hover,
 .pl-bar .ui-button:hover {
-  background: rgba(0, 0, 0, 0.07);
+  background: rgba(var(--k), 0.07);
 }
 .pl-bar .ui-icb[aria-pressed="true"] {
-  background: rgba(0, 0, 0, 0.09);
+  background: rgba(var(--k), 0.09);
   box-shadow: none;
 }
 .pl-row {
@@ -221,7 +221,7 @@
 .pl-seek::-webkit-slider-runnable-track {
   height: 3px;
   border-radius: 99px;
-  background: linear-gradient(to right, var(--accent) var(--pl-at, 0%), rgba(0, 0, 0, 0.16) var(--pl-at, 0%));
+  background: linear-gradient(to right, var(--accent) var(--pl-at, 0%), rgba(var(--k), 0.16) var(--pl-at, 0%));
 }
 .pl-seek::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -235,7 +235,7 @@
 .pl-seek::-moz-range-track {
   height: 3px;
   border-radius: 99px;
-  background: rgba(0, 0, 0, 0.16);
+  background: rgba(var(--k), 0.16);
 }
 .pl-seek::-moz-range-progress {
   height: 3px;
@@ -292,7 +292,7 @@
 .pl-volbar::-webkit-slider-runnable-track {
   height: 3px;
   border-radius: 99px;
-  background: linear-gradient(to right, var(--ink) var(--pl-vol, 0%), rgba(0, 0, 0, 0.16) var(--pl-vol, 0%));
+  background: linear-gradient(to right, var(--ink) var(--pl-vol, 0%), rgba(var(--k), 0.16) var(--pl-vol, 0%));
 }
 .pl-volbar::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -306,7 +306,7 @@
 .pl-volbar::-moz-range-track {
   height: 3px;
   border-radius: 99px;
-  background: rgba(0, 0, 0, 0.16);
+  background: rgba(var(--k), 0.16);
 }
 .pl-volbar::-moz-range-progress {
   height: 3px;
@@ -407,7 +407,7 @@
   background: var(--glass-strong);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-edge), 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 6px 18px -8px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--glass-edge), 0 0 0 0.5px rgba(var(--k), 0.1), 0 6px 18px -8px rgba(0, 0, 0, 0.4);
   color: var(--ink);
   font-size: 12.5px;
   font-weight: 560;
@@ -425,7 +425,7 @@
 }
 @media (prefers-reduced-transparency: reduce) {
   .pl-osd {
-    background: #ffffff;
+    background: var(--card);
   }
 }
 
@@ -498,7 +498,7 @@
 .ws-top .cp-round[aria-pressed="true"],
 .ws-top .cp-round[aria-expanded="true"] {
   background: var(--ink);
-  color: #fff;
+  color: var(--on-ink);
 }
 /* 画面那一块：占满时间轴上面剩下的地方，画面按自己的比例摆在正中 */
 .ws-stage {
@@ -532,6 +532,10 @@
 :root[data-pfull] .cp-window {
   grid-template-columns: 0 1fr;
   transition: none;
+}
+/* Windows、Linux 的窗口顶上给自己画的标题条留了一段（theme.css），标题条收起来了，这一段也不留，不然画面上面有一条窗口底色 */
+:root[data-pfull]:not([data-os="mac"]) .cp-window {
+  padding-top: 0;
 }
 :root[data-pfull] .cp-side,
 :root[data-pfull] .cp-side-float,
@@ -719,11 +723,11 @@
   min-width: 1px;
   height: 84%;
   border-radius: 1px;
-  background: rgba(0, 0, 0, 0.34);
+  background: rgba(var(--k), 0.34);
   transform-origin: center;
 }
 .tl-wave:not([data-ready]) i {
-  background: rgba(0, 0, 0, 0.14);
+  background: rgba(var(--k), 0.14);
 }
 /* 字幕：哪里有一句话，哪里一小段横条 */
 .tl-cues {
@@ -744,7 +748,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  background: rgba(247, 247, 247, 0.78);
+  background: rgba(var(--main-rgb), 0.78);
   pointer-events: none;
 }
 /* 标出来的一段：近黑的框，两端是把手；正在改的那一段是蓝的（选中） */
@@ -785,12 +789,13 @@
   margin-left: -8px;
   border-radius: 50%;
   background: var(--ink);
-  color: #fff;
+  color: var(--on-ink);
   font: 620 10.5px/16px var(--font);
   text-align: center;
 }
 .tl-nums b[data-on] {
   background: var(--accent);
+  color: #fff;
 }
 /* 把手挂在段的外侧（像系统的剪辑把手）：段再窄，里面的画面也不会被把手盖住 */
 .tl-seg .h {
@@ -884,7 +889,7 @@
   left: -0.75px;
   width: 1.5px;
   background: var(--ink);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1px var(--halo);
 }
 .tl-play::before {
   content: "";
@@ -895,7 +900,7 @@
   height: 9px;
   border-radius: 50%;
   background: var(--ink);
-  box-shadow: 0 0 0 1.5px #fff;
+  box-shadow: 0 0 0 1.5px var(--halo);
   z-index: 1;
 }
 /* 正在拖的那一端旁边：时间（深色提示条那种玻璃） */
@@ -963,7 +968,7 @@
   min-width: 10px;
   border: 1.5px solid var(--ink-2);
   border-radius: 5px;
-  background: rgba(0, 0, 0, 0.05);
+  background: rgba(var(--k), 0.05);
 }
 
 /* ---------------- 右边那一栏 ---------------- */
@@ -1214,12 +1219,13 @@
   height: 18px;
   border-radius: 50%;
   background: var(--ink);
-  color: #fff;
+  color: var(--on-ink);
   font: 620 10.5px/18px var(--font);
   text-align: center;
 }
 .ws-seg[data-on] .k {
   background: var(--accent);
+  color: #fff;
 }
 .ws-seg .r {
   min-width: 0;

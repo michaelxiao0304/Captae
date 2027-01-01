@@ -26,6 +26,7 @@ use tauri::{AppHandle, Emitter, Manager};
 extern "C" {
     fn cap_player_attach(wk: *mut c_void, mpv: *mut c_void, fns: *const mpv::RenderFns, on_visible: extern "C" fn(c_int, *mut c_void), ud: *mut c_void, soft: c_int, err: *mut c_int) -> *mut c_void;
     fn cap_player_set_rect(view: *mut c_void, x: f64, y: f64, w: f64, h: f64, vh: f64, fill: c_int);
+    fn cap_player_set_saved_bg(view: *mut c_void, r: f64, g: f64, b: f64) -> c_int;
     fn cap_fs_observe(wk: *mut c_void, f: extern "C" fn(c_int)) -> c_int;
     fn cap_window_is_key(wk: *mut c_void) -> c_int;
     fn cap_send_undo(redo: c_int);
@@ -334,6 +335,13 @@ impl Mac {
         if let Some(eng) = self.current() {
             eng.set_rect(x, y, w, h, vh, fill, wait, keep_bg);
         }
+    }
+
+    /// 在主线程上调。全屏钉着、窗口底色是黑的时换了外观：记下新的底色、留到出全屏再换，返回真；没钉着返回假
+    pub fn keep_window_bg(&self, (r, g, b): (u8, u8, u8)) -> bool {
+        let Some(eng) = self.current() else { return false };
+        let v = eng.view.load(Ordering::SeqCst);
+        !v.is_null() && unsafe { cap_player_set_saved_bg(v, r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0) } != 0
     }
 
     /// 这条素材正开着的话，现在播到第几秒

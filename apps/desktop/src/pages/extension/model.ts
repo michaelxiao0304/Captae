@@ -4,6 +4,7 @@ import { FileVideoIcon, Image01Icon, MusicNote01Icon, PlayListIcon } from "@huge
 import { joinList, t } from "@/i18n";
 import { newerVersion } from "@/lib/appUpdate";
 import { whenLabel } from "@/lib/format";
+import { isMac } from "@/lib/os";
 import { getState } from "@/lib/store";
 import type { Sniffed } from "@/lib/types";
 import type { HugeIcon, Step } from "@/parts";
@@ -13,6 +14,12 @@ import type { HugeIcon, Step } from "@/parts";
 /** 插件最近一次打招呼（core tasks.rs ExtStatus）：两分钟内见过就算连着。
  *  browser 是 16 家浏览器表里的 id：宿主看父进程认出来的（native_host.rs detect_browser），认不出时是插件自己报的 */
 export type ExtSeen = { connected: boolean; lastSeen: number | null; version: string | null; browser: string | null };
+
+/** 插件文件夹是不是 macOS 上拷到「影片 › Captae」的那一份（.app 里的东西浏览器选不了，见 ext_cmds.rs 的 copy_target）。
+ *  没拷成时后端给的还是 .app 里的位置，开发时给的是仓库里的 extension，都不能说成在「影片 › Captae」里 */
+export const inMovies = (path: string | null | undefined): boolean => isMac && !!path?.includes("/Movies/Captae/");
+/** 没拷成、还在 .app 里：选文件夹的窗口点不进去，从访达直接拖进扩展程序页能装上（2026-12-28 在 macOS 虚拟机里试过） */
+export const inApp = (path: string | null | undefined) => isMac && !!path?.toLowerCase().includes(".app/");
 
 /** 一个浏览器的宿主清单（core native_host.rs BrowserStatus） */
 export type BrowserStatus = { id: string; name: string; installed: boolean; registered: boolean; manifest: string; also?: string[] };

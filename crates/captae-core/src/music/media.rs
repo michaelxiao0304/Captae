@@ -68,6 +68,7 @@ pub async fn video(tools: &Toolbox, src: &Path, out: &Path, on: impl FnMut(f64))
         }
     } else {
         mid.extend(arg(&["-c:v", "libx264", "-crf", "20", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", aac(tools).await, "-b:a", "256k"]));
+        ffmpeg::even_size(&mut mid, &p);
     }
     mid.extend(arg(&["-movflags", "+faststart", "-f", "mp4"]));
     let job = Job { tools, duration: p.duration, extra: vec![] };

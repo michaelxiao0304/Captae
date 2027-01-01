@@ -5,9 +5,10 @@
 
 | 平台 | 用的是哪一份 | 怎么进安装包 |
 |---|---|---|
-| macOS | 1.31.0，`ort`（Rust 封装，pyke.io）预编译的静态库：`https://cdn.pyke.io/0/pyke:ort-rs/ms@1.31.0/aarch64-apple-darwin+coreml.tar.lzma2`，SHA-256 `4033efca0e6c1606bd2ec3870d4cb19d0dba0ad0160dbfb616e66cae969ed68c`（地址和校验和写在 `ort-sys` 2.0.0-rc.15 的 `build/download/dist.tsv` 里，编译时下载、核对） | 静态链接进 Captae 的程序 |
+| macOS（Apple 芯片） | 1.31.0，`ort`（Rust 封装，pyke.io）预编译的静态库：`https://cdn.pyke.io/0/pyke:ort-rs/ms@1.31.0/aarch64-apple-darwin+coreml.tar.lzma2`，SHA-256 `4033efca0e6c1606bd2ec3870d4cb19d0dba0ad0160dbfb616e66cae969ed68c`（地址和校验和写在 `ort-sys` 2.0.0-rc.15 的 `build/download/dist.tsv` 里，编译时下载、核对） | 静态链接进 Captae 的程序 |
 | Linux | 官方 1.32.0 的动态库 `libonnxruntime.so.1.32.0`（1.31 以上都行），原样不改。Captae 运行时按完整路径加载，找的顺序见 `vision/runtime.rs` | `scripts/fetch-sidecars-linux.sh` 取，deb 和 AppImage 里都在 `/usr/lib/Captae/libonnxruntime.so.1.32.0`（和别的附带程序平铺在一起） |
 | Windows | 官方 1.32.0 的 `onnxruntime.dll`（带微软的签名），原样不改 | `scripts/fetch-sidecars-windows.ps1` 取，在安装目录的 `lib\onnxruntime.dll` |
+| macOS（Intel 芯片） | 不带：`ort` 没有这个平台的预编译库，微软从 1.24 起也不出它的动态库，所以 Intel 版没有搜画面 | — |
 
 ## 各平台算哪种精度的模型（2026-12-03）
 

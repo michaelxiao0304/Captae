@@ -16,6 +16,7 @@ const tt = await import('../extension/lib/sites/tiktok.js');
 const x = await import('../extension/lib/sites/x.js');
 const subs = await import('../extension/lib/subs.js');
 const sniff = await import('../extension/lib/sniff.js');
+const article = await import('../extension/lib/article.js');
 
 const loc = href => { const u = new URL(href); return { href: u.href, pathname: u.pathname, search: u.search, origin: u.origin, hostname: u.hostname }; };
 
@@ -118,6 +119,106 @@ test('Instagram 信息流：帖子里的帖子链接都是同一个编号才认�
   assert.equal(ig.owner({ closest: sel => (sel === 'a[href]' ? a : null) }, here).key, 'CCCCC33333');
 });
 
+/* ---- Instagram 图片帖（2026-12-28）：假的多图帖。w 是一张的宽，at 是正在看第几张（从 0 开始），mounted 是网页上现在有的几张 ---- */
+const igFile = n => `https://scontent.cdninstagram.com/v/t51/${n}_n.jpg`;
+function igPost({ code = 'AAAAA11111', kinds = 'iiii', at = 0, mounted = [0, 1], w = 468, article = true, one = false } = {}) {
+  const rect = (left, width) => ({ left, right: left + width, width, height: width, top: 0, bottom: width });
+  const pic = (n, left) => ({ src: igFile(n) + '?stp=dst-jpg_s640', currentSrc: '', closest: () => null, getBoundingClientRect: () => rect(left, w) });
+  const li = (x, width, n) => ({
+    getAttribute: k => (k === 'style' ? `transform: translateX(${x}px);` : null),
+    getBoundingClientRect: () => rect(x - at * w, width),
+    querySelectorAll: sel => (sel === 'img' && n != null ? [pic(n, x - at * w)] : []),
+    querySelector: sel => (sel === 'video' && n != null && kinds[n] === 'v' ? {} : null),
+  });
+  const view = { getBoundingClientRect: () => rect(0, w), parentElement: null };
+  const ul = { parentElement: view, children: [li(kinds.length * w - 1, 1, null), ...mounted.map(k => li(k * w, w, k))] };
+  const links = article ? [{ getAttribute: () => '/nasa/' }, { getAttribute: () => `/nasa/p/${code}/` }] : [{ getAttribute: () => '/nasa/' }];
+  return {
+    localName: article ? 'article' : 'div', getBoundingClientRect: () => rect(0, w),
+    querySelectorAll: sel => (sel === 'ul' ? (one ? [] : [ul]) : sel === 'a[href]' ? links : sel === 'img' ? (one ? [pic(0, 0)] : mounted.map(k => pic(k, (k - at) * w))) : []),
+    querySelector: sel => (sel === 'video' && one && kinds[0] === 'v' ? {} : null),
+  };
+}
+/** 假的接口回应：kinds 里 i 是图片、v 是视频 */
+const igReply = (kinds, from = 0) => {
+  const one = (k, n) => ({ media_type: k === 'v' ? 2 : 1, image_versions2: { candidates: [{ width: 640, height: 640, url: igFile(n + from) + '?w=640' }, { width: 3072, height: 3072, url: igFile(n + from) + '?w=3072' }] } });
+  const all = [...kinds].map(one);
+  return ig.parseMedia({ items: [{ ...(all.length > 1 ? { carousel_media: all } : all[0]), caption: { text: 'The Swan\n Nebula' }, user: { username: 'nasa' } }] });
+};
+const igHome = loc('https://www.instagram.com/');
+
+test('Instagram 图片帖：短编号换成接口的数字编号（2026-12-28 对过真帖子），私密帖子后面多出来的 28 个字符不算', () => {
+  assert.equal(ig.mediaId('DhOfe18DDlr'), '4057318773249292651');
+  assert.equal(ig.mediaId('DhOfe18DDlr' + 'x'.repeat(28)), '4057318773249292651');
+  assert.equal(ig.mediaId('不是编号'), '');
+  assert.equal(ig.mediaId(''), '');
+});
+
+test('Instagram 图片帖：整条帖子的图从接口来，每张取最大的一档；正在看的是第几张从网页上看', async () => {
+  const box = igPost({ kinds: 'iiii', at: 1, mounted: [0, 1, 2] });
+  const got = await ig.images(box, igHome, async code => (assert.equal(code, 'AAAAA11111'), igReply('iiii')));
+  assert.deepEqual(got.list.map(p => p.url), [0, 1, 2, 3].map(n => igFile(n) + '?w=3072'));
+  assert.equal(got.active, 1);
+  assert.equal(got.partial, false);
+  assert.equal(got.title, 'The Swan Nebula');
+  assert.equal(got.author, '@nasa');
+  // 只有一张的帖子没有 <ul>
+  const single = await ig.images(igPost({ kinds: 'i', one: true }), igHome, async () => igReply('i'));
+  assert.deepEqual([single.list.length, single.active, single.partial], [1, 0, false]);
+});
+
+test('Instagram 图片帖：图片和视频混着的只列图片，第几张按帖子里的顺序；翻到视频那张时不当图片帖', async () => {
+  const got = await ig.images(igPost({ kinds: 'ivii', at: 2, mounted: [1, 2, 3] }), igHome, async () => igReply('ivii'));
+  assert.deepEqual(got.list.map(p => p.pos), [0, 2, 3]);
+  assert.equal(got.active, 1, '正在看第 3 张，是列表里的第 2 个');
+  const s = ig.slidesOf(igPost({ kinds: 'ivii', at: 1, mounted: [0, 1, 2] }));
+  assert.equal(s.list[s.active].video, true);
+});
+
+test('Instagram 图片帖：信息流里正看着图片，认得出帖子就下图片；认不出时不放按钮，不拿帖子里的视频顶上', () => {
+  const at = (post, links) => {
+    const art = { ...post, querySelector: sel => (sel === 'video' ? {} : null) };
+    if (links) art.querySelectorAll = sel => (sel === 'a[href]' ? links.map(h => ({ getAttribute: () => h })) : post.querySelectorAll(sel));
+    const box = () => ({ getBoundingClientRect: () => ({ width: 24, height: 24, left: 0, top: 0 }) });
+    const bar = { parentElement: null }, item = { ...box(), parentElement: bar }, btn = { ...box(), parentElement: item };
+    bar.children = [box(), box(), box(), item];
+    item.children = [btn];
+    const svg = { ...box(), getAttribute: () => '分享', closest: sel => (sel === 'article' ? art : btn) };
+    return ig.slots({ querySelectorAll: () => [svg] }, igHome).map(x => [x.image, x.videos.length]);
+  };
+  const two = ['/nasa/p/AAAAA11111/', '/nasa/p/BBBBB22222/'];
+  assert.deepEqual(at(igPost({ kinds: 'iv', at: 0 })), [[true, 0]]);
+  assert.deepEqual(at(igPost({ kinds: 'iv', at: 1 })), [[false, 1]]);
+  assert.deepEqual(at(igPost({ kinds: 'iv', at: 0 }), two), []);
+  assert.deepEqual(at(igPost({ kinds: 'iv', at: 1 }), two), [[false, 1]]);
+});
+
+test('Instagram 图片帖：接口读不到、回的是另一条帖子时，只给网页上已经显示出来的，并标明不全', async () => {
+  for (const read of [async () => null, async () => igReply('iiii', 50)]) {
+    const got = await ig.images(igPost({ kinds: 'iiii', at: 0, mounted: [0, 1] }), igHome, read);
+    assert.deepEqual(got.list.map(p => ig.fileOf(p.url)), ['0_n.jpg', '1_n.jpg']);
+    assert.equal(got.active, 0);
+    assert.equal(got.partial, true);
+  }
+  // 张数齐了也要标：网页上的那一档可能比原图小
+  assert.equal((await ig.images(igPost({ kinds: 'ii', mounted: [0, 1] }), igHome, async () => null)).partial, true);
+});
+
+test('Instagram 图片帖：评论里的动图（cdn.fbsbx.com，300 多像素宽）不当成帖子的图', () => {
+  const gif = { src: 'https://cdn.fbsbx.com/v/giphy.gif', closest: () => null, getBoundingClientRect: () => ({ left: 0, right: 307, width: 307 }) };
+  const col = { querySelectorAll: sel => (sel === 'img' ? [gif] : []), querySelector: () => null };
+  assert.deepEqual(ig.slidesOf(col), { list: [], active: -1 });
+});
+
+test('Instagram 图片帖：帖子页和弹窗没有 <article>，按网址认；网址不是 /p/ 的认不出', () => {
+  const box = igPost({ article: false });
+  assert.equal(ig.note(box, loc('https://www.instagram.com/nasa/p/BBBBB22222/?img_index=2')).key, 'BBBBB22222');
+  assert.equal(ig.note(box, igHome), null);
+  assert.equal(ig.note(box, loc('https://www.instagram.com/reel/BBBBB22222/')), null);
+  assert.equal(ig.note(igPost(), loc('https://www.instagram.com/p/BBBBB22222/')).key, 'AAAAA11111', '信息流的帖子看自己的链接，不看网址');
+  assert.equal(ig.imageMeta(igPost(), igHome).title, '@nasa AAAAA11111');
+});
+
 test('Facebook 信息流：只认帖子头上的链接，评论区里别人贴的 Reel 不算；时间链接还是「#」时认不出', () => {
   const POST = '[aria-posinset], [role=article]';
   const post = { querySelectorAll: () => list };
@@ -188,6 +289,114 @@ test('X 图片帖：没有 /photo/ 链接时仍从 pbs.twimg.com/media/ 图片�
   assert.equal(ov.key, '1999');
   assert.equal(x.owner({ ...v, closest: sel => (sel === 'article' ? quoted : null) }, detailLoc), null);
   assert.equal(x.owner(v, loc('https://x.com/home')), null);
+});
+
+test('X 普通帖子存成 Markdown：标题、日期、折叠的长帖、长文卡片、引用的帖子不算到外面这条头上', () => {
+  const p = { url: 'https://x.com/dotey/status/2137449297092243533', user: 'dotey', key: '2137449297092243533' };
+  const art = {}, quoted = {};
+  const at = (a, o) => ({ closest: sel => (sel === 'article' ? a : null), ...o });
+  const text = (a, s, buttons = []) => at(a, {
+    textContent: s + buttons.map(b => b.textContent).join(''),
+    querySelectorAll: () => buttons,
+    cloneNode: () => ({ textContent: s, querySelectorAll: () => [] }),
+  });
+  // 引用的帖子是嵌着的 <article>
+  Object.assign(quoted, { parentElement: { closest: () => art }, contains: e => e.closest('article') === quoted });
+  const post = els => Object.assign(art, { querySelectorAll: sel => (sel === 'article' ? [quoted] : sel.startsWith('a[') ? (els.links || []).filter(l => !/\/status\//.test(sel) || sel === `a[href$="/status/${l.id}"]`) : sel.includes('tweetText') ? els.texts || [] : els[sel] || []) });
+
+  // 引用的帖子的正文排在前面也不取
+  const own = text(art, '\n 第一行  标题\n第二行');
+  post({ texts: [text(quoted, '引用的话'), own] });
+  assert.equal(article.postText(art), own);
+  const a = article.readPost(art, p);
+  assert.equal(a.title, '第一行 标题');
+  assert.equal(a.author, '@dotey');
+  assert.equal(a.date, '2026-12-28', '日期从帖子编号算');
+  const head = article.frontMatter(a);
+  assert.ok(head.endsWith('---\n\n') && !head.includes('\n# '), '帖子不另起一行标题');
+  assert.ok(article.frontMatter({ ...a, noHeading: false }).endsWith('\n# 第一行 标题\n\n'), '文章照旧有标题');
+
+  // 太长的标题按码点截，不切开 emoji；没有正文的帖子用作者和编号
+  post({ texts: [text(art, '🧵'.repeat(70))] });
+  assert.equal(article.readPost(art, p).title, '🧵'.repeat(60) + '…');
+  post({ texts: [] });
+  assert.equal(article.readPost(art, p).title, '@dotey 2137449297092243533');
+
+  // 「显示更多」只认正文最后面的按钮
+  const more = { textContent: '显示更多' };
+  post({ texts: [text(art, '前一段 ', [more])] });
+  assert.equal(article.moreButton(art), more);
+  post({ texts: [at(art, { textContent: '按钮 后面还有字', querySelectorAll: () => [{ textContent: '按钮' }] })] });
+  assert.equal(article.moreButton(art), null);
+  post({ texts: [text(art, '没有折叠')] });
+  assert.equal(article.moreButton(art), null);
+
+  // 旧版网页的「显示更多」在正文外面
+  const oldMore = at(art, { textContent: 'Show more' });
+  post({ texts: [text(art, '前一段')], '[data-testid="tweet-text-show-more-link"]': [oldMore] });
+  assert.equal(article.moreButton(art), oldMore);
+
+  // 长文卡片：指向这条帖子、里面有图的链接；时间那个链接里没有图
+  const link = (img, id = p.key) => at(art, { id, querySelector: () => (img ? {} : null) });
+  post({ links: [link(false)] });
+  assert.equal(article.articleCard(art, p.key), false);
+  post({ links: [link(false), link(true)] });
+  assert.equal(article.articleCard(art, p.key), true);
+  post({ links: [link(false), link(true, '2130000000000000001')] });
+  assert.equal(article.articleCard(art, p.key), false, '带图的链接指向别的帖子');
+
+  // 视频的封面也可能是 /media/ 的图，站点模块会把播放器里那张当成配图：只按视频写一次
+  const poster = 'https://pbs.twimg.com/media/VVV111?format=jpg&name=medium';
+  post({ video: [at(art, { poster })] });
+  const photos = a => (a === art ? ['https://pbs.twimg.com/media/VVV111?format=jpg&name=large', 'https://pbs.twimg.com/media/PPP222?format=jpg&name=large'] : []);
+  Object.assign(quoted, { tagName: 'ARTICLE', closest: () => null, querySelector: () => null, querySelectorAll: () => [] });
+  const out = article.postMarkdown(art, { url: p.url, photos });
+  assert.deepEqual(out.images.map(i => i.url), ['https://pbs.twimg.com/media/PPP222?format=jpg&name=large', poster]);
+
+  // 引用的帖子是哪条：地址在外面那层链接上
+  Object.assign(quoted, { closest: () => ({ querySelectorAll: () => [{ getAttribute: () => '/q_b/status/2136000000000000001' }] }) });
+  assert.deepEqual(article.quotedPost(art), { user: 'q_b', id: '2136000000000000001', url: 'https://x.com/q_b/status/2136000000000000001' });
+  // X 在引用框里只放长帖的前 280 个字符，没有别的记号：按长度估，中文算两个，链接算 23 个
+  const body = (s, lang = 'zh', links = []) => ({ textContent: s + links.join(''), lang, querySelectorAll: () => links.map(textContent => ({ textContent })), cloneNode: () => ({ textContent: s + links.join(''), querySelectorAll: () => [] }) });
+  assert.equal(article.looksCut(body('字'.repeat(123))), true);
+  assert.equal(article.looksCut(body('字'.repeat(122))), false);
+  assert.equal(article.looksCut(body('a'.repeat(222), 'en')), false);
+  assert.equal(article.looksCut(body('a'.repeat(222), 'en', ['example.com/a/very/long/link…'])), true);
+  assert.equal(article.looksCut(body('字'.repeat(100), '')), true, '译文门槛低一些');
+  assert.equal(article.safeName('We’ve improved sound generation.'), 'We’ve improved sound generation');
+});
+
+test('X：带社群笔记的帖子整条包在一个 role="link" 里，不当成引用', () => {
+  // 只认这几种选择器的小元素树
+  const el = (kind, ...kids) => {
+    const n = { kind, tagName: kind === 'article' ? 'ARTICLE' : 'DIV', kids, parentElement: null };
+    for (const k of kids) k.parentElement = n;
+    const is = (e, sel) => sel.split(', ').some(s => ({ article: 'article', '[role="link"]': 'link', '[data-testid="User-Name"]': 'name', '[data-testid="tweetText"]': 'text', 'a[href*="/status/"]': 'a' })[s] === e.kind);
+    const all = e => e.kids.flatMap(k => [k, ...all(k)]);
+    return Object.assign(n, {
+      querySelectorAll: sel => all(n).filter(e => is(e, sel)),
+      querySelector: sel => all(n).find(e => is(e, sel)) || null,
+      contains: e => e === n || all(n).includes(e),
+      closest: sel => { let e = n; while (e && !is(e, sel)) e = e.parentElement; return e; },
+    });
+  };
+  const a = href => Object.assign(el('a'), { getAttribute: () => href });
+  const own = () => a('/me/status/2137000000000000001'), loc = { pathname: '/home' };
+
+  // 新版网页：没有引用；有引用时只算引用自己外面那层
+  let art = el('article', el('link', own(), el('text')));
+  assert.equal(x.quoteBox(art), null);
+  let box = el('link', a('/q_b/status/2136000000000000001'), el('article', el('text')));
+  art = el('article', el('link', own(), el('text'), box));
+  assert.equal(x.quoteBox(art), box);
+  assert.equal(x.note(art, loc)?.key, '2137000000000000001', '编号是外面这条的');
+
+  // 旧版网页：引用是一块 role="link"，靠作者名认
+  art = el('article', el('link', el('name', own()), el('text')));
+  assert.equal(x.quoteOf(art), null);
+  box = el('link', el('name'), el('text'));
+  art = el('article', el('link', el('name', own()), el('text'), box));
+  assert.equal(x.quoteBox(art), box);
 });
 
 test('字幕语言代码：B 站 AI 字幕 ai-zh 的语言是 zh（原来取成 ai，显示成「ai（ZH）」）', () => {
@@ -606,7 +815,7 @@ test('去向怎么定：服务器连着才看选的是哪边；服务器连不�
 
 test('settings 消息只收设置表里的键、类型要对：网页部件也发这条消息，不能借它改去向、服务器、登录状态的开关', () => {
   const P = settingsLib.settingsPatch;
-  assert.deepEqual(Object.keys(settingsLib.DEF).sort(), ['inj', 'intro', 'qpref', 'xorig', 'xtheme']);
+  assert.deepEqual(Object.keys(settingsLib.DEF).sort(), ['inj', 'intro', 'qpref', 'small', 'xorig', 'xtheme']);
   assert.deepEqual(P({ inj: false, intro: true, qpref: '720p', xorig: true, xtheme: 'dark' }), { inj: false, intro: true, qpref: '720p', xorig: true, xtheme: 'dark' });
   assert.deepEqual(P({ qpref: '' }), { qpref: '' });
   // 别的键一律丢掉（审查里的做法：把 server.url 换成别的地址、host 照旧，再把 dest 改成 server）
@@ -616,6 +825,26 @@ test('settings 消息只收设置表里的键、类型要对：网页部件也�
   assert.deepEqual(P({ qpref: 'x'.repeat(33) }), {});
   assert.deepEqual(P({ __proto__: { inj: false } }), {});
   for (const bad of [null, undefined, 'inj', 3, []]) assert.deepEqual(P(bad), {});
+});
+
+test('点名要某一路（stream）：跟清晰度、格式一起交给服务器；老服务器不认这一项（400），去掉再交一次；没点名的 400 不重试', async () => {
+  let old = false;
+  const b = paired(fakeBrowser(async req => {
+    if (req.path === '/ext/v1/me') return { status: 200, body: { server: { free: 5e9, version: '1.0.0' } } };
+    if (old && 'stream' in req.body) return { status: 400, body: '不收 stream' };
+    if (req.body.url.endsWith('/bad')) return { status: 400, body: '这个地址下不了' };
+    return { status: 200, body: { id: 1, state: 'queue' } };
+  }));
+  const srv = serverOf(b);
+  const want = { url: 'https://example.com/w', quality: '1080p', format: 'WebM', stream: '303' };
+  const adds = () => b.calls.filter(c => c.path === '/ext/v1/add').map(c => c.body);
+  await srv.add(want);
+  assert.deepEqual(adds(), [want]);
+  old = true;
+  assert.equal((await srv.add(want)).id, server.SRV_BASE + 1);
+  assert.deepEqual(adds().slice(1), [want, { url: want.url, quality: '1080p', format: 'WebM' }]);
+  await assert.rejects(srv.add({ url: 'https://example.com/bad' }), { code: 'SRV_FAILED', message: '这个地址下不了' });
+  assert.equal(adds().length, 4);
 });
 
 test('服务器在反向代理后面停掉：502 这一类也记成连不上、说 SRV_OFFLINE（原来是「没办成 / HTTP 502」，状态 10 分钟不变、不退回本机）；服务器自己说没办成的不改状态', async () => {
@@ -920,4 +1149,416 @@ test('定格版里那一小段脚本的哈希和脚本对得上（写死的，ht
   const { boot } = await import('../extension/lib/snapshot.js');
   const d = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(boot.code))).toString('base64');
   assert.equal(boot.hash, `'sha256-${d}'`);
+});
+
+/* ---- Threads（2026-12-29）：照真网页的样子搭的假帖子。kinds 里 i 是图片、v 是视频、c 是只有封面的视频（还没放上来） ---- */
+const threads = await import('../extension/lib/sites/threads.js');
+/** 最小的假 DOM：只认这几种选择器，够站点模块用 */
+function el(localName, attrs = {}, ...children) {
+  const e = { localName, attrs, children: children.filter(c => typeof c === 'object'), parentElement: null, textContent: children.map(c => (typeof c === 'string' ? c : c.textContent)).join('') };
+  for (const c of e.children) c.parentElement = e;
+  e.src = attrs.src || '';
+  e.currentSrc = '';
+  e.getAttribute = k => attrs[k] ?? null;
+  e.getBoundingClientRect = () => ({ height: attrs.h ?? 36, width: 40 });
+  const one = (s, n) => {
+    const m = s.match(/^(\w+)?((?:\[[^\]]+\])*)$/);
+    if (!m || (m[1] && n.localName !== m[1])) return false;
+    return [...m[2].matchAll(/\[([\w-]+)(?:(\*)?="?([^"\]]*)"?)?\]/g)].every(([, k, star, v]) => n.attrs[k] != null && (v == null || (star ? n.attrs[k].includes(v) : n.attrs[k] === v)));
+  };
+  const hit = (sel, n) => sel.split(/\s*,\s*/).some(s => {
+    const ps = s.split(/\s+/);
+    if (!one(ps.pop(), n)) return false;
+    let p = n.parentElement;
+    while (ps.length) { while (p && !one(ps[ps.length - 1], p)) p = p.parentElement; if (!p) return false; ps.pop(); p = p.parentElement; }
+    return true;
+  });
+  e.matches = s => hit(s, e);
+  e.closest = s => { for (let n = e; n; n = n.parentElement) if (hit(s, n)) return n; return null; };
+  e.querySelectorAll = s => e.children.flatMap(c => [...(hit(s, c) ? [c] : []), ...c.querySelectorAll(s)]);
+  e.querySelector = s => e.querySelectorAll(s)[0] || null;
+  return e;
+}
+const thFile = n => `https://scontent.cdninstagram.com/v/t51/${n}_n.jpg`;
+const thBtn = () => el('div', {}, el('div', { role: 'button' }, el('svg')));
+function thPost({ code = 'AAAAA1', user = 'some.one', kinds = '', link = true, preview = false, text = '你好  Threads', nested = [] } = {}) {
+  const tile = (k, n) => k === 'i'
+    ? el('div', {}, el('picture', {}, el('img', { src: thFile(n) + '?w=640', srcset: `${thFile(n)}?a=1,2&w=640 640w,${thFile(n)}?a=1,2&w=2000 2000w,${thFile(n)}?a=1,2&w=1080 1080w` })))
+    : el('div', {}, el('img', { height: '100%', src: thFile(n) + '?cover' }), el('div', {}, ...(k === 'v' ? [el('div', {}, el('video'))] : [])), el('div', { role: 'button' }, el('svg')));
+  return el('div', { 'data-pressable-container': 'true' },
+    el('a', { href: `/@${user}` }, el('picture', {}, el('img', { src: 'https://scontent.cdninstagram.com/v/avatar.jpg' }))),
+    link ? el('a', { href: `/@${user}/post/${code}` }, el('time', {}, '1h')) : el('div'),
+    el('span', { dir: 'auto' }, text),
+    preview ? el('a', { href: 'https://l.threads.com/?u=x' }, el('div', {}, el('img', { height: '100%', src: thFile('link') }))) : el('div'),
+    el('div', { h: 280 }, ...[...kinds].map(tile)),
+    ...nested,
+    el('div', { h: 36 }, thBtn(), thBtn(), thBtn(), thBtn()));
+}
+const thDoc = (...posts) => el('body', {}, ...posts);
+const thHome = loc('https://www.threads.com/');
+
+test('Threads：帖子地址（个人主页、别的网站不算），面板认得帖子页', () => {
+  assert.deepEqual(threads.postOf('/@nasa/post/Df-IxZ8AgOO'), { user: 'nasa', code: 'Df-IxZ8AgOO' });
+  assert.deepEqual(threads.postOf('https://www.threads.net/@some.one_1/post/Df-IxZ8AgOO/media?x=1'), { user: 'some.one_1', code: 'Df-IxZ8AgOO' });
+  for (const u of ['/@nasa', '/@nasa/replies', 'https://www.instagram.com/@nasa/post/Df-IxZ8AgOO', '/@nasa/post/%E0%A4%A']) assert.equal(threads.postOf(u), null, u);
+  assert.equal(sniff.pageSite('https://www.threads.com/@nasa/post/Df-IxZ8AgOO'), 'Threads');
+  assert.equal(sniff.pageSite('https://www.threads.com/@nasa'), null);
+});
+
+test('Threads：srcset 逗号后面没有空格、地址里也有逗号，取最大的一档', () => {
+  assert.equal(threads.biggest('https://a/1.jpg?x=1,2 640w,https://a/2.jpg?x=1,2 2000w, https://a/3.jpg 1080w'), 'https://a/2.jpg?x=1,2');
+  assert.equal(threads.biggest(''), '');
+});
+
+test('Threads 按钮：单个视频、图片、混着放各是哪一种；没有图片和视频、只有链接预览图、视频还没放上来的不放', () => {
+  const doc = thDoc(thPost({ kinds: 'v' }), thPost({ code: 'BBBBB1', kinds: 'ii' }), thPost({ code: 'CCCCC1', kinds: 'ivv' }), thPost({ code: 'DDDDD1' }), thPost({ code: 'EEEEE1', preview: true }), thPost({ code: 'FFFFF1', kinds: 'c' }));
+  const s = threads.slots(doc, thHome);
+  assert.deepEqual(s.map(x => [x.videos.length, x.image, x.multi]), [[1, false, false], [0, true, false], [2, false, true]]);
+  for (const x of s) {
+    assert.equal(x.bar.children.length, 4, '放在帖子底下那一排，不是多张那一长条');
+    assert.equal(x.after, x.bar.children[3], '分享后面');
+  }
+});
+
+test('Threads：视频是哪条帖子、第几个；读回来的编号或者封面对上才算', () => {
+  const box = thPost({ kinds: 'ivv' });
+  thDoc(box);
+  const [v1, v2] = box.querySelectorAll('video');
+  const o = threads.owner(v2, loc('https://www.threads.com/@other/post/ZZZZZ1'));
+  assert.deepEqual([o.url, o.key, o.n, o.of, o.mixed], ['https://www.threads.com/@some.one/post/AAAAA1', 'AAAAA1', 3, 3, true]);
+  assert.equal(o.match('123', thFile(2) + '?stp=x'), true, '列表里封面一样的那一项');
+  assert.equal(o.match('124', thFile(1)), false);
+  assert.equal(o.match('AAAAA1', ''), true, '列表本身的编号');
+  assert.equal(o.match(null, ''), null);
+  assert.equal(threads.owner(v1, thHome).n, 2);
+  const one = thPost({ kinds: 'v' });
+  const oo = threads.owner(one.querySelector('video'), thHome);
+  assert.deepEqual([oo.of, oo.mixed, oo.match('AAAAA1', 'https://x/other.jpg'), oo.match('BBBBB1', 'https://x/other.jpg')], [1, false, true, false]);
+});
+
+test('Threads：引用的帖子各管各的；没有自己链接的查看器看网址，引用的不看', () => {
+  const q = thPost({ code: 'QQQQQ1', user: 'quoted', kinds: 'v' });
+  const box = thPost({ nested: [q] });
+  const s = threads.slots(thDoc(box), thHome);
+  assert.equal(s.length, 1, '外层自己没有图片和视频');
+  assert.equal(threads.owner(s[0].videos[0], thHome).key, 'QQQQQ1');
+  const here = loc('https://www.threads.com/@some.one/post/VVVVV1/media');
+  const viewer = thPost({ kinds: 'v', link: false });
+  thDoc(viewer);
+  assert.equal(threads.owner(viewer.querySelector('video'), here).key, 'VVVVV1');
+  assert.equal(threads.owner(viewer.querySelector('video'), thHome), null);
+  const lost = thPost({ kinds: 'v', link: false });
+  thDoc(thPost({ nested: [lost] }));
+  assert.equal(threads.owner(lost.querySelector('video'), here), null);
+});
+
+test('Threads 图片帖：每张取最大的一档，头像不算；文件名是帖子开头的字', () => {
+  const box = thPost({ kinds: 'ii' });
+  assert.deepEqual(threads.images(box).list, [0, 1].map(n => ({ shown: thFile(n) + '?w=640', url: thFile(n) + '?a=1,2&w=2000', jpg: '', pos: n })));
+  assert.deepEqual(threads.imageMeta(box, thHome), { title: '你好 Threads', author: '@some.one' });
+  assert.equal(threads.imageMeta(thPost({ kinds: 'i', text: '' }), thHome).title, '@some.one AAAAA1');
+  assert.equal(threads.note(box, thHome).match('AAAAA1'), true);
+});
+
+/* ---- X 帖子做成图片：从网页上读（2026-12-29）。HTML 照没登录时真网页的样子抄的，去掉了样式用的类名 ---- */
+const xcard = await import('../extension/lib/xcard.js');
+/** 一段 HTML → 够 xcard.js、article.js、x.js 用的假 DOM。选择器认 标签、.类名、[属性]（= *= ^= $=）、后代、逗号 */
+function dom(html) {
+  const unesc = s => s.replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  const parts = s => s.match(/(?:\[[^\]]*\]|[^,\[])+/g).map(x => x.trim());
+  const one = (s, n) => {
+    const m = s.match(/^([\w-]*)((?:\.[\w-]+|\[[^\]]+\])*)$/);
+    if (m[1] && m[1].toUpperCase() !== n.tagName.toUpperCase()) return false;
+    return (m[2].match(/\.[\w-]+|\[[^\]]+\]/g) || []).every(c => {
+      if (c[0] === '.') return (n.attrs.class || '').split(' ').includes(c.slice(1));
+      const [, k, op, v] = c.match(/^\[([\w-]+)(?:([*^$]?=)"?([^"]*)"?)?\]$/), x = n.attrs[k];
+      return x != null && (!op || (op === '=' ? x === v : op === '*=' ? x.includes(v) : op === '^=' ? x.startsWith(v) : x.endsWith(v)));
+    });
+  };
+  const hit = (sel, n) => parts(sel).some(s => {
+    const ps = s.match(/(?:\[[^\]]*\]|[^\s\[])+/g);
+    if (!one(ps.pop(), n)) return false;
+    for (let p = n.parentElement; ps.length; p = p.parentElement) { if (!p) return false; if (one(ps[ps.length - 1], p)) ps.pop(); }
+    return true;
+  });
+  class Node {
+    constructor(tag, attrs) { Object.assign(this, { nodeType: 1, tagName: /^(svg|use|g|lineargradient)$/i.test(tag) ? tag : tag.toUpperCase(), attrs, childNodes: [], parentElement: null }); }
+    get children() { return this.childNodes.filter(c => c.nodeType === 1); }
+    get textContent() { return this.childNodes.map(c => (c.nodeType === 3 ? c.nodeValue : c.textContent)).join(''); }
+    get innerHTML() { return JSON.stringify(this.childNodes, (k, v) => (k === 'parentElement' ? undefined : v)); }
+    get src() { return this.attrs.src || ''; }
+    get alt() { return this.attrs.alt || ''; }
+    get lang() { return this.attrs.lang || ''; }
+    get poster() { return this.attrs.poster || ''; }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    get localName() { return this.tagName.toLowerCase(); }
+    matches(q) { return hit(q, this); }
+    getBoundingClientRect() { return { width: 40, height: +this.attrs.h || 0 }; }
+    compareDocumentPosition(n) { const l = root.all(); return l.indexOf(n) > l.indexOf(this) ? 4 : 2; }
+    all() { return this.children.flatMap(c => [c, ...c.all()]); }
+    querySelectorAll(s) { return this.all().filter(n => hit(s, n)); }
+    querySelector(s) { return this.querySelectorAll(s)[0] || null; }
+    closest(s) { for (let n = this; n; n = n.parentElement) if (hit(s, n)) return n; return null; }
+    contains(n) { for (; n; n = n.parentElement) if (n === this) return true; return false; }
+    put(c) { c.parentElement = this; this.childNodes.push(c); return c; }
+    cloneNode() { const n = new Node(this.tagName, this.attrs); for (const c of this.childNodes) n.put(c.nodeType === 3 ? { ...c } : c.cloneNode()); return n; }
+    swap(...by) { const l = this.parentElement.childNodes; l.splice(l.indexOf(this), 1, ...by); }
+    remove() { this.swap(); }
+    replaceWith(s) { this.swap({ nodeType: 3, nodeValue: s }); }
+  }
+  const root = new Node('body', {});
+  let at = root;
+  for (const [, close, tag, attrs, text] of html.matchAll(/<(\/?)([\w-]+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>|([^<]+)/g)) {
+    if (text != null) at.put({ nodeType: 3, nodeValue: unesc(text) });
+    else if (close) at = at.parentElement;
+    else {
+      const n = at.put(new Node(tag, Object.fromEntries([...attrs.matchAll(/([\w-]+)(?:="([^"]*)")?/g)].map(([, k, v]) => [k, unesc(v || '')]))));
+      if (!/^(img|br)$/i.test(tag)) at = n;
+    }
+  }
+  return root;
+}
+const XHOME = { pathname: '/home' };
+const xName = (user, name, badge = 'premium', shape = 'full', size = 'normal') => `
+  <div class="x-avatar rounded-${shape}"><img alt="@${user}" src="https://pbs.twimg.com/profile_images/1/${user}_${size}.jpg"></div>
+  <div><span><a href="/${user}"><div dir="auto">${name}</div></a>${badge ? `<div><svg><use href="#icon-verified-${badge}-color"></use></svg><img alt="Org" src="https://pbs.twimg.com/profile_images/9/org_normal.jpg"></div>` : ''}</span>
+  <span><a href="/${user}"><span dir="ltr">@${user}</span></a></span></div>`;
+const xText = (runs, lang = 'en') => `<div dir="auto" class="whitespace-pre-wrap" lang="${lang}"><span>${runs}</span></div>`;
+const xBar = (reply, like) => `<div role="group"><div data-engagement-action="reply"><button aria-label="${reply}"></button></div><div data-engagement-action="like"><button aria-label="${like}"><span>1.9万</span></button></div></div>`;
+const xPhoto = (id, post, n) => `<div><img width="1818" height="1212" alt="图像" src="https://pbs.twimg.com/media/${id}?format=png&amp;name=small"><a href="${post}/photo/${n}"><span>查看媒体</span></a></div>`;
+const xCardOf = (html, l = XHOME) => xcard.readCard(dom(html).querySelector('article'), l);
+
+test('X 帖子做成图片：从新版网页上读出卡片要的数据；引用的帖子的正文、图片、作者不算到外面这条头上', () => {
+  const me = '/NASA/status/2137605016827400599';
+  const p = xCardOf(`<article>${xName('NASA', 'NASA 🚀', 'government', '[10%]')}<a href="${me}">9小时</a>
+    ${xText(`<span>Rolling out at </span><span><a href="/NASAKennedy">@NASAKennedy</a></span><span>\n\nLatest: </span><span><a href="https://t.co/x" title="https://www.nasa.gov/blogs/missions/">nasa.gov/blogs/missi…</a></span>`)}
+    ${xPhoto('AAA', me, 1)}${xPhoto('BBB', me, 2)}
+    <div role="link"><a href="/claudeai/status/2135097185549070631"></a><article>${xName('claudeai', 'Claude', 'premium', 'full', 'mini')}
+      <div dir="auto" class="whitespace-pre-wrap" lang="en"><span>Quoted </span><span><span>#Tesla</span></span></div>
+      <div><video poster="https://pbs.twimg.com/media/VVV?format=jpg&amp;name=medium"></video><img alt="视频缩略图" src="https://pbs.twimg.com/media/VVV?format=jpg&amp;name=medium"></div></article></div>
+    ${xBar('1054 条回复。回复', '19741 次点赞。点赞')}</article>`);
+  const { quote, ...own } = p;
+  assert.deepEqual(own, {
+    id: '2137605016827400599', url: 'https://x.com' + me, name: 'NASA 🚀', handle: 'NASA', verified: 'gray', square: true,
+    avatar: 'https://pbs.twimg.com/profile_images/1/NASA_400x400.jpg', created: '2026-12-28T17:42:05.449Z',
+    segs: [{ s: 'Rolling out at ', link: false }, { s: '@NASAKennedy', link: true }, { s: '\n\nLatest: ', link: false }, { s: 'nasa.gov/blogs/missi…', link: true }],
+    truncated: false,
+    media: ['AAA', 'BBB'].map(id => ({ kind: 'photo', url: `https://pbs.twimg.com/media/${id}?format=png&name=large`, w: 1818, h: 1212 })),
+    linkCard: null, likes: 19741, replies: 1054,
+  });
+  assert.equal(quote.id, '2135097185549070631');
+  assert.deepEqual([quote.name, quote.handle, quote.verified, quote.square, quote.avatar], ['Claude', 'claudeai', 'blue', false, 'https://pbs.twimg.com/profile_images/1/claudeai_400x400.jpg']);
+  assert.deepEqual(quote.segs, [{ s: 'Quoted ', link: false }, { s: '#Tesla', link: true }]);
+  // 视频封面也是 /media/ 的图时只算一个视频
+  assert.deepEqual(quote.media.map(m => m.kind), ['video']);
+  assert.equal(quote.truncated, false);
+  assert.equal(xcard.imageUrls(p).length, 5);
+
+  // 自己没有正文、图片：不拿引用的顶上
+  const bare = xCardOf(`<article>${xName('a', 'A', '')}<a href="/a/status/2137605016827400599">1</a><div role="link"><a href="/b/status/2135097185549070631"></a><article>${xName('b', 'B')}${xText('<span>quoted</span>')}${xPhoto('QQQ', '/b/status/2135097185549070631', 1)}</article></div>${xBar('回复', '1.9K likes')}</article>`);
+  assert.deepEqual([bare.segs, bare.media, bare.verified, bare.quote.media.length], [[], [], '', 1]);
+  // 没有数字、只有缩写：0，不画
+  assert.deepEqual([bare.replies, bare.likes], [0, 0]);
+  // 什么也没有（删掉的、被限制的）：null
+  assert.equal(xCardOf(`<article>${xName('a', 'A')}<a href="/a/status/2137605016827400599">1</a></article>`), null);
+});
+
+test('X 帖子做成图片：大图、小图链接卡片，长文卡片；5 张以上的图取小一档；折叠的长帖认得出', () => {
+  const post = (inner, text = xText('<span>hi</span>')) => xCardOf(`<article>${xName('vercel', 'Vercel', 'business')}<a href="/vercel/status/2133313310997033451">1</a>${text}${inner}${xBar('1,234 Replies. Reply', '1.234 „Gefällt mir“-Angaben')}</article>`);
+  const large = post('<div><a href="https://t.co/m"><div><img src="https://pbs.twimg.com/card_img/2/M?format=png&amp;name=medium"></div><div><div><div dir="auto">Node.js 30</div></div></div></a><a href="https://t.co/m"><div>自 vercel.com</div></a></div>');
+  assert.deepEqual(large.linkCard, { title: 'Node.js 30', desc: '', domain: 'vercel.com', img: 'https://pbs.twimg.com/card_img/2/M?format=png&name=medium' });
+  assert.deepEqual([large.verified, large.replies, large.likes], ['gold', 1234, 1234]);
+  const small = post('<a href="https://t.co/n"><div><div><svg></svg></div></div><div><div>bbc.co.uk</div><div>Title</div><div>Desc</div></div></a>');
+  assert.deepEqual(small.linkCard, { title: 'Title', desc: 'Desc', domain: 'bbc.co.uk', img: '' });
+  // 正文里的链接不是卡片
+  assert.equal(post('', xText('<span><a href="https://t.co/z">a.com</a></span>')).linkCard, null);
+  const art = post('<a href="/vercel/status/2133313310997033451"><div><img src="https://pbs.twimg.com/media/COVER?format=jpg&amp;name=medium"></div><div dir="auto" class="font-article">长文标题</div><div dir="auto" class="font-article">开头</div></a>', '');
+  assert.deepEqual([art.linkCard.title, art.linkCard.img, art.media], ['长文标题', 'https://pbs.twimg.com/media/COVER?format=jpg&name=large', []]);
+
+  const many = post([1, 2, 3, 4, 5].map(n => xPhoto('P' + n, '/vercel/status/2133313310997033451', n)).join(''));
+  assert.ok(many.media.length === 5 && many.media.every(m => m.url.endsWith('name=medium')));
+  const folded = post('', '<div dir="auto" class="whitespace-pre-wrap" lang="en"><span>前一段 </span><button>显示更多</button></div>');
+  assert.deepEqual([folded.truncated, folded.segs], [true, [{ s: '前一段', link: false }]], '按钮上的字不算正文');
+  // 引用框里只有长帖的前一段：末尾加省略号
+  const cut = post(`<div role="link"><a href="/b/status/2135097185549070631"></a><article>${xName('b', 'B')}${xText(`<span>${'字'.repeat(130)}</span>`, 'zh')}</article></div>`);
+  assert.ok(cut.quote.truncated && cut.quote.segs.map(s => s.s).join('').endsWith('字…'));
+});
+
+test('X 帖子做成图片：旧版网页（data-testid）', t => {
+  const was = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = e => ({ fontSize: e.getAttribute('class') === 'zero' ? '0px' : '15px' });
+  t.after(() => { globalThis.getComputedStyle = was; });
+  const name = (user, nm, badge) => `<div><img alt="" src="https://pbs.twimg.com/profile_images/1/${user}_normal.png"></div><div data-testid="User-Name"><div><span>${nm}</span><img alt="🚀" src="https://abs-0.twimg.com/emoji/v2/svg/1f680.svg"><svg data-testid="icon-verified">${badge}</svg></div><div><span>@${user}</span><span>·</span><a href="/${user}/status/${user === 'alice' ? '20' : '2136000000000000001'}"><time datetime="2006-03-21T20:50:14.000Z">1</time></a></div></div>`;
+  const p = xCardOf(`<article>${name('alice', 'Alice', '<g><linearGradient></linearGradient></g>')}
+    <div data-testid="tweetText" lang="en"><span>Hi </span><img alt="🎄" src="https://abs-0.twimg.com/emoji/v2/svg/1f384.svg"><a href="https://t.co/x"><span class="zero">https://</span>a.com/long<span class="zero">/tail</span><span>…</span></a></div>
+    <a href="/alice/status/20/photo/1"><img alt="Image" src="https://pbs.twimg.com/media/OLD?format=jpg&amp;name=small"></a>
+    <div role="link">${name('bob', 'Bob', '')}<div data-testid="tweetText" lang="en">Quoted</div><img alt="Image" src="https://pbs.twimg.com/media/QQQ?format=jpg&amp;name=small"></div>
+    <div role="group"><button data-testid="reply" aria-label="12 Replies. Reply"></button><button data-testid="unlike" aria-label="3 Likes. Liked"></button></div></article>`);
+  assert.deepEqual([p.id, p.name, p.handle, p.verified, p.replies, p.likes], ['20', 'Alice🚀', 'alice', 'gold', 12, 3]);
+  assert.equal(p.created, '2006-03-21T20:50:14.000Z', '编号不是雪花编号时用网页上的时间');
+  assert.deepEqual(p.segs, [{ s: 'Hi 🎄', link: false }, { s: 'a.com/long…', link: true }]);
+  // 网页上没写宽高：0，content.js 量取回来的图
+  assert.deepEqual(p.media, [{ kind: 'photo', url: 'https://pbs.twimg.com/media/OLD?format=jpg&name=large', w: 0, h: 0 }]);
+  assert.deepEqual([p.quote.handle, p.quote.verified, p.quote.segs[0].s, p.quote.media.length, p.quote.id], ['bob', 'blue', 'Quoted', 1, '2136000000000000001']);
+});
+
+const dy = await import('../extension/lib/sites/douyin.js');
+const found = await import('../extension/lib/found.js');
+
+/** 抖音推荐流、弹窗里的一格（2026-12-30 在真网页上看的样子） */
+function dyCell({ id, e2e = 'feed-video', desc = '', cover = '', dur = NaN, width = 1024, video = true, live = false }) {
+  const imgs = [{ src: 'https://p3-pc.douyinpic.com/aweme/100x100/a.jpeg?from=1&biz_tag=feed_avatar' }, ...(cover ? [{ src: cover }] : [])];
+  return {
+    getAttribute: a => ({ 'data-e2e-vid': id, 'data-e2e': e2e })[a] ?? null,
+    getBoundingClientRect: () => ({ width }),
+    closest: () => (live ? {} : null),
+    querySelector: q => (q === 'video' ? (video ? { duration: dur } : null) : q === '[data-e2e="video-desc"]' ? { innerText: desc } : null),
+    querySelectorAll: () => imgs,
+  };
+}
+const dyDoc = (cells, player = null) => ({ querySelectorAll: () => cells, querySelector: () => player });
+const COVER = 'https://p9-pc-sign.douyinpic.com/tos-cn-p-0015/abc~tplv-dy-360p.jpeg?biz_tag=pcweb_cover&from=1';
+
+test('抖音：推荐流里一格一条，封面不拿头像，标题取第一个话题之前的；藏着的、直播间的、没有视频的不算', () => {
+  const list = dy.posts(dyDoc([
+    dyCell({ id: '7707257961332215091', e2e: 'feed-active-video', desc: '第22集：深度解析周星驰电影《功夫》\n#深度解析 #周星驰展开', cover: COVER, dur: 810.82 }),
+    dyCell({ id: '7715337347079916851', desc: '#影视飓风 #躲猫猫' }),
+    dyCell({ id: '7717209643680970602', width: 0 }),
+    dyCell({ id: '7717209643680970603', live: true }),
+    dyCell({ id: '7717209643680970604', video: false }),
+  ]), loc('https://www.douyin.com/?recommend=1'));
+  assert.deepEqual(list, [
+    { url: 'https://www.douyin.com/video/7707257961332215091', name: '第22集：深度解析周星驰电影《功夫》', img: COVER, dur: 810.82, now: true },
+    { url: 'https://www.douyin.com/video/7715337347079916851', name: '#影视飓风 #躲猫猫', img: '', dur: 0, now: false },
+  ]);
+  // 单个视频页没有这些格子：编号看网址，封面取播放器里的
+  const one = dy.posts(dyDoc([], dyCell({ cover: COVER, dur: 1697 })), loc('https://www.douyin.com/video/7723607986614095154'));
+  assert.deepEqual(one, [{ url: 'https://www.douyin.com/video/7723607986614095154', name: '', img: COVER, dur: 1697, now: true }]);
+});
+
+test('帖子并进列表：正在看的在最前面，嗅探到的视频直链去掉（正在下的留着），图片不动；再报一次编号不变', () => {
+  const t = { items: [
+    { id: 'i1', src: 'sniff', kind: 'video', url: 'https://pull-flv-l1.douyincdn.com/third/stream-408931559678673382_or4.flv' },
+    { id: 'i2', src: 'sniff', kind: 'video', url: 'https://v3.example.com/a.mp4' },
+    { id: 'i3', src: 'sniff', kind: 'image', url: 'https://p3.example.com/a.jpg' },
+  ], dl: { i2: { job: 3 } } };
+  const A = 'https://www.douyin.com/video/7707257961332215091', B = 'https://www.douyin.com/video/7715337347079916851';
+  assert.equal(found.mergePosts(t, [{ url: A, name: '甲', img: COVER, dur: 65, now: true }, { url: B, name: '', img: 'javascript:1', dur: 0 }, { url: 'https://evil.example/x' }], sniff.clock), true);
+  assert.deepEqual(t.items.map(i => i.url), [A, B, 'https://v3.example.com/a.mp4', 'https://p3.example.com/a.jpg']);
+  assert.deepEqual([t.items[0].src, t.items[0].name, t.items[0].dur, t.items[0].img, t.items[0].now], ['post', '甲', '1:05', COVER, true]);
+  assert.deepEqual([t.items[1].name, t.items[1].img], ['抖音', undefined]);
+  const ids = t.items.map(i => i.id);
+  assert.equal(found.mergePosts(t, [{ url: B, name: '乙', dur: 9, now: true }, { url: A, name: '甲', img: COVER, dur: 65 }], sniff.clock), true);
+  assert.deepEqual(t.items.map(i => i.id), [ids[1], ids[0], ids[2], ids[3]]);
+  assert.equal(t.items[0].now, true);
+  assert.equal('now' in t.items[1], false);
+  // 没认出帖子：原来的列表不动
+  assert.equal(found.mergePosts(t, [], sniff.clock), false);
+  assert.equal(found.mergePosts(t, undefined, sniff.clock), false);
+});
+
+test('单个视频页：不另列一条，封面、标题补到网页那一条上（地址带着来源参数也认得）', () => {
+  const t = { items: [{ id: 'page', src: 'page', kind: 'video', name: '抖音', url: 'https://www.douyin.com/video/7723607986614095154?previous_page=app' }], dl: {} };
+  found.mergePosts(t, [{ url: 'https://www.douyin.com/video/7723607986614095154', name: '', img: COVER, dur: 1697, now: true }], sniff.clock);
+  assert.equal(t.items.length, 1);
+  assert.deepEqual([t.items[0].id, t.items[0].name, t.items[0].img, t.items[0].dur], ['page', '抖音', COVER, '28:17']);
+});
+
+test('帖子很多时最多留 60 条，先去掉最早看过的，图片不挤掉', () => {
+  const img = k => ({ id: 'g' + k, src: 'sniff', kind: 'image', url: `https://p.example.com/${k}.jpg` });
+  const t = { items: Array.from({ length: 40 }, (_, k) => img(k)), dl: {} };
+  found.mergePosts(t, Array.from({ length: 40 }, (_, k) => ({ url: `https://www.douyin.com/video/77072579613322150${10 + k}`, name: 'v' + k })), sniff.clock);
+  assert.equal(t.items.length, 60);
+  assert.equal(t.items.filter(i => i.kind === 'image').length, 40);
+  assert.deepEqual([t.items[0].name, t.items[19].name], ['v0', 'v19']);
+});
+
+test('一直往下划：网页上那 40 条历史里已经没有的帖子跟着去掉，正在下的留着', () => {
+  const t = { items: [], dl: {} };
+  const post = k => ({ url: `https://www.douyin.com/video/${7707257961332215000n + BigInt(k)}`, name: 'v' + k });
+  for (let n = 1; n <= 100; n++) {
+    found.mergePosts(t, Array.from({ length: Math.min(n, 40) }, (_, k) => ({ ...post(n - k), now: k === 0 })), sniff.clock);
+    if (n === 3) t.dl[t.items.find(i => i.name === 'v2').id] = { job: 1 };
+  }
+  assert.deepEqual(t.items.map(i => i.name), [...Array.from({ length: 40 }, (_, k) => 'v' + (100 - k)), 'v2']);
+});
+
+test('小图片：另外放着；已经列成大图的、看不出是图片的地址不收；换了一批时编号照旧，正在下的留着', () => {
+  const t = { items: [{ id: 'i1', src: 'sniff', kind: 'image', url: 'https://a.example/big.jpg' }], small: [], dl: {} };
+  const go = list => found.mergeSmall(t, list, sniff.classify, sniff.fileName);
+  go([{ url: 'https://a.example/big.jpg', w: 640, h: 360 }, { url: 'https://a.example/s.png?x=1#y', w: 100, h: 90 }, { url: 'https://a.example/s.png?x=1', w: 100, h: 90 }, { url: 'https://a.example/noext', w: 90, h: 90 }, { url: 'https://a.example/i.svg', w: 90, h: 90 }, { url: 'https://a.example/bg.webp', w: 0, h: 0 }]);
+  assert.deepEqual(t.small.map(i => [i.name, i.ext, i.dims]), [['s.png', 'png', [100, 90]], ['bg.webp', 'webp', undefined]]);
+  assert.equal(t.items.length, 1);
+  const [a, b] = t.small.map(i => i.id);
+  assert.equal(found.findItem(t, a).name, 's.png');
+  t.dl[a] = { job: 1 };
+  go([{ url: 'https://a.example/bg.webp', w: 0, h: 0 }]);
+  assert.deepEqual(t.small.map(i => i.id), [b, a]);
+});
+
+/* ---- Threads、Instagram 的帖子做成图片（2026-12-30，标记照着真网页写的） ---- */
+const thFace = u => `<a href="/@${u}"><img alt="" src="https://cdn/${u}.jpg"></a>`;
+const thHead = (u, code, tick = '') => `<span><a href="/@${u}"><span dir="auto"><span>${u}</span></span></a>${tick}</span><span dir="auto"><a href="/@${u}/post/${code}"><time datetime="2026-12-24T00:45:15.000Z">6天</time></a></span>`;
+const thPara = s => `<div><span dir="auto"><span>${s}</span></span></div>`;
+const thRow = (...n) => `<div h="36">${n.map(x => `<div><div role="button"><svg role="img"></svg>${x ? `<span dir="auto"><span>${x}</span></span>` : ''}</div></div>`).join('')}</div>`;
+const thBox = html => `<div data-pressable-container="true">${html}</div>`;
+
+test('Threads 帖子做成图片：正文分段、蓝色的字、链接卡片、缩写的数；已置顶、话题、翻译按钮、视频上标的人名不算正文', () => {
+  const box = dom(thBox(`<span dir="auto">已置顶</span>${thFace('me')}${thHead('me', 'AAAAA1', '<svg role="img"></svg>')}
+    <div>${thPara('Hi <a href="/@bob"><span>@bob</span></a>!')}${thPara('Two <div role="button">翻译</div>')}</div>
+    <a href="https://l.threads.com/?u=x"><div><img height="100%" src="https://cdn/link.jpg"><span dir="auto"><span>a.com</span></span><span dir="auto"><span>Title</span></span></div></a>
+    ${thRow('46 万', '327', '', '')}`)).querySelector('[data-pressable-container]');
+  const p = threads.card(box, thHome);
+  assert.deepEqual(p, {
+    id: 'AAAAA1', url: 'https://www.threads.com/@me/post/AAAAA1', from: 'Threads', name: 'me', handle: 'me', verified: 'blue', square: false,
+    avatar: 'https://cdn/me.jpg', created: '2026-12-24T00:45:15.000Z',
+    segs: [{ s: 'Hi ', link: false }, { s: '@bob', link: true }, { s: '!\n\nTwo ', link: false }],
+    truncated: false, media: [], linkCard: { domain: 'a.com', title: 'Title', desc: '', img: 'https://cdn/link.jpg' }, quote: null, likes: '46 万', replies: 327,
+  });
+  const html = xcard.cardHTML(p, {}, { lang: 'zh' });
+  assert.ok(html.includes('46 万') && html.includes('<div class="hn">Threads</div>') && !html.includes('@me'), '只有用户名时下面写网站，不重复');
+
+  const clip = dom(thBox(`${thFace('me')}${thHead('me', 'AAAAA1')}<div><div><img height="100%" src="https://cdn/cover.jpg"><div><video></video></div><div><span dir="auto"><span>tagged_person</span></span></div></div></div>${thRow('', '', '', '')}`)).querySelector('[data-pressable-container]');
+  const v = threads.card(clip, thHome);
+  assert.deepEqual([v.segs, v.media, v.likes, v.verified], [[], [{ kind: 'video', url: 'https://cdn/cover.jpg', w: 0, h: 0 }], 0, '']);
+});
+
+test('Threads 帖子做成图片：引用的帖子画在里面，它的字、图、数不算外面这条的；只有文字的帖子也有按钮', () => {
+  const root = dom(thBox(`${thFace('me')}${thHead('me', 'AAAAA1')}<div>${thPara('Outer')}</div>
+    ${thBox(`${thFace('you')}${thHead('you', 'BBBBB1')}<a href="/@you/post/BBBBB1"><div>${thPara('Inner one')}${thPara('Inner two')}</div></a>
+      <div><picture><img width="2217" height="1074" src="https://cdn/s.jpg" srcset="https://cdn/s.jpg 640w,https://cdn/l.jpg 2000w"></picture></div>${thRow('127', '7', '', '')}`)}
+    ${thRow('9', '', '', '')}`));
+  const p = threads.card(root.querySelector('[data-pressable-container]'), thHome);
+  assert.deepEqual([p.segs, p.media, p.likes, p.replies], [[{ s: 'Outer', link: false }], [], 9, 0]);
+  assert.deepEqual([p.quote.id, p.quote.segs[0].s, p.quote.likes, p.quote.media], ['BBBBB1', 'Inner one\n\nInner two', 127, [{ kind: 'photo', url: 'https://cdn/l.jpg', w: 2217, h: 1074 }]]);
+  assert.deepEqual(threads.toolSlots(root, thHome).map(s => s.id), ['AAAAA1', 'BBBBB1']);
+  // 我们自己的两个按钮在那一排里时，还是放在分享后面
+  const s = threads.toolSlots(root, thHome)[0], share = s.after;
+  s.bar.put(dom('<captae-nb><div role="button"><svg></svg></div></captae-nb>').children[0]);
+  assert.equal(threads.toolSlots(root, thHome)[0].after, share);
+});
+
+test('Instagram 帖子做成图片：接口的数据 → 卡片；@某人、#话题标蓝，邮箱不标；关掉赞数显示的不画', () => {
+  const cands = (n, ...ws) => ws.map(([w, h]) => ({ url: `https://x.cdninstagram.com/${n}_${w}x${h}.jpg`, width: w, height: h }));
+  const slide = n => ({ media_type: n === 1 ? 2 : 1, original_width: 1080, original_height: 1350, image_versions2: { candidates: cands(n, [1080, 1350], [720, 900], [640, 800], [480, 600], [1080, 1080]) } });
+  const it = { code: 'AAAAA11111', taken_at: 1798467500, like_count: 2053, comment_count: 99, caption: { text: 'Hi @a.b. mail me@x.com #话题1 end' }, user: { username: 'nasa', full_name: 'NASA', is_verified: true, profile_pic_url: 'https://x.cdninstagram.com/p.jpg' }, carousel_media: [0, 1].map(slide) };
+  const p = ig.cardOf(it);
+  assert.deepEqual([p.id, p.name, p.handle, p.verified, p.from, p.likes, p.replies, p.created], ['AAAAA11111', 'NASA', 'nasa', 'blue', 'Instagram', 2053, 99, '2026-12-28T14:18:20.000Z']);
+  assert.deepEqual(p.segs, [{ s: 'Hi ', link: false }, { s: '@a.b', link: true }, { s: '. mail me@x.com ', link: false }, { s: '#话题1', link: true }, { s: ' end', link: false }]);
+  assert.deepEqual(p.media, [{ kind: 'photo', url: 'https://x.cdninstagram.com/0_1080x1350.jpg', w: 1080, h: 1350 }, { kind: 'video', url: 'https://x.cdninstagram.com/1_1080x1350.jpg', w: 1080, h: 1350 }]);
+  const many = ig.cardOf({ ...it, like_and_view_counts_disabled: true, carousel_media: [0, 1, 2, 3, 4].map(slide) });
+  assert.ok(many.media.every(m => m.url.endsWith('_640x800.jpg')), '超过 4 张取小一档，不取裁成方的');
+  assert.equal(many.likes, 0);
+  assert.equal(ig.cardOf(null), null);
+});
+
+test('Instagram 帖子做成图片：没登录时从网页里的 JSON 找；读回来的不是网页上正显示的那条就不用', async () => {
+  const it = { code: 'AAAAA11111', user: { username: 'nasa' }, image_versions2: { candidates: [{ url: igFile('a0') }] } };
+  assert.equal(ig.itemIn(['{"x":1}', 'not json "AAAAA11111" image_versions2', JSON.stringify({ a: [{ code: 'AAAAA11111' }, { b: it }] })], 'AAAAA11111').user.username, 'nasa');
+  assert.equal(ig.itemIn([JSON.stringify(it)], 'BBBBB22222'), null);
+  const box = igPost(), shown = ig.slidesOf(box).list.find(s => s.shown).shown;
+  const reply = url => async () => ({ ...it, image_versions2: { candidates: [{ url }] } });
+  assert.equal((await ig.card(box, igHome, reply(shown.split('?')[0] + '?other=size'))).handle, 'nasa');
+  assert.equal(await ig.card(box, igHome, reply(igFile('zzz'))), null);
+  assert.equal(await ig.card(box, igHome, async () => null), null);
 });

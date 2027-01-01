@@ -10,16 +10,19 @@ import "./theme.css";
 import { loadAndSetLang, parseLang, setCatalogs } from "./i18n";
 import { invoke, setupMock } from "./lib/bridge";
 import { boot, useApp } from "./lib/store";
+import { applyTheme, mockTheme, webTheme } from "./lib/theme";
 import type { LoginBarState } from "./lib/types";
 import { openDialog, type DialogName } from "./shell/actions";
 import { LoginBar } from "./shell/LoginBar";
 import { Window } from "./shell/Window";
 // D2 网页版：只引用几个常量，登录前的页面用到时才加载（见 start 里的那一段）
-import { WEB, WEB_PAGE } from "./web/env";
+import { MOCK, WEB, WEB_PAGE } from "./web/env";
 
 setCatalogs(import.meta.glob("./i18n/locales/*/*.json", { import: "default" }));
 
 async function start() {
+  // 外观最先定（lib/theme.ts）：桌面端先按窗口的外观（后端已经照设置定好），快照到了再按设置里的
+  applyTheme(MOCK ? mockTheme() : WEB ? webTheme() : "system");
   const mocked = await setupMock().catch((e) => {
     console.error(e);
     return false;

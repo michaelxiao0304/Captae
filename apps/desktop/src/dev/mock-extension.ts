@@ -17,7 +17,7 @@ const FROM = qs.get("extfrom") || "chrome";
 const T0 = Date.now();
 const HOME = "/Users/demo";
 const DATA = `${HOME}/Library/Application Support/app.Captae.Captae`;
-const EXT = "/Applications/Captae.app/Contents/Resources/extension";
+const EXT = `${HOME}/Movies/Captae/Captae Extension`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** native_host.rs browsers() 的 16 个，顺序一样；装没装是这台演示电脑的情况 */

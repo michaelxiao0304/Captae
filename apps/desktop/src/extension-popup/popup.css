@@ -166,7 +166,7 @@ body {
 }
 @media (hover: hover) and (pointer: fine) {
   .xp-row:hover {
-    background: rgba(0, 0, 0, 0.04);
+    background: rgba(var(--k), 0.04);
   }
 }
 .xp-th {
@@ -299,14 +299,14 @@ body {
   padding: 0 4px 0 6px;
   border: 0;
   border-radius: 6px;
-  background: rgba(0, 0, 0, 0.06);
+  background: rgba(var(--k), 0.06);
   color: var(--ink-2);
   font-size: 11.5px;
   transition: background-color var(--t-hover) ease;
 }
 @media (hover: hover) and (pointer: fine) {
   .xp-q:hover {
-    background: rgba(0, 0, 0, 0.1);
+    background: rgba(var(--k), 0.1);
   }
 }
 .xp-q:focus-visible,
@@ -352,6 +352,16 @@ body {
 }
 
 /* 全部下载：近黑胶囊，占满一行 */
+/* 列表下面：还有多少张小图片、「显示」 */
+.xp-small {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
 .xp-all {
   padding: 10px 12px 4px;
 }
@@ -483,7 +493,7 @@ body {
 }
 @media (hover: hover) and (pointer: fine) {
   .xp-entry:hover {
-    background: #fafafa;
+    background: var(--row-hover);
   }
 }
 .xp-entry:focus-visible {
@@ -637,7 +647,7 @@ body {
   gap: 12px;
   padding: 10px 12px 10px 14px;
   border-radius: 12px;
-  background: rgba(0, 0, 0, 0.04);
+  background: rgba(var(--k), 0.04);
   font-size: 13px;
   font-weight: 560;
 }
@@ -649,7 +659,7 @@ body {
   letter-spacing: 0.08em;
   color: var(--ink);
   background: var(--card);
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 0 0 0.5px rgba(var(--k), 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
   user-select: all;
 }
 .xp-err {

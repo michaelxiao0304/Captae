@@ -5,12 +5,13 @@
 - 三个平台的二进制都是静态构建（依赖库都链在 ffmpeg / ffprobe 里），带 libass（字幕烧录要用）、x264、x265 等 GPL 组件，整体按 GPL-3.0-or-later 分发。
   Captae 只用子进程调用它（转换、剪辑、字幕烧录、读媒体信息），不链接它的代码。
 
-## macOS（arm64）
+## macOS（arm64、x86_64）
 
-- `Captae.app/Contents/MacOS/ffmpeg`、`ffprobe`：https://ffmpeg.martin-riedl.de/ 的 arm64 静态构建
-  （构建编号 1789931890_9.0.2，下载时校验了 sha256，`scripts/fetch-sidecars.sh`）
+- `Captae.app/Contents/MacOS/ffmpeg`、`ffprobe`：https://ffmpeg.martin-riedl.de/ 的静态构建
+  （Apple 芯片版用 arm64 的，构建编号 1789931890_9.0.2；Intel 版用 amd64 的，构建编号 1789931006_9.0.2；下载时校验了 sha256，`scripts/fetch-sidecars.sh`）
 - 构建参数和所含依赖库的版本清单：
   https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_9.0.2/versions.txt
+  https://ffmpeg.martin-riedl.de/download/macos/amd64/1789931006_9.0.2/versions.txt
 - 构建脚本（含所有依赖库的源码地址）：https://git.martin-riedl.de/ffmpeg/build-script
 - 这份构建启用的库（`ffmpeg -version` 的 configuration）：libass、freetype、fontconfig、harfbuzz、libxml2、libbluray、snappy、srt、vmaf、
   libklvanc、zimg、zvbi、aom、dav1d、openh264、openjpeg、rav1e、svt-av1、libvpx、vvenc、libwebp、x264、x265、lame（mp3）、opus、vorbis、theora、OpenSSL

@@ -92,7 +92,7 @@ function Ring({ p }: { p: number }) {
   const v = Math.max(0, Math.min(1, p));
   return (
     <svg className="cp-ck-ring" width="14" height="14" viewBox="0 0 16 16" aria-hidden>
-      <circle cx="8" cy="8" r="6" fill="none" stroke="rgba(0,0,0,.12)" strokeWidth="2" />
+      <circle cx="8" cy="8" r="6" fill="none" stroke="var(--ring-track)" strokeWidth="2" />
       <circle cx="8" cy="8" r="6" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" pathLength={100} style={{ strokeDasharray: `${v * 100} 100`, opacity: v > 0 ? 1 : 0 }} />
     </svg>
   );

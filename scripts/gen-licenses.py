@@ -4,7 +4,7 @@
 
 不联网、不装额外工具：
   - Rust：`cargo tree --offline -e normal --target <目标>` 取 captae-desktop 和 captae-cli 在三个平台
-    （macOS aarch64、Windows x86_64 MSVC、Linux x86_64 GNU）上真正编进去的包，合成一张表、注明哪些平台才有
+    （macOS aarch64 和 x86_64、Windows x86_64 MSVC、Linux x86_64 GNU）上真正编进去的包，合成一张表、注明哪些平台才有
     （windows-sys、webview2-com、webkit2gtk 这类只在一个平台上编进去；不含只在编译时、测试时用的），
     `cargo metadata --offline` 取每个包的许可证、仓库、作者，
     再到本机 cargo 缓存里的源码目录读它自带的许可证文件，摘出版权行。
@@ -32,7 +32,8 @@ from collections import OrderedDict
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "licenses")
 # 三个平台的安装包：(rustc 目标, 表里的叫法)。跑之前要 `cargo fetch --locked`，不然离线拿不到 Windows / Linux 专有 crate 的元数据
-DESKTOP_TARGETS = [("aarch64-apple-darwin", "macOS"), ("x86_64-pc-windows-msvc", "Windows"), ("x86_64-unknown-linux-gnu", "Linux")]
+# macOS 两种芯片的包算一个平台：Intel 版多几个（SIMD 判断、运行时加载动态库用的），哪个里有都写 macOS
+DESKTOP_TARGETS = [("aarch64-apple-darwin", "macOS"), ("x86_64-apple-darwin", "macOS"), ("x86_64-pc-windows-msvc", "Windows"), ("x86_64-unknown-linux-gnu", "Linux")]
 OWN = {"captae-core", "captae-desktop", "captae-cli", "captae-mobile", "captae-api", "captae-server", "captae-remote"}
 # 服务器镜像（deploy/docker/）：captae-server 在两种架构的 Linux 上
 SERVER_TARGETS = [("x86_64-unknown-linux-gnu", "amd64"), ("aarch64-unknown-linux-gnu", "arm64")]
@@ -179,7 +180,7 @@ def rust(want=None, where=None):
 DESKTOP_HEAD = [
     "# 打进安装包的 Rust 依赖",
     "",
-    "由 `scripts/gen-licenses.py` 生成（不要手改）：`captae-desktop` 和 `captae-cli` 在 macOS（aarch64）、Windows（x86_64 MSVC）、",
+    "由 `scripts/gen-licenses.py` 生成（不要手改）：`captae-desktop` 和 `captae-cli` 在 macOS（aarch64、x86_64）、Windows（x86_64 MSVC）、",
     "Linux（x86_64 GNU）上真正编进去的第三方 crate，合成一张表，「平台」一列写只在哪些平台上编进去（「全部」就是三个平台都有），",
 ]
 MOBILE_HEAD = [
@@ -233,9 +234,11 @@ def write_rust(rows, verbatim, std_texts, head=None, name="rust-crates.md"):
 
 def per_target(pkgs, targets):
     """按平台取依赖，返回 (全部的包, {包: 「全部」或「macOS + Linux」这样的平台})"""
-    per = {label: tree(pkgs, t) for t, label in targets}
+    per = {}
+    for t, label in targets:
+        per.setdefault(label, set()).update(tree(pkgs, t))
     want = set().union(*per.values())
-    where = {k: "全部" if all(k in per[l] for _, l in targets) else " + ".join(l for _, l in targets if k in per[l]) for k in want}
+    where = {k: "全部" if all(k in s for s in per.values()) else " + ".join(l for l, s in per.items() if k in s) for k in want}
     return want, where
 
 

@@ -34,7 +34,9 @@ const MODEL_FILES: [&str; 2] = ["955717e8.safetensors", "model.safetensors"];
 /// nagisa 这些对齐用不上的（演示界面、读文件、日韩分词；我们自己切字、交 16 kHz 的数组，日文按字交给它比 nagisa 分词还准一点，M3 实测），
 /// demucs 写的 lameenc、sphn 是存 mp3、读文件用的。torchaudio 也用不上（demucs 4.1 只在训练时要）。
 /// transformers 照 qwen-asr 0.0.6 写死的版本；huggingface-hub 跟着 transformers 4.57 要 1.0 以下
-const PIP_DEPS: &[&str] = &["torch", "numpy", "transformers==4.57.6", "huggingface-hub<1.0", "einops", "julius", "pyyaml", "safetensors", "tqdm"];
+const PIP_DEPS: &[&str] = &["torch", NUMPY, "transformers==4.57.6", "huggingface-hub<1.0", "einops", "julius", "pyyaml", "safetensors", "tqdm"];
+/// Intel 芯片的 Mac 上 torch 停在 2.2.2（只到 Python 3.12），它是照 NumPy 1 编的，配 NumPy 2 时 `torch.from_numpy` 直接报错
+const NUMPY: &str = if cfg!(all(target_os = "macos", target_arch = "x86_64")) { "numpy<2" } else { "numpy" };
 const PIP_NODEPS: &[&str] = &["demucs==4.1.0", "qwen-asr==0.0.6"];
 /// pip 的下载量：pip 事先不告诉总量，用它当分母。M3 在 macOS arm64、Python 3.12 上实测 173 MB（S3 照 qwen-asr 写的依赖全装是 324 MB），
 /// 装完环境占 0.91 GB（S3 1.48 GB）；加上两个模型，装好一共占 2.83 GB

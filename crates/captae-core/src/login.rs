@@ -162,6 +162,19 @@ pub static SITES: &[Site] = &[
         featured: false,
         logout_also: &[],
     },
+    Site {
+        id: "threads",
+        name: "Threads",
+        // threads.net 会跳到 threads.com，登录后的 cookie 种在 .threads.com 上：两个域名算一个网站，
+        // 不然从 threads.net 的链接去登录，记下来的那一份里是空的
+        domains: &["threads.com", "threads.net"],
+        login_cookies: &["sessionid"],
+        login_url: "https://www.threads.com/login",
+        gain: crate::tr_key!("受限的帖子要登录才能下"),
+        // 公开的帖子不登录就能下，设置里不默认列出来
+        featured: false,
+        logout_also: &[],
+    },
     // 腾讯元宝：微信视频号的分享链接借它来解析（channels.rs，2026-11-30）。登录状态是 hy_token
     Site {
         id: "yuanbao",
@@ -262,7 +275,18 @@ pub fn key_name(key: &str) -> String {
 /// 这个网站在这些 cookies 里是不是登录着（看网站规则里的登录 cookie）。没有规则的网站（host:…）永远 false
 pub fn logged_in(key: &str, cookies: &[Cookie], now: i64) -> bool {
     let Some(site) = site_by_id(key) else { return false };
-    cookies.iter().any(|c| site.login_cookies.contains(&c.name.as_str()) && !c.value.is_empty() && !c.expired(now) && site.domains.iter().any(|d| host_under(c.bare_domain(), d)))
+    cookies.iter().any(|c| is_login_cookie(site, c, now))
+}
+
+/// 这个 cookie 是不是这个网站登录以后才有的那个（登录窗口也按它判断登录成功）
+pub fn is_login_cookie(site: &Site, c: &Cookie, now: i64) -> bool {
+    site.login_cookies.contains(&c.name.as_str()) && !c.value.is_empty() && !c.expired(now) && !is_guest(site, c) && site.domains.iter().any(|d| host_under(c.bare_domain(), d))
+}
+
+/// 小红书没登录也发 `web_session`：打开网页十几秒就有，值以 030037 开头（2026-12-27 在 rednote.com 上实测，网页自己的状态写着 guest）。
+/// 只排除认得出的访客值，别的照旧算登录：网站换了写法时，最多回到原来那样提早关窗，不会登录了却认不出
+fn is_guest(site: &Site, c: &Cookie) -> bool {
+    site.id == "xiaohongshu" && c.name == "web_session" && c.value.starts_with("030037")
 }
 
 // ------------------------------------------------------------------ cookie
@@ -1131,7 +1155,15 @@ mod tests {
         assert!(yes("xiaohongshu", ck("web_session", "abc", ".xiaohongshu.com")));
         assert!(yes("xiaohongshu", ck("web_session", "abc", ".rednote.com")));
         assert!(!yes("xiaohongshu", ck("a1", "abc", ".rednote.com")));
+        // 访客也有 web_session，不算登录
+        assert!(!yes("xiaohongshu", ck("web_session", "030037ac00", ".rednote.com")));
+        assert!(!yes("xiaohongshu", ck("web_session", "030037ac00", ".xiaohongshu.com")));
         assert_eq!(site_key("https://www.rednote.com/explore/6b0336bd000000001b01ff7f").as_deref(), Some("xiaohongshu"));
+        // Threads：threads.net 会跳到 threads.com，两个域名是同一个网站
+        assert!(yes("threads", ck("sessionid", "abc", ".threads.com")));
+        assert!(!yes("threads", ck("csrftoken", "abc", ".threads.com")));
+        assert_eq!(site_key("https://www.threads.net/@nasa/post/Df-IxZ8AgOO").as_deref(), Some("threads"));
+        assert_eq!(site_key("https://www.threads.com/@nasa/post/Df-IxZ8AgOO").as_deref(), Some("threads"));
         // 过期、空值的不算
         let mut old = ck("SESSDATA", "abc", ".bilibili.com");
         old.expires = Some(now - 1);

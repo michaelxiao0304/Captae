@@ -206,6 +206,13 @@
   "这是一个播放列表": "C’est une playlist",
   "在 Captae 里选要下的": "Choisir les vidéos dans Captae",
   "交给 Captae，列出全部视频，选好再下": "Captae liste toutes les vidéos, vous choisissez ensuite",
+  "选别的分 P": "Choisir d’autres parties",
+  "下载整个合集": "Télécharger toute la collection",
+  "下载整个列表": "Télécharger toute la playlist",
+  "共{n}个": {
+    "one": "{n} vidéo",
+    "other": "{n} vidéos"
+  },
   "读不到清晰度：Captae 没有连上。点下面会先打开 Captae。": "Impossible de charger les qualités : Captae n’est pas connecté. Un clic ci-dessous ouvrira d’abord Captae.",
   "央视网的高清画面是加密的，下下来会花屏。这里按网页交给 Captae，下画质低一些、能正常播放的版本。": "Les vidéos HD de CCTV sont chiffrées et seraient brouillées une fois téléchargées. Captae télécharge plutôt à partir du lien de la page une version de qualité inférieure qui se lit normalement.",
   "仍然交给 Captae": "Envoyer quand même à Captae",
@@ -221,14 +228,14 @@
   "约{size} GB": "~{size} GB",
   "约{size} MB": "~{size} MB",
   "约{size} KB": "~{size} KB",
-  "连不上 X": "Impossible de joindre X",
   "读不到这条帖子": "Impossible de lire cette publication",
   "把这条帖子做成图片": "Faire une image de cette publication",
-  "把这篇文章存成 Markdown": "Enregistrer cet article en Markdown",
   "做成图片": "Faire une image",
   "存成 Markdown": "Enregistrer en Markdown",
   "没找到帖子": "Publication introuvable",
   "在帖子上点右键，或者打开这条帖子再试。": "Cliquez avec le bouton droit sur la publication, ou ouvrez-la et réessayez.",
+  "这一页上没有这条帖子": "Cette publication n’est pas sur cette page",
+  "图片是照网页上显示的帖子做的。打开那条帖子，等它显示出来再试。": "L’image est créée à partir de la publication telle qu’elle s’affiche sur la page. Ouvrez cette publication, attendez qu’elle s’affiche et réessayez.",
   "帖子图片": "Image de la publication",
   "正在读取帖子…": "Lecture de la publication…",
   "帖子图片预览": "Aperçu de l’image de la publication",
@@ -335,6 +342,8 @@
   "正在下载图片": "Téléchargement des images",
   "图片没取到": "Impossible de récupérer les images",
   "小红书的图片服务器没有回应，过一会儿再试。": "Le serveur d’images de RedNote n’a pas répondu. Réessayez dans un instant.",
+  "没读到这条帖子的原图，这里是网页上已经显示出来的图，尺寸可能小一些，也可能不全。没登录 Instagram 的话登录以后再试，登录了就过一会儿再试。": "Impossible de lire les images originales de cette publication : voici celles déjà affichées sur la page. Elles peuvent être plus petites et il peut en manquer. Si vous n’êtes pas connecté à Instagram, connectez-vous et réessayez ; sinon, réessayez dans un instant.",
+  "网站的图片服务器没有回应，过一会儿再试。": "Le serveur d’images du site n’a pas répondu. Réessayez dans un instant.",
   "图片下载好了": "Images téléchargées",
   "「{file}」在浏览器的下载文件夹里。": "« {file} » se trouve dans le dossier de téléchargements du navigateur.",
   "有{n}张没取到，其余的已经存好。": {
@@ -412,5 +421,13 @@
   "这个地址上没有找到 Captae 服务器。检查一下地址，或者在浏览器里先打开它看看": "Aucun serveur Captae trouvé à cette adresse. Vérifiez l’adresse, ou ouvrez-la d’abord dans votre navigateur",
   "这台服务器还没有设好。先在浏览器里打开它，输认领码、设好登录，再回来连接": "Ce serveur n’est pas encore configuré. Ouvrez-le d’abord dans votre navigateur, saisissez le code de revendication, configurez la connexion, puis revenez ici pour le connecter",
   "这一次连接已经过期了，重新点一次「连接」": "Cette tentative de connexion a expiré. Cliquez à nouveau sur « Connecter »",
-  "还没有连接 Captae 服务器": "Aucun serveur Captae n’est encore connecté"
+  "还没有连接 Captae 服务器": "Aucun serveur Captae n’est encore connecté",
+  "交给 Captae，列出全部视频和图片，选好再下": "Captae liste toutes les vidéos et images, vous choisissez ensuite",
+  "这条帖子里的第{k}个（共{n}个）": "Élément {k} sur {n} de cette publication",
+  "这条帖子里有{n}个视频和图片": "{n} vidéos et images dans cette publication",
+  "在 Captae 里选保存位置…": "Choisissez l’emplacement dans Captae…",
+  "全部清晰度和格式（{n} 种）": {
+    "one": "Toutes les qualités et tous les formats ({n})",
+    "other": "Toutes les qualités et tous les formats ({n})"
+  }
 }

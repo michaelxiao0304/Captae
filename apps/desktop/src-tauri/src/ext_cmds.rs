@@ -1,6 +1,7 @@
 //! 浏览器插件相关：启动时注册 Native Messaging 宿主，「浏览器插件」页的连接状态和测试。
 
 use crate::App;
+use captae_core::config::Paths;
 use captae_core::native_host::{self, Install};
 use captae_core::tr;
 use serde_json::{json, Value};
@@ -39,32 +40,53 @@ fn copy_host(exe: &Path, dir: &Path) -> std::io::Result<PathBuf> {
     Ok(dst)
 }
 
-/// Linux 的 AppImage：给用户「加载已解压」的插件文件夹不能在 /tmp/.mount_xxx/ 里（Captae 一退出就没了，浏览器下次启动时找不到插件）。
-/// 和宿主一样拷一份到数据目录的 `extension/`，AppImage 换了新版（内容变了）才重拷，插件发现 Captae 更新了会从这里重新加载自己。
-/// 不是 AppImage 时原样返回安装包里的那份
-pub fn stable_extension_dir(bundled: PathBuf, data: &Path) -> PathBuf {
-    #[cfg(target_os = "linux")]
-    if let Some(mount) = std::env::var_os("APPDIR").map(PathBuf::from).filter(|_| std::env::var_os("APPIMAGE").is_some()) {
-        if bundled.starts_with(&mount) {
-            return match copy_extension(&bundled, &data.join("extension")) {
-                Ok(p) => p,
-                Err(e) => {
-                    tracing::warn!("没能把插件文件夹拷到数据目录：{e}");
-                    bundled
-                }
-            };
-        }
+/// macOS 上给用户「加载已解压」的插件文件夹叫什么（放在「影片 › Captae」里）。界面文字里也写着这个名字（Install.tsx、onboarding/pages.tsx）
+pub const MAC_EXTENSION_DIR: &str = "Captae Extension";
+
+/// 安装包里的插件文件夹不能直接给用户选时，要拷到哪里；能直接选的返回 None。
+/// - macOS：文件夹在 Captae.app 里面，浏览器选文件夹的窗口把 .app 当成一个文件，灰的、点不进去。拷到「影片 › Captae」：
+///   这个文件夹 Captae 本来就建，选文件夹时看得见（数据目录在「资源库」里，默认是隐藏的），也不用申请权限（「文稿」「下载」要）
+/// - Linux 的 AppImage：文件夹在 /tmp/.mount_xxx/ 里，Captae 一退出就没了，浏览器下次启动时找不到插件。和宿主一样拷到数据目录
+fn copy_target(bundled: &Path, paths: &Paths) -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        return in_app_bundle(bundled).then(|| paths.movies.join(MAC_EXTENSION_DIR));
     }
-    let _ = data;
-    bundled
+    if cfg!(target_os = "linux") {
+        let mount = std::env::var_os("APPDIR").map(PathBuf::from).filter(|_| std::env::var_os("APPIMAGE").is_some())?;
+        return bundled.starts_with(&mount).then(|| paths.data.join("extension"));
+    }
+    None
 }
 
-/// 一个文件夹里所有文件的相对路径和内容，按路径排好（插件文件夹只有几 MB，整个比一遍）
-#[cfg(target_os = "linux")]
+/// 在 xxx.app 里面（开发时直接用仓库里的 extension/，不在）
+fn in_app_bundle(p: &Path) -> bool {
+    p.ancestors().any(|d| d.extension().is_some_and(|x| x.eq_ignore_ascii_case("app")))
+}
+
+/// 给用户「加载已解压」的插件文件夹：要拷出来的（`copy_target`）拷一份、返回拷好的，别的原样返回安装包里的那份。
+/// Captae 换了新版（内容变了）才重拷，插件发现 Captae 更新了会从这里重新加载自己
+pub fn stable_extension_dir(bundled: PathBuf, paths: &Paths) -> PathBuf {
+    let Some(dst) = copy_target(&bundled, paths) else { return bundled };
+    copy_extension(&bundled, &dst).unwrap_or_else(|e| {
+        tracing::warn!("没能把插件文件夹拷到 {}：{e}", dst.display());
+        bundled
+    })
+}
+
+/// 启动时要不要更新拷出来的那份。AppImage 每次都要；macOS 上只在已经拷过时更新：没打算装插件的人，「影片」里不多出一个文件夹
+pub fn refresh_on_start(paths: &Paths) -> bool {
+    cfg!(target_os = "linux") || (cfg!(target_os = "macos") && paths.movies.join(MAC_EXTENSION_DIR).exists())
+}
+
+/// 一个文件夹里所有文件的相对路径和内容，按路径排好（插件文件夹只有几 MB，整个比一遍）。
+/// 访达看过的文件夹里会多一个 .DS_Store，不算：不然每次启动都以为内容变了
 fn tree(dir: &Path) -> std::io::Result<Vec<(PathBuf, Vec<u8>)>> {
     fn walk(root: &Path, d: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) -> std::io::Result<()> {
         for e in std::fs::read_dir(d)? {
             let e = e?;
+            if e.file_name() == ".DS_Store" {
+                continue;
+            }
             let p = e.path();
             if e.file_type()?.is_dir() {
                 walk(root, &p, out)?;
@@ -81,7 +103,6 @@ fn tree(dir: &Path) -> std::io::Result<Vec<(PathBuf, Vec<u8>)>> {
 }
 
 /// 内容不一样才重拷：先拷进临时文件夹，再换掉原来的
-#[cfg(target_os = "linux")]
 fn copy_extension(src: &Path, dst: &Path) -> std::io::Result<PathBuf> {
     let new = tree(src)?;
     if tree(dst).ok().as_ref() == Some(&new) {
@@ -210,7 +231,7 @@ async fn talk(wrapper: &Path) -> Result<Value, String> {
     Ok(v["data"].clone())
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -232,5 +253,34 @@ mod tests {
         assert!(!dst.join("lib/a.js").exists());
         assert!(dst.join("b.js").exists());
         assert!(!d.path().join("data/.extension.tmp").exists() && !d.path().join("data/.extension.old").exists());
+        // 访达留下的 .DS_Store 不算内容变了：不重拷，它还在
+        std::fs::write(dst.join(".DS_Store"), b"x").unwrap();
+        copy_extension(&src, &dst).unwrap();
+        assert!(dst.join(".DS_Store").exists());
+    }
+
+    #[test]
+    fn app_bundle_paths() {
+        assert!(in_app_bundle(Path::new("/Users/x/Applications/Captae.app/Contents/Resources/extension")));
+        assert!(!in_app_bundle(Path::new("/Users/x/Captae/extension")));
+        assert!(!in_app_bundle(Path::new("/Users/x/my.apps/extension")));
+    }
+
+    /// macOS：.app 里的拷到「影片 › Captae」再给用户选；没拷过时启动不建它
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_extension_leaves_the_bundle() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = Paths::portable(d.path());
+        let src = d.path().join("Captae.app/Contents/Resources/extension");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("manifest.json"), b"{}").unwrap();
+        assert!(!refresh_on_start(&paths));
+        let got = stable_extension_dir(src, &paths);
+        assert_eq!(got, paths.movies.join(MAC_EXTENSION_DIR));
+        assert!(got.join("manifest.json").exists() && !in_app_bundle(&got));
+        assert!(refresh_on_start(&paths));
+        let repo = d.path().join("extension");
+        assert_eq!(stable_extension_dir(repo.clone(), &paths), repo);
     }
 }

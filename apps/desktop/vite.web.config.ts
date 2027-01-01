@@ -8,6 +8,7 @@
 // 桌面端的构建（vite.config.ts 的 build、build:mock）不经过这个文件，产物不受影响。
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const src = fileURLToPath(new URL("./src", import.meta.url));
@@ -42,11 +43,32 @@ function webHtml(login: boolean): Plugin {
   };
 }
 
+/**
+ * 外观：第一笔画出来之前就按这个浏览器选的定好 data-theme，不会先闪一下相反的颜色（选了浅色、系统是深色，或者反过来）。
+ * 入口脚本是 type="module"，要等页面读完才执行，赶不上；服务器的内容安全策略不许内联脚本，所以单独出一个小文件，放在 <head> 最前面。
+ * 键和值的写法跟 lib/prefs.ts、lib/theme.ts 一样，那边改了这里也要改。
+ */
+const THEME_BOOT = `(function(){var t="system";try{t=JSON.parse(localStorage.getItem("captae3:theme"))}catch(e){}
+document.documentElement.dataset.theme=t==="light"||t==="dark"?t:matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"})();
+`;
+function themeBoot(base: string): Plugin {
+  const file = `assets/theme-boot-${createHash("sha256").update(THEME_BOOT).digest("hex").slice(0, 8)}.js`;
+  return {
+    name: "captae-web-theme-boot",
+    apply: "build",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: file, source: THEME_BOOT });
+    },
+    transformIndexHtml: () => [{ tag: "script", attrs: { src: base + file }, injectTo: "head-prepend" }],
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const login = mode === "login";
+  const base = login ? "/_login/" : "/";
   return {
-    base: login ? "/_login/" : "/",
-    plugins: [react(), swapBridge(), webHtml(login)],
+    base,
+    plugins: [react(), swapBridge(), webHtml(login), themeBoot(base)],
     resolve: {
       alias: [
         { find: /^@tauri-apps\/api(\/.*)?$/, replacement: tauriStub },

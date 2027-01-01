@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Captae</title>
+    <!-- 外观还没定下来的那一瞬（lib/theme.ts 执行之前）：系统是深色就先铺深色，不闪一下白 -->
+    <style>
+      @media (prefers-color-scheme: dark) {
+        html:not([data-theme]) body {
+          background: #141415;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
