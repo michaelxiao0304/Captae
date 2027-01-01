@@ -7,9 +7,9 @@ Linux（x86_64 GNU）上真正编进去的第三方 crate，合成一张表，�
 把这个 crate 自带的许可证文件原样附在文末。所有 crate 都没有改过，源码在各自的仓库和 crates.io 上对应的版本里
 （MPL-2.0 的几个也一样：没有改动，源码见表里的仓库地址）。
 
-一共 615 个。许可证表达式的分布：
+一共 616 个。许可证表达式的分布：
 
-- MIT OR Apache-2.0：275
+- MIT OR Apache-2.0：276
 - MIT：139
 - Apache-2.0 OR MIT：76
 - MIT/Apache-2.0：21
@@ -616,6 +616,7 @@ Linux（x86_64 GNU）上真正编进去的第三方 crate，合成一张表，�
 | windows-result | 0.4.1 | Windows | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | Copyright (c) Microsoft Corporation. |
 | windows-strings | 0.3.1 | Windows | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | Copyright (c) Microsoft Corporation. |
 | windows-strings | 0.5.1 | Windows | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | Copyright (c) Microsoft Corporation. |
+| windows-sys | 0.52.0 | Windows | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | Copyright (c) Microsoft Corporation. |
 | windows-sys | 0.59.0 | Windows | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | Copyright (c) Microsoft Corporation. |
 | windows-sys | 0.61.2 | Windows | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | Copyright (c) Microsoft Corporation. |
 | windows-targets | 0.52.6 | Windows | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | Copyright (c) Microsoft Corporation. |
@@ -641,8 +642,8 @@ Linux（x86_64 GNU）上真正编进去的第三方 crate，合成一张表，�
 | yasna | 0.6.0 | 全部 | MIT OR Apache-2.0 | MIT | https://github.com/qnighy/yasna.rs | Copyright (c) 2016 Masaki Hara |
 | yoke | 0.8.3 | 全部 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | Copyright © 2020-2024 Unicode, Inc. |
 | yoke-derive | 0.8.4 | 全部 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | Copyright © 2020-2024 Unicode, Inc. |
-| zbus | 5.19.2 | Linux | MIT | MIT | https://github.com/z-galaxy/zbus/ | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
-| zbus_macros | 5.19.2 | Linux | MIT | MIT | https://github.com/z-galaxy/zbus/ | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
+| zbus | 5.19.3 | Linux | MIT | MIT | https://github.com/z-galaxy/zbus/ | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
+| zbus_macros | 5.19.3 | Linux | MIT | MIT | https://github.com/z-galaxy/zbus/ | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
 | zbus_names | 4.3.4 | Linux | MIT | MIT | https://github.com/z-galaxy/zbus/ | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
 | zcheapstr | 1.1.0 | Linux | MIT | MIT | https://github.com/z-galaxy/zcheapstr/ | Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors |
 | zerocopy | 0.8.59 | 全部 | BSD-2-Clause OR Apache-2.0 OR MIT | MIT | https://github.com/google/zerocopy | Copyright 2023 The Fuchsia Authors；Copyright 2019 The Fuchsia Authors. |
