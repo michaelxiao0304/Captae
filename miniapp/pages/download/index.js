@@ -14,7 +14,6 @@ function labels() {
     back: t('返回存图咪'),
     loggingIn: t('正在微信自动登录'),
     title: t('存图咪'), placeholder: t('请粘贴公开作品链接'),
-    platforms: t('支持 B 站、X、Instagram、小红书、抖音、微博图片、Threads 和 TikTok'),
     rights: t('请仅保存自己创作或已获授权的公开内容。'),
     notice: t('微信用户标识用于登录和区分个人任务。提交时只发送链接，保存时才请求相册写入权限。'),
     personal: t('解析结果仅本人可见，不会公开发布。'),

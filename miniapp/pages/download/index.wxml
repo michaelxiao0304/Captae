@@ -33,7 +33,6 @@
     </view>
     <navigator class="about" url="/pages/about/index">{{l.about}}</navigator>
   </view>
-  <text class="muted">{{l.platforms}}</text>
   <view class="panel promo-card row promo-top" wx:if="{{promoTop && !promoEntry && !promoDetail}}">
     <image mode="aspectFill" src="{{promoTop.src}}" binderror="dismissBanner" />
     <view class="promo-copy">

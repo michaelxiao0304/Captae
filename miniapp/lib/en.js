@@ -21,7 +21,6 @@ module.exports = {
   "设备存储空间不足，请清理空间后再次保存。": "Free up space on your device and try saving again.",
   "文件下载失败，请重新选择素材后重试。": "Download failed. Select the media and try again.",
   "微信登录已过期，请刷新重试。": "Your WeChat session expired. Refresh and try again.",
-  "支持 B 站、X、Instagram、小红书、抖音、微博图片、Threads 和 TikTok": "Supports Bilibili, X, Instagram, Xiaohongshu, Douyin, Weibo photos, Threads and TikTok",
   "存图咪": "存图咪",
   "请粘贴公开作品链接": "Paste a link to a public post",
   "解析作品": "Load media",

@@ -213,8 +213,10 @@ test('迟到的境外路由校验不改变新粘贴的境内链接', async () =>
   assert.equal(page.data.error, '')
 })
 
-test('下载首页保留关于入口，不展示源码和仓库链接', () => {
+test('下载首页保留关于入口，不展示平台列表、源码和仓库链接', () => {
   const home = fs.readFileSync(require.resolve('../pages/download/index.wxml'), 'utf8')
+  assert.doesNotMatch(home, /l\.platforms|支持 B 站/)
+  assert.equal(createPage().page.data.l.platforms, undefined)
   assert.doesNotMatch(home, /github\.com|AGPL|l\.source/)
   assert.match(home, /pages\/about\/index/)
   assert.doesNotMatch(home, /l\.(loggedIn|free|transfer)|AWS|新加坡/)
