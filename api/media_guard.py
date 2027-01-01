@@ -169,7 +169,7 @@ class Job:
         # Share the allowance across the album, never reset it for each file.
         self.preview_wait = 25
 
-    def wait(self, waiting):
+    def wait(self, waiting, recovering):
         if self.remaining <= 0 or (self.preview and self.preview_wait <= 0):
             raise Failure('busy', 503)
         if not waiting:
@@ -178,7 +178,7 @@ class Job:
         time.sleep(0.5)
         elapsed = time.monotonic() - start
         self.remaining -= elapsed
-        if self.preview:
+        if self.preview and not recovering:
             self.preview_wait -= elapsed
 
     @contextlib.contextmanager
@@ -187,14 +187,20 @@ class Job:
         acquired = False
         try:
             while True:
+                recovering = False
                 if group.slot.acquire(blocking=False):
                     acquired = True
                     free, full = sample()
                     if group.pressure.admit(free, full, cost, time.monotonic()):
                         break
+                    # A safe sample still needs 30 or 45 s of confirmation.
+                    # Charge that time to the job, not to its shorter allowance
+                    # for unavailable memory, pressure or contention.
+                    recovering = (group.pressure.paused and free >= max(256, RESERVE + cost)
+                                  and (group.pressure.quiet is not None or group.pressure.stable is not None))
                     group.slot.release()
                     acquired = False
-                self.wait(waiting)
+                self.wait(waiting, recovering)
                 waiting = True
             if waiting:
                 self.store.hold(self.row, False)

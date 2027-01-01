@@ -134,6 +134,35 @@ class ResourceTests(unittest.TestCase):
             self.assertTrue(guard.preview_expired())
             self.assertLessEqual(now, 32)
 
+    def test_recovery_window_does_not_consume_the_entire_preview_allowance(self):
+        import media_guard as guard
+        from unittest.mock import Mock
+        group = guard.Group(self.root)
+        group.pressure.observe(260, 1.5, 0)
+        now = 0
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+        with patch.object(guard, '_guard', group), patch.object(guard, 'sample', return_value=(280, 0)), \
+                patch('time.monotonic', lambda: now), patch('time.sleep', sleep), \
+                patch.object(group, 'run', return_value=b'frame'), guard.job(Mock(), {}), guard.previews():
+            self.assertEqual(guard.run(80, None), b'frame')
+            self.assertEqual(now, 45)
+            # The next cold start still has a short limit for sustained pressure.
+            group.pressure.observe(260, 1.5, now)
+            now += 1
+            with patch.object(guard, 'sample', return_value=(280, 0.3)), self.assertRaisesRegex(Failure, 'busy'):
+                guard.run(80, None)
+            self.assertLessEqual(now, 71)
+        group.pressure.observe(260, 1.5, now)
+        start = now
+        with patch.object(guard, '_guard', group), patch.object(guard, 'sample', return_value=(280, 0)), \
+                patch('time.monotonic', lambda: now), patch('time.sleep', sleep), \
+                patch.object(guard, 'WAIT_LIMIT', 5), guard.job(Mock(), {}), guard.previews():
+            with self.assertRaisesRegex(Failure, 'busy'):
+                guard.run(80, None)
+            self.assertEqual(now - start, 5)
+
     def test_paused_cli_does_not_block_an_already_resolved_public_video(self):
         import media_guard as guard
         group = guard.Group(self.root)
