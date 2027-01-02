@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 检查 macOS 的应用内更新包（Captae_<版本>_aarch64.app.tar.gz，docs/DESIGN.md 第 15 节）。不运行桌面端，不碰用户的数据。
+# 检查 macOS 的应用内更新包（Captae_<版本>_aarch64.app.tar.gz、Captae_<版本>_x64.app.tar.gz，docs/DESIGN.md 第 15 节）。不运行桌面端，不碰用户的数据。
 #
 #   1. 签名：.sig 是 tauri.conf.json 里那把公钥签的，签名里的版本号和文件名对（scripts/check-update-sig.py）
 #   2. 包里只有一个 Captae.app，没有硬链接（Captae 的更新插件用 Rust 的 tar 包解，硬链接解不开）、没有 ._ 文件

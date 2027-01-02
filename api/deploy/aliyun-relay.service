@@ -1,0 +1,30 @@
+[Unit]
+Description=Captae AWS task relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=captae
+Group=captae
+WorkingDirectory=/opt/captae/current/api
+Environment=CAPTAE_API_DATA=/var/lib/captae
+Environment=PATH=/opt/captae/venv/bin:/usr/bin:/bin
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/captae/relay.env
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/captae
+IPAddressDeny=169.254.0.0/16 fd00:ec2::254/128
+MemoryMax=96M
+TasksMax=16
+KillMode=control-group
+Restart=on-failure
+RestartSec=3
+ExecStart=/opt/captae/venv/bin/python /opt/captae/current/api/server.py relay
+
+[Install]
+WantedBy=multi-user.target

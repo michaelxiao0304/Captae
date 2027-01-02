@@ -56,7 +56,7 @@ impl FocusTarget {
             return Some("/downloads?paste".into());
         }
         match self.page.as_deref() {
-            Some(p @ ("downloads" | "library" | "agent" | "extension")) => Some(format!("/{p}")),
+            Some(p @ ("downloads" | "library" | "subs" | "agent" | "extension")) => Some(format!("/{p}")),
             _ => None,
         }
     }
@@ -162,6 +162,8 @@ async fn sniffed(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Sniffed>
 async fn share(State(s): State<AppState>, h: HeaderMap, Json(mut o): Json<crate::share::ShareOpts>) -> Result<Json<Value>, StatusCode> {
     authed(&s, &h)?;
     o.copy = true;
+    // 插件「发给 AI」交来的地址是网页给的：下载时一律查内网地址
+    o.web = true;
     let core = s.core.clone();
     let title = o.page_title.clone().unwrap_or_else(|| o.url.clone().unwrap_or_default());
     let id = core.new_task_id();
@@ -233,11 +235,11 @@ async fn probe(State(s): State<AppState>, h: HeaderMap, Json(b): Json<ProbeBody>
     let mut cookies = b.cookies;
     cookies.extend(crate::login::take_cookie_header(&mut headers, &b.url));
     let dir = crate::login::auth_dir(&s.core.paths);
-    let p = crate::probe::probe_ext(&s.core.toolbox(), &s.core.http(), &b.url, &headers, cookies, b.user_agent, dir).await.map_err(|e| ApiError(e).into_response())?;
+    // 这个接口只有浏览器插件的宿主在用，地址是网页给的：不管什么模式都查内网地址（net.rs）
+    let p = crate::probe::probe_ext(&s.core.toolbox_for(true), &s.core.http_for(true), &b.url, &headers, cookies, b.user_agent, dir).await.map_err(|e| ApiError(e).into_response())?;
     let mut v = serde_json::to_value(p).unwrap();
-    // 插件菜单「字幕」里要不要给「翻译成…」：设置里的「AI 模型」填了地址和模型才给
-    let st = s.core.settings();
-    if !v["subs"].is_null() && !st.llm_base_url.trim().is_empty() && !st.llm_model.trim().is_empty() {
+    // 插件菜单「字幕」里要不要给「翻译成…」：设置里的「AI 模型」填好了（要密钥的那几家也填了密钥）才给
+    if !v["subs"].is_null() && crate::llm::Llm::from_settings(&s.core.settings()).is_some() {
         v["canTranslate"] = json!(true);
     }
     Ok(Json(v))
@@ -350,8 +352,10 @@ async fn site_project(State(s): State<AppState>, h: HeaderMap, Json(b): Json<Sit
 
 /// 浏览器插件菜单「字幕」那一节：按网址只下网站上的一条字幕，在后台任务里跑，回 `{task}`，插件轮询 `/v1/tasks/{id}`。
 /// 种类叫 subs（不叫 subtitle）：桌面端下载页把它列成一行；subtitle 是素材库「生成字幕」的，素材库按它认自己的进度
-async fn subs(State(s): State<AppState>, h: HeaderMap, Json(o): Json<crate::subtitle::UrlSubs>) -> Result<Json<Value>, StatusCode> {
+async fn subs(State(s): State<AppState>, h: HeaderMap, Json(mut o): Json<crate::subtitle::UrlSubs>) -> Result<Json<Value>, StatusCode> {
     authed(&s, &h)?;
+    // 插件菜单里点的字幕，地址是网页给的：一律查内网地址
+    o.web = true;
     let core = s.core.clone();
     let title = o.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| o.url.clone());
     // 已经在素材库里的视频：任务记在那条素材上（素材库里看得到进度）
@@ -433,18 +437,9 @@ pub async fn serve(core: Core, on_focus: OnFocus) -> Result<ControlInfo> {
         let _ = axum::serve(listener, app).await;
     });
     let info = ControlInfo { port, token, pid: std::process::id() };
-    write_private(&core.paths.control(), &serde_json::to_vec(&info)?)?;
+    // 口令写进文件那一刻起就只有自己能读（先写好再改权限的话，中间有一下别的用户读得到）
+    crate::config::write_private(&core.paths.control(), &serde_json::to_vec(&info)?)?;
     Ok(info)
-}
-
-fn write_private(p: &Path, b: &[u8]) -> Result<()> {
-    std::fs::write(p, b)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
 }
 
 pub fn clear(core: &Core) {
@@ -641,8 +636,9 @@ mod tests {
         assert_eq!((j["error"].as_str(), j["code"].as_str(), j["action"].as_str()), (Some("DOWNLOAD_FAILED"), Some("blocked"), Some("retry")));
         assert!(j["next"].as_str().is_some_and(|n| n.contains("proxy")));
         // 没有大写代码：还原成 Failure 本身
-        let e = api_error(&json!({"error": "微信视频号暂不支持", "fail": crate::errors::wechat_channels("https://weixin.qq.com/sph/x").to_json()}));
-        assert_eq!(e.to_string(), "微信视频号暂不支持");
+        let wx = crate::errors::wechat_channels("https://channels.weixin.qq.com/web/pages/feed");
+        let e = api_error(&json!({"error": wx.message, "fail": wx.to_json()}));
+        assert_eq!(e.to_string(), wx.message);
         assert_eq!(failure_in(&e).map(|x| x.code), Some(ErrorCode::Unsupported));
         // 普通错误照旧
         let e = api_error(&json!({"error": "没有这个任务"}));

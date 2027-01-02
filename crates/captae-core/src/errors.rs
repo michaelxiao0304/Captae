@@ -139,14 +139,14 @@ impl ErrorCode {
             ErrorCode::Geo => crate::tr!("这个内容在你所在的地区看不了，换个网络或代理以后可以重试"),
             ErrorCode::Blocked => crate::tr!("连接被你的网络拦截了，检查代理设置后重试"),
             ErrorCode::Unavailable => crate::tr!("视频已被删除或不存在"),
-            ErrorCode::Unsupported => crate::tr!("下载引擎读不了这个网页（还不支持这种链接、网站改版了，或者是图片帖），可以在浏览器里打开页面，用 Captae 插件在网页里下载"),
+            ErrorCode::Unsupported => crate::tr!("Captae 读不了这个网页（还不支持这种链接、网站改版了，或者是图片帖），可以在浏览器里打开页面，用 Captae 插件在网页里下载"),
             ErrorCode::NoMedia => crate::tr!("这个网页里没有视频或音频，看看链接对不对"),
             ErrorCode::LiveUpcoming => crate::tr!("直播还没开始，开始以后再下载"),
             ErrorCode::Live => crate::tr!("这是正在进行的直播，要从现在开始录，下载时加上 --record-live"),
             ErrorCode::RateLimited => crate::tr!("网站要求放慢请求，等几分钟再试"),
             ErrorCode::Network => crate::tr!("网络不稳定，稍后重试"),
             ErrorCode::Disk => crate::tr!("保存位置没有空间或者没有写入权限，换一个保存位置再试"),
-            ErrorCode::Tool => crate::tr!("Captae 的下载组件有问题，打开 Captae 的设置看看，或者重新安装 Captae"),
+            ErrorCode::Tool => crate::tr!("Captae Engine 有问题，打开设置里的「Captae Engine」看看，或者重新安装 Captae"),
             ErrorCode::Unknown => crate::tr!("没认出是什么问题，可以把报错原文发给我们"),
         }
     }
@@ -156,7 +156,7 @@ impl ErrorCode {
         matches!(self, ErrorCode::Network | ErrorCode::Unknown)
     }
 
-    /// 可能是下载引擎本身坏了（自动更新据此决定要不要退回上一版）。
+    /// 可能是 yt-dlp 本身坏了（自动更新据此决定要不要退回上一版）。
     pub fn engine_fault(self) -> bool {
         matches!(self, ErrorCode::Tool | ErrorCode::Unknown)
     }
@@ -189,11 +189,29 @@ pub struct Failure {
     /// 去掉结尾「可以用浏览器插件在网页里下」这类提示的短说法：插件里显示它（用户已经在插件里了）。只有带这种提示的说法才有
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief: Option<String>,
+    /// 没读出来、但已经知道的信息（标题、作者、封面）：失败的任务照样写得出标题。
+    /// 抖音在这台机器上取不到详情时从给搜索引擎看的网页里补上（sites/douyin/crawler.rs）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known: Option<Known>,
+}
+
+/// 读取失败时已经知道的信息，见 [`Failure::known`]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Known {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uploader: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<String>,
+    /// 秒
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
 }
 
 impl Failure {
     pub fn new(code: ErrorCode, message: impl Into<String>, raw: impl Into<String>) -> Failure {
-        Failure { code, message: message.into(), raw: tail(&raw.into()), starts_at: None, site: None, reason: None, brief: None }
+        Failure { code, message: message.into(), raw: tail(&raw.into()), starts_at: None, site: None, reason: None, brief: None, known: None }
     }
 
     pub fn with_reason(mut self, reason: &str) -> Failure {
@@ -220,6 +238,9 @@ impl Failure {
         }
         if let Some(b) = &self.brief {
             v["brief"] = json!(b);
+        }
+        if let Some(k) = &self.known {
+            v["known"] = json!(k);
         }
         v
     }
@@ -298,9 +319,9 @@ pub fn from_anyhow(e: &anyhow::Error, url: &str) -> Failure {
     // 说法和以前按文字归类时一样：下载用的几个组件说出名字，python（语音转文字）只说组件出了问题
     if let Some(m) = e.chain().find_map(|c| c.downcast_ref::<crate::tools::Missing>()) {
         let message = if ["yt-dlp", "ffmpeg", "ffprobe", "aria2c", "deno"].contains(&m.name.as_str()) {
-            tr!("下载组件出了问题（没有找到 {name}）", name = m.name)
+            tr!("Captae Engine 的组件出了问题（没有找到 {name}）", name = m.name)
         } else {
-            tr!("下载组件出了问题")
+            tr!("Captae Engine 的组件出了问题")
         };
         let mut f = Failure::new(ErrorCode::Tool, message, format!("{e:#}"));
         f.site = site_name(url).map(str::to_string);
@@ -373,15 +394,17 @@ pub fn site_name(url: &str) -> Option<&'static str> {
     SITES.iter().find(|(d, _)| host == *d || host.ends_with(&format!(".{d}"))).map(|(_, n)| *n)
 }
 
-/// 微信视频号：yt-dlp 不支持，视频还加密，这一轮只给「暂不支持」。
+/// 微信视频号的地址（分享链接和网页版都算）。分享链接借元宝解析（channels.rs，读取时先走那边）；
+/// 网页版地址、走到这里的分享链接只给「只认分享出来的链接」那句说明。
 pub fn is_wechat_channels(url: &str) -> bool {
     let Ok(u) = url::Url::parse(url.trim()) else { return false };
     let host = u.host_str().unwrap_or("").to_ascii_lowercase();
     (host == "weixin.qq.com" && u.path().starts_with("/sph/")) || host == "channels.weixin.qq.com" || host.ends_with(".channels.weixin.qq.com")
 }
 
+/// 微信视频号的网页版地址（channels.weixin.qq.com）：拿不到视频，只认分享出来的链接（channels.rs）
 pub fn wechat_channels(url: &str) -> Failure {
-    Failure::new(ErrorCode::Unsupported, tr!("微信视频号暂不支持"), format!("Unsupported URL: {url}"))
+    Failure::new(ErrorCode::Unsupported, tr!("微信视频号只认分享出来的链接（weixin.qq.com/sph/…），在微信里点「分享」复制链接"), format!("Unsupported URL: {url}"))
 }
 
 /// 图片帖（小红书图文、抖音和 TikTok 图集、Instagram 多图、9GAG、Flickr、pixiv……）：Captae 只下视频和音频，图片交给插件。
@@ -431,12 +454,12 @@ pub fn is_image_post(url: &str) -> bool {
         || on("lemon8-app.com")
 }
 
-/// 「下载引擎（yt-dlp）跟不上网站」：yt-dlp 有这个网站的提取器，但网站改版以后读不出来了（第三阶段 FIXES 第 1 项）。
+/// 「yt-dlp 跟不上网站」：yt-dlp 有这个网站的提取器，但网站改版以后读不出来了（第三阶段 FIXES 第 1 项）。
 /// Captae 这边修不了，说清楚原因、交给插件（unsupported，按钮「在浏览器里打开」）；yt-dlp 更新以后自然就好了。
 /// 返回说法（带去掉插件提示的短说法）；不是这一类时 None。`e` 是 ERROR 那几行（小写），`all` 是全文（小写）。
 fn engine_lag(e: &str, all: &str, st: Option<u16>) -> Option<Detail> {
     let lag = |m: String, b: String| Some(Detail::says(ErrorCode::Unsupported, m).brief(b));
-    let base = || lag(tr!("下载引擎暂时读不了这个网站（可能是网站改版了），可以用浏览器插件在网页里下"), tr!("下载引擎暂时读不了这个网站（可能是网站改版了）"));
+    let base = || lag(tr!("Captae 暂时读不了这个网站（可能是网站改版了），可以用浏览器插件在网页里下"), tr!("Captae 暂时读不了这个网站（可能是网站改版了）"));
     // yt-dlp 自己标成失效的提取器（Pluto TV、Telemundo、NDTV）：后面的 404 / 403 都不可信
     if all.contains("has been marked as broken") {
         return base();
@@ -444,16 +467,16 @@ fn engine_lag(e: &str, all: &str, st: Option<u16>) -> Option<Detail> {
     // 专门提取器的接口 404：视频不存在和接口改了是同一句话（台湾 Yahoo）
     if e.contains("unable to download json metadata: http error 404") {
         return lag(
-            tr!("下载引擎暂时读不了这个网站（可能是网站改版了，也可能视频已经删除），可以用浏览器插件在网页里下"),
-            tr!("下载引擎暂时读不了这个网站（可能是网站改版了，也可能视频已经删除）"),
+            tr!("Captae 暂时读不了这个网站（可能是网站改版了，也可能视频已经删除），可以用浏览器插件在网页里下"),
+            tr!("Captae 暂时读不了这个网站（可能是网站改版了，也可能视频已经删除）"),
         );
     }
     // 提取器向网站接口发的请求被拒（400 一类）：链接失效、要登录、网站改版都会这样，单凭状态码分不清（Khan Academy、Medal、DR TV、Fox News）
     if let Some(s) = st.filter(|s| (400..500).contains(s) && !matches!(s, 401 | 403 | 404 | 410 | 418 | 429 | 451)) {
         if e.contains("unable to download") || e.contains("http error") {
             return lag(
-                tr!("网站不接受下载引擎的请求（HTTP {status}）：链接可能失效了、要登录，或者网站改版了。可以用浏览器插件在网页里下", status = s),
-                tr!("网站不接受下载引擎的请求（HTTP {status}）：链接可能失效了、要登录，或者网站改版了", status = s),
+                tr!("网站不接受 Captae 的请求（HTTP {status}）：链接可能失效了、要登录，或者网站改版了。可以用浏览器插件在网页里下", status = s),
+                tr!("网站不接受 Captae 的请求（HTTP {status}）：链接可能失效了、要登录，或者网站改版了", status = s),
             );
         }
     }
@@ -481,7 +504,7 @@ fn engine_lag(e: &str, all: &str, st: Option<u16>) -> Option<Detail> {
     None
 }
 
-/// 这次失败是不是「下载引擎跟不上网站」（自动更新的体检照样把它算作引擎出错；读取时照旧自动重试一次）
+/// 这次失败是不是「yt-dlp 跟不上网站」（自动更新的体检照样把它算作引擎出错；读取时照旧自动重试一次）
 pub fn is_engine_lag(f: &Failure) -> bool {
     if f.code != ErrorCode::Unsupported {
         return false;
@@ -513,7 +536,7 @@ fn full_support(url: &str) -> bool {
 fn unsupported_url(text: &str, all: &str, url: &str) -> Detail {
     use ErrorCode::*;
     if is_wechat_channels(url) {
-        return Detail::says(Unsupported, tr!("微信视频号暂不支持"));
+        return Detail::says(Unsupported, wechat_channels(url).message);
     }
     let landed = landed_url(text).unwrap_or_else(|| url.to_string());
     let lu = url::Url::parse(&landed).ok();
@@ -551,7 +574,7 @@ fn unsupported_url(text: &str, all: &str, url: &str) -> Detail {
     if landed != url && matches!(lpath.as_str(), "" | "/") && host_of(&landed) != host_of(url) {
         return Detail::says(Unavailable, tr!("这个分享链接已经失效了（打开以后跳到了网站首页）"));
     }
-    // yt-dlp 没有这个地址的提取器，交给了通用提取器：是 Captae（下载引擎）不认识，不是网页里没有视频
+    // yt-dlp 没有这个地址的提取器，交给了通用提取器：是 Captae 不认识，不是网页里没有视频
     let generic = all.contains("falling back on generic information extractor");
     if site.is_some() && !is_wechat_channels(url) && (!generic || full_support(url)) {
         return Detail::plain(NoMedia);
@@ -559,7 +582,7 @@ fn unsupported_url(text: &str, all: &str, url: &str) -> Detail {
     match site {
         Some(s) => {
             let name = dynamic(s);
-            Detail::says(Unsupported, tr!("下载引擎还不支持这种{site}链接，可以用浏览器插件在网页里下", site = name)).brief(tr!("下载引擎还不支持这种{site}链接", site = name))
+            Detail::says(Unsupported, tr!("Captae 还不支持这种{site}链接，可以用浏览器插件在网页里下", site = name)).brief(tr!("Captae 还不支持这种{site}链接", site = name))
         }
         None => {
             let (m, b) = unknown_site();
@@ -728,17 +751,17 @@ fn msg_text(code: ErrorCode, url: &str, lower: &str) -> String {
         }
         ErrorCode::Tool => {
             if lower.contains("no supported javascript runtime") || lower.contains("javascript runtime could be found") {
-                tr!("下载组件出了问题（缺少 JS 运行时）")
+                tr!("Captae Engine 的组件出了问题（缺少 JS 运行时）")
             } else if lower.contains("challenge solving failed") {
-                // 有 JS 运行时，但解不了 YouTube 这一版的验证：多半是下载引擎太旧
-                tr!("下载引擎解不了 YouTube 的验证，可能要更新下载引擎")
+                // 有 JS 运行时，但解不了 YouTube 这一版的验证：多半是 yt-dlp 太旧
+                tr!("解不了 YouTube 的验证，可能要更新 Captae Engine")
             } else if lower.contains("no such option") {
-                tr!("下载组件版本太旧，请更新 yt-dlp 或清空设置里指定的路径")
+                tr!("yt-dlp 版本太旧，请更新它，或者清空设置里指定的路径")
             } else if let Some(n) = ["yt-dlp", "ffmpeg", "ffprobe", "aria2c", "deno"].iter().find(|n| lower.contains(&format!("没有找到 {n}"))) {
                 // 旧版记下的中文报错（现在找不到工具时按类型认，见 from_anyhow）
-                tr!("下载组件出了问题（没有找到 {name}）", name = n)
+                tr!("Captae Engine 的组件出了问题（没有找到 {name}）", name = n)
             } else {
-                tr!("下载组件出了问题")
+                tr!("Captae Engine 的组件出了问题")
             }
         }
         ErrorCode::Unknown => last_line(lower),
@@ -834,6 +857,8 @@ pub fn strip_ansi(s: &str) -> std::borrow::Cow<'_, str> {
 /// 原文只留最后 12 行、4000 字，免得任务记录太大。
 fn tail(raw: &str) -> String {
     let raw = strip_ansi(raw);
+    // 代理地址里的密码（外部程序报错时会把整条代理地址带出来）不进错误原文
+    let raw = crate::net::scrub(&raw);
     let lines: Vec<&str> = raw.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect();
     let start = lines.len().saturating_sub(12);
     let s = lines[start..].join("\n");
@@ -878,9 +903,22 @@ fn focus(text: &str) -> String {
     t.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'")
 }
 
+/// 外部程序要连内网地址、被过滤代理拦下的（net/gate.rs）：和 Captae 自己拦下的说同一句话
+fn blocked_by_gate(text: &str, url: &str) -> Option<Failure> {
+    crate::net::gate::blocked_in(text).then(|| {
+        let mut f = crate::net::blocked_failure(url);
+        f.raw = tail(text);
+        f
+    })
+}
+
 /// 按文字归类（yt-dlp、aria2、ffmpeg、Captae 自己的报错都走这里）。`url` 用来给出站点名。
 pub fn classify(text: &str, url: &str) -> Failure {
     let text = &*strip_ansi(text);
+    if let Some(f) = blocked_by_gate(text, url) {
+        return f;
+    }
+    let text = &*crate::net::gate::plain(text);
     let d = classify_detail(text, url);
     let code = d.code;
     // 组件问题的线索常在 WARNING 行里（缺 JS 运行时），看全文；其他只看 ERROR 行
@@ -988,6 +1026,10 @@ fn classify_detail(text: &str, url: &str) -> Detail {
     // 3. DRM
     if has(&e, &["drm protected", "drm protection", "known to use drm", "widevine", "fairplay", "playready", "可能是 drm", "sample-aes"]) {
         return plain(Drm);
+    }
+    // B 站 UP 主的投稿列表：没登录（或者请求多了）时常被风控拦下，回 352、412。归到要登录：存着登录状态的会自动带上再读一次
+    if e.contains("[bilibilispace") && has(&e, &["(352)", "(412)"]) {
+        return Detail::says(NeedLogin, tr!("哔哩哔哩这次没给这个 UP 主的投稿列表。登录哔哩哔哩以后再试，还不行就过几分钟"));
     }
     // 4. 人机验证（要在「登录」前面：YouTube 两种都写着 Sign in）
     if has(
@@ -1128,7 +1170,7 @@ fn classify_detail(text: &str, url: &str) -> Detail {
     ) {
         return plain(Disk);
     }
-    // 10a. 下载引擎跟不上网站（要在「已删除」前面：PhantomJS not found 里有 not found，失效提取器后面的 404 不可信）
+    // 10a. yt-dlp 跟不上网站（要在「已删除」前面：PhantomJS not found 里有 not found，失效提取器后面的 404 不可信）
     // YouTube 读取时偶发的 400 照旧按网络问题算（自动重试一次、按钮是「重试」）：第一轮没见过它跟不上的情况
     let st_lag = if site_name(url) == Some("YouTube") { st.filter(|s| !(400..500).contains(s)) } else { st };
     if let Some(d) = engine_lag(&e, &all, st_lag) {
@@ -1322,6 +1364,10 @@ pub fn http_status(status: u16, url: &str) -> Failure {
 
 /// aria2c 的退出码 + 输出 → 分类。aria2 的错误写在 stdout（console-log-level=warn），两路都要看。
 pub fn classify_aria2(exit: Option<i32>, output: &str, url: &str) -> Failure {
+    if let Some(f) = blocked_by_gate(output, url) {
+        return f;
+    }
+    let output = &*crate::net::gate::plain(output);
     let lower = output.to_lowercase();
     // 「The response status is not successful. status=403」：按 HTTP 状态归
     if let Some(st) = http_status_in(&lower) {
@@ -1352,11 +1398,15 @@ pub fn classify_aria2(exit: Option<i32>, output: &str, url: &str) -> Failure {
     if raw.is_empty() {
         raw = format!("aria2c exit {}", exit.unwrap_or(-1));
     }
-    Failure { code, message, raw, starts_at: None, site: None, reason, brief }
+    Failure { code, message, raw, starts_at: None, site: None, reason, brief, known: None }
 }
 
 /// ffmpeg 的输出 → 分类（合并分片、转格式、截取样片时用）。
 pub fn classify_ffmpeg(output: &str, url: &str) -> Failure {
+    if let Some(f) = blocked_by_gate(output, url) {
+        return f;
+    }
+    let output = &*crate::net::gate::plain(output);
     let lower = output.to_lowercase();
     // ffmpeg 读网络地址时：「Server returned 403 Forbidden (access denied)」
     if let Some(st) = http_status_in(&lower) {
@@ -1392,6 +1442,10 @@ pub fn from_io(e: &std::io::Error) -> Option<Failure> {
 /// reqwest 的错误：有状态码按状态码；超时、连不上按网络；证书不对算被拦截。
 pub fn from_reqwest(e: &reqwest::Error, url: &str) -> Failure {
     let url = e.url().map(|u| u.to_string()).unwrap_or_else(|| url.to_string());
+    // 内网地址检查拦下的（net.rs）：不归成「连不上」，说清楚是不读这类地址
+    if crate::net::blocked_in(e) {
+        return crate::net::blocked_failure(&url);
+    }
     if let Some(st) = e.status() {
         return http_status(st.as_u16(), &url);
     }
@@ -1581,11 +1635,13 @@ mod tests {
         // 实测：视频号
         let wx = "ERROR: Unsupported URL: https://weixin.qq.com/sph/AdaU8QsrjC";
         let f = classify(wx, "https://weixin.qq.com/sph/AdaU8QsrjC");
-        assert_eq!((f.code, f.message.as_str(), f.code.action()), (ErrorCode::Unsupported, "微信视频号暂不支持", "use_extension"));
+        // 分享链接平常不会走到 yt-dlp（channels.rs 先接住）；走到了也照「只认分享链接」说
+        assert_eq!((f.code, f.code.action()), (ErrorCode::Unsupported, "use_extension"));
+        assert!(f.message.contains("weixin.qq.com/sph"), "{}", f.message);
         assert!(is_wechat_channels("https://weixin.qq.com/sph/AdaU8QsrjC"));
         assert!(is_wechat_channels("https://channels.weixin.qq.com/web/pages/feed?oid=1"));
         assert!(!is_wechat_channels("https://weixin.qq.com/"));
-        assert_eq!(wechat_channels("https://weixin.qq.com/sph/x").message, "微信视频号暂不支持");
+        assert!(wechat_channels("https://channels.weixin.qq.com/web/pages/feed").message.contains("weixin.qq.com/sph"));
         let f = classify("ERROR: Unsupported URL: https://example.com/some/page", "https://example.com/some/page");
         assert_eq!((f.code, f.message.as_str()), (ErrorCode::Unsupported, "Captae 还不认识这个网站，可以用浏览器插件在网页里下"));
     }
@@ -1627,6 +1683,16 @@ mod tests {
     }
 
     #[test]
+    fn bilibili_space() {
+        for raw in ["ERROR: [BilibiliSpaceVideo] 2142762: Request is rejected by server (352)", "ERROR: [BilibiliSpaceVideo] 946974: Request is blocked by server (412), please wait and try later."] {
+            let f = classify(raw, "https://space.bilibili.com/946974");
+            assert_eq!((f.code, f.code.action(), f.site.as_deref()), (ErrorCode::NeedLogin, "login", Some("哔哩哔哩")), "{raw}");
+        }
+        // 单个视频的 412 不归到这里
+        assert_ne!(code("ERROR: [BiliBili] 1: Unable to download webpage: HTTP Error 412: Precondition Failed", "https://www.bilibili.com/video/BV1GJ411x7h7"), ErrorCode::NeedLogin);
+    }
+
+    #[test]
     fn network() {
         let dns = "ERROR: [youtube] abcdefghijk: Unable to download API page: <urlopen error [Errno 8] nodename nor servname provided, or not known> (caused by TransportError('<urlopen error [Errno 8] nodename nor servname provided, or not known>'))";
         let f = classify(dns, YT);
@@ -1662,7 +1728,7 @@ mod tests {
     #[test]
     fn tool() {
         let f = classify("没有找到 yt-dlp，请在设置里指定路径或重新安装 Captae", YT);
-        assert_eq!((f.code, f.message.as_str(), f.code.action()), (ErrorCode::Tool, "下载组件出了问题（没有找到 yt-dlp）", "repair"));
+        assert_eq!((f.code, f.message.as_str(), f.code.action()), (ErrorCode::Tool, "Captae Engine 的组件出了问题（没有找到 yt-dlp）", "repair"));
         let pyi = "[PYI-48211:ERROR] Failed to load Python shared library '/Users/a/engines/yt-dlp/2026.10.26/_internal/Python': dlopen(...): tried: '...' (code signature invalid)";
         assert_eq!(code(pyi, YT), ErrorCode::Tool);
         let tb = "Traceback (most recent call last):\n  File \"yt_dlp/__main__.py\", line 17, in <module>\nImportError: cannot import name 'main' from 'yt_dlp'";
@@ -1671,12 +1737,12 @@ mod tests {
         assert!(classify(old, YT).message.contains("版本太旧"));
         let nojs = "WARNING: [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction without a JS runtime has been deprecated, and some formats may be missing. See  https://github.com/yt-dlp/yt-dlp/wiki/EJS  for details on installing one\nERROR: [youtube] mC73amqYFpQ: This video is not available";
         let f = classify(nojs, YT);
-        assert_eq!((f.code, f.message.as_str()), (ErrorCode::Tool, "下载组件出了问题（缺少 JS 运行时）"));
+        assert_eq!((f.code, f.message.as_str()), (ErrorCode::Tool, "Captae Engine 的组件出了问题（缺少 JS 运行时）"));
         assert_eq!(code("ERROR: Postprocessing: ffprobe and ffmpeg not found. Please install or provide the path using --ffmpeg-location", YT), ErrorCode::Tool);
         // 实测：旧版 yt-dlp（2026.08.19）+ deno 解不了新的 YouTube 验证，deno 的报错带颜色控制符
         let old = "WARNING: [youtube] [jsc:deno] Error solving n challenge: \u{1b}[0m\u{1b}[1mTypeError\u{1b}[0m: x is not a function\nWARNING: [youtube] M7XYiGAYKJ4: n challenge solving failed: Some formats may be missing. Ensure you have a supported JavaScript runtime and challenge solver script distribution installed.\nERROR: [youtube] M7XYiGAYKJ4: Requested format is not available. Use --list-formats for a list of available formats";
         let f = classify(old, YT);
-        assert_eq!((f.code, f.message.as_str()), (ErrorCode::Tool, "下载引擎解不了 YouTube 的验证，可能要更新下载引擎"));
+        assert_eq!((f.code, f.message.as_str()), (ErrorCode::Tool, "解不了 YouTube 的验证，可能要更新 Captae Engine"));
         assert!(!f.raw.contains('\u{1b}'));
     }
 
@@ -1712,14 +1778,14 @@ mod tests {
         assert_eq!((j["code"].as_str(), j["action"].as_str()), (Some("geo"), Some("retry")));
     }
 
-    /// 第三阶段第一轮几百个网站实测（2026-11-24）的原始报错：「下载引擎跟不上网站」（错误码见 docs/DESIGN.md 第 4.2 节）
+    /// 第三阶段第一轮几百个网站实测（2026-11-24）的原始报错：「yt-dlp 跟不上网站」（错误码见 docs/DESIGN.md 第 4.2 节）
     #[test]
     fn round1_engine_lag() {
         const REPORT: &str = "; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U";
         let lag = |raw: String, url: &str| {
             let f = classify(&raw, url);
             assert_eq!((f.code, f.code.action()), (ErrorCode::Unsupported, "use_extension"), "{url}: {raw}");
-            assert!(f.message.starts_with("下载引擎暂时读不了这个网站") || f.message.starts_with("网站不接受下载引擎的请求"), "{url}: {}", f.message);
+            assert!(f.message.starts_with("Captae 暂时读不了这个网站") || f.message.starts_with("网站不接受 Captae 的请求"), "{url}: {}", f.message);
             assert!(is_engine_lag(&f), "{url}");
             f
         };
@@ -1818,9 +1884,9 @@ mod tests {
         let generic = |landed: &str| format!("WARNING: [generic] Falling back on generic information extractor\nERROR: Unsupported URL: {landed}");
         // kuaishou-2395ba、kuaishou-4b34e9、threads-12420a、douyin-af74d1
         let f = classify(&generic("https://www.kuaishou.com/short-video/3xbfsf6nje489hy"), "https://www.kuaishou.com/short-video/3xbfsf6nje489hy");
-        assert_eq!((f.code, f.message.as_str()), (ErrorCode::Unsupported, "下载引擎还不支持这种快手链接，可以用浏览器插件在网页里下"));
+        assert_eq!((f.code, f.message.as_str()), (ErrorCode::Unsupported, "Captae 还不支持这种快手链接，可以用浏览器插件在网页里下"));
         let f = classify(&generic("https://www.threads.com/@nasa/post/Df-IxZ8AgOO"), "https://www.threads.net/@nasa/post/Df-IxZ8AgOO");
-        assert_eq!((f.code, f.message.as_str()), (ErrorCode::Unsupported, "下载引擎还不支持这种 Threads 链接，可以用浏览器插件在网页里下"));
+        assert_eq!((f.code, f.message.as_str()), (ErrorCode::Unsupported, "Captae 还不支持这种 Threads 链接，可以用浏览器插件在网页里下"));
         assert_eq!(classify(&generic("https://live.douyin.com/747833069881"), "https://live.douyin.com/747833069881").code, ErrorCode::Unsupported);
         // douyin-a77b88、tiktok-137d07：图集
         for u in ["https://www.douyin.com/note/7657170973843024753", "https://www.tiktok.com/@nasa/photo/7701866987609197837"] {

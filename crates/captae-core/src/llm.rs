@@ -24,9 +24,10 @@ pub struct Llm {
 }
 
 impl Llm {
-    /// 设置里填了地址和模型才算有（密钥可以没有：本地的 Ollama、LM Studio 不要）
+    /// 设置里填了地址和模型才算有。密钥可以没有（本地的 Ollama、LM Studio 不要），但几家一定要密钥的（[`missing_key`]）没填也不算：
+    /// 在设置里选一下「DeepSeek」地址和模型就都有了，原来这时翻译的开关已经能开，点了才报 401
     pub fn from_settings(s: &crate::Settings) -> Option<Llm> {
-        if s.llm_base_url.trim().is_empty() || s.llm_model.trim().is_empty() {
+        if s.llm_base_url.trim().is_empty() || s.llm_model.trim().is_empty() || missing_key(s) {
             return None;
         }
         Some(Llm { base_url: s.llm_base_url.trim().into(), model: s.llm_model.trim().into(), api_key: s.llm_api_key.trim().into() })
@@ -51,6 +52,15 @@ impl Llm {
     fn is_deepseek(&self) -> bool {
         self.host().ends_with("deepseek.com")
     }
+}
+
+/// 一定要密钥的几家（设置里的预设，界面 lib/llm.ts 的 `keyUrl` 那几条，两边一起改）
+const KEY_HOSTS: &[&str] = &["api.deepseek.com", "api.openai.com", "openrouter.ai", "generativelanguage.googleapis.com"];
+
+/// 选的是一定要密钥的那几家、密钥还空着
+pub fn missing_key(s: &crate::Settings) -> bool {
+    let host = reqwest::Url::parse(s.llm_base_url.trim()).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+    s.llm_api_key.trim().is_empty() && host.is_some_and(|h| KEY_HOSTS.contains(&h.as_str()))
 }
 
 /// 地址的「哪一家」：协议、主机、端口（没写端口按协议的默认端口算）。解析不了的按原样（去掉首尾空白和结尾的 /）比
@@ -156,6 +166,8 @@ fn content(parts: &[Part]) -> Result<Value> {
 pub struct HttpError {
     pub status: u16,
     pub message: String,
+    /// 服务回的原文（前 200 个字）：看是哪个参数不认
+    pub body: String,
 }
 
 impl std::fmt::Display for HttpError {
@@ -174,18 +186,36 @@ fn http_error(code: u16, body: &str) -> HttpError {
         429 => tr!("AI 模型返回了错误 {status}，请求太频繁或额度用完了：{body}", status = code, body = body),
         _ => tr!("AI 模型返回了错误 {status}：{body}", status = code, body = body),
     };
-    HttpError { status: code, message }
+    HttpError { status: code, message, body }
 }
 
-/// 问一次。要 JSON 而服务不认 `response_format` 时（回 400），去掉它再问一次
+/// 回 400 时下一次去掉哪个参数再问：说的是 temperature 就先去掉它（issue #24：OpenAI 的 gpt-6.1-terra 这类推理模型只认默认值，
+/// 发 0.2 回「Only the default (1) value is supported」）；还不行、又要 JSON，就去掉 `response_format`（有的服务不认）。都去过了回 None
+fn next_try(body: &str, temperature: bool, json_format: bool) -> Option<(bool, bool)> {
+    if temperature && body.to_ascii_lowercase().contains("temperature") {
+        return Some((false, json_format));
+    }
+    json_format.then_some((temperature, false))
+}
+
+/// 问一次。服务不认某个参数（回 400）时去掉它再问，见 [`next_try`]
 pub async fn chat(http: &reqwest::Client, llm: &Llm, c: &Chat) -> Result<Reply> {
-    match send(http, llm, c, c.json).await {
-        Err(e) if c.json && e.downcast_ref::<HttpError>().is_some_and(|h| h.status == 400) => send(http, llm, c, false).await,
-        r => r,
+    let (mut temperature, mut json_format) = (!c.think, c.json);
+    loop {
+        match send(http, llm, c, json_format, temperature).await {
+            Err(e) => {
+                let Some(h) = e.downcast_ref::<HttpError>().filter(|h| h.status == 400) else { return Err(e) };
+                match next_try(&h.body, temperature, json_format) {
+                    Some((t, j)) => (temperature, json_format) = (t, j),
+                    None => return Err(e),
+                }
+            }
+            r => return r,
+        }
     }
 }
 
-async fn send(http: &reqwest::Client, llm: &Llm, c: &Chat, json_format: bool) -> Result<Reply> {
+async fn send(http: &reqwest::Client, llm: &Llm, c: &Chat, json_format: bool, temperature: bool) -> Result<Reply> {
     let mut body = json!({
         "model": llm.model,
         "stream": false,
@@ -194,7 +224,7 @@ async fn send(http: &reqwest::Client, llm: &Llm, c: &Chat, json_format: bool) ->
             {"role": "user", "content": content(&c.user)?}
         ]
     });
-    if !c.think {
+    if temperature {
         body["temperature"] = json!(0.2);
     }
     if json_format {
@@ -379,6 +409,19 @@ mod tests {
         assert!(Llm::from_settings(&s).is_none());
     }
 
+    /// 选了 DeepSeek 这几家、没填密钥：不算设置好了；本地的和自己填的地址没有密钥照样能用
+    #[test]
+    fn cloud_presets_need_a_key() {
+        let s = |url: &str, key: &str| crate::Settings { llm_base_url: url.into(), llm_model: "m".into(), llm_api_key: key.into(), ..Default::default() };
+        for url in ["https://api.deepseek.com", " https://API.openai.com/v1/ ", "https://openrouter.ai/api/v1", "https://generativelanguage.googleapis.com/v1beta/openai"] {
+            assert!(missing_key(&s(url, " ")) && Llm::from_settings(&s(url, " ")).is_none(), "{url}");
+            assert!(Llm::from_settings(&s(url, "sk-x")).is_some(), "{url}");
+        }
+        for url in ["http://localhost:11434/v1", "http://192.168.1.5:8000/v1", "https://llm.example.com/v1"] {
+            assert!(Llm::from_settings(&s(url, "")).is_some(), "{url}");
+        }
+    }
+
     /// 服务不认 response_format（回 400）：去掉再问一次；思考档位只发给 DeepSeek；图片按 data URL 发
     #[tokio::test]
     async fn retries_without_json_format_and_sends_images() {
@@ -401,6 +444,30 @@ mod tests {
         let img = &seen[3]["messages"][1]["content"];
         assert!(img[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/png;base64,"));
         assert_eq!(seen[0]["messages"][1]["content"], "Reply with {\"ok\": true}", "只有文字时发字符串");
+    }
+
+    /// issue #24：推理模型不认 temperature（回 400）：去掉它再问；要 JSON 而 response_format 也不认的，再去掉那个；别的 400 不再试
+    #[tokio::test]
+    async fn retries_without_temperature() {
+        let (url, seen) = testkit::serve(Arc::new(|v: &Value| {
+            if v.get("temperature").is_some() {
+                (400, "{\"error\": {\"message\": \"Unsupported value: 'temperature' does not support 0.2 with this model. Only the default (1) value is supported.\", \"param\": \"temperature\"}}".into())
+            } else if v.get("response_format").is_some() {
+                (400, "{\"error\": \"response_format not supported\"}".into())
+            } else {
+                (200, "{\"ok\": true}".into())
+            }
+        }))
+        .await;
+        let llm = Llm { base_url: url, model: "gpt-6.1-terra".into(), api_key: "sk-x".into() };
+        let http = reqwest::Client::new();
+        chat(&http, &llm, &Chat::new("s", vec![Part::Text("u".into())])).await.unwrap();
+        chat(&http, &llm, &Chat::new("s", vec![Part::Text("u".into())]).json()).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 5, "不要 JSON：2 次；要 JSON：先去 temperature、再去 response_format，3 次");
+        assert!(seen[1].get("temperature").is_none() && seen[4].get("temperature").is_none() && seen[4].get("response_format").is_none());
+        assert_eq!(next_try("{\"error\": \"bad model\"}", true, false), None, "说的不是这两个参数：不再试");
+        assert_eq!(next_try("Unsupported parameter: temperature", false, false), None, "已经去掉过了");
     }
 
     /// 看不了图的模型常回「我看不到你发的图」：里面的 shared、colored 不能算答了 red

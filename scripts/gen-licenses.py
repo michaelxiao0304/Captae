@@ -4,7 +4,7 @@
 
 不联网、不装额外工具：
   - Rust：`cargo tree --offline -e normal --target <目标>` 取 captae-desktop 和 captae-cli 在三个平台
-    （macOS aarch64、Windows x86_64 MSVC、Linux x86_64 GNU）上真正编进去的包，合成一张表、注明哪些平台才有
+    （macOS aarch64 和 x86_64、Windows x86_64 MSVC、Linux x86_64 GNU）上真正编进去的包，合成一张表、注明哪些平台才有
     （windows-sys、webview2-com、webkit2gtk 这类只在一个平台上编进去；不含只在编译时、测试时用的），
     `cargo metadata --offline` 取每个包的许可证、仓库、作者，
     再到本机 cargo 缓存里的源码目录读它自带的许可证文件，摘出版权行。
@@ -32,8 +32,11 @@ from collections import OrderedDict
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "licenses")
 # 三个平台的安装包：(rustc 目标, 表里的叫法)。跑之前要 `cargo fetch --locked`，不然离线拿不到 Windows / Linux 专有 crate 的元数据
-DESKTOP_TARGETS = [("aarch64-apple-darwin", "macOS"), ("x86_64-pc-windows-msvc", "Windows"), ("x86_64-unknown-linux-gnu", "Linux")]
-OWN = {"captae-core", "captae-desktop", "captae-cli", "captae-mobile"}
+# macOS 两种芯片的包算一个平台：Intel 版多几个（SIMD 判断、运行时加载动态库用的），哪个里有都写 macOS
+DESKTOP_TARGETS = [("aarch64-apple-darwin", "macOS"), ("x86_64-apple-darwin", "macOS"), ("x86_64-pc-windows-msvc", "Windows"), ("x86_64-unknown-linux-gnu", "Linux")]
+OWN = {"captae-core", "captae-desktop", "captae-cli", "captae-mobile", "captae-api", "captae-server", "captae-remote"}
+# 服务器镜像（deploy/docker/）：captae-server 在两种架构的 Linux 上
+SERVER_TARGETS = [("x86_64-unknown-linux-gnu", "amd64"), ("aarch64-unknown-linux-gnu", "arm64")]
 # 手机端：iOS 真机和 Android arm64（模拟器的 aarch64-apple-ios-sim、x86_64-linux-android 编进去的包和它们一样）
 MOBILE_TARGETS = [("aarch64-apple-ios", "iOS"), ("aarch64-linux-android", "Android")]
 LICENSE_FILE = re.compile(r"(?i)^(licen[cs]e|copying|unlicense|notice)([-._].*)?$")
@@ -177,7 +180,7 @@ def rust(want=None, where=None):
 DESKTOP_HEAD = [
     "# 打进安装包的 Rust 依赖",
     "",
-    "由 `scripts/gen-licenses.py` 生成（不要手改）：`captae-desktop` 和 `captae-cli` 在 macOS（aarch64）、Windows（x86_64 MSVC）、",
+    "由 `scripts/gen-licenses.py` 生成（不要手改）：`captae-desktop` 和 `captae-cli` 在 macOS（aarch64、x86_64）、Windows（x86_64 MSVC）、",
     "Linux（x86_64 GNU）上真正编进去的第三方 crate，合成一张表，「平台」一列写只在哪些平台上编进去（「全部」就是三个平台都有），",
 ]
 MOBILE_HEAD = [
@@ -186,6 +189,14 @@ MOBILE_HEAD = [
     "由 `scripts/gen-licenses.py` 生成（不要手改）：`captae-mobile`（iOS 的 xcframework、Android 的 libcaptae_mobile.so）",
     "在 iOS（aarch64-apple-ios）和 Android（aarch64-linux-android）上真正编进去的第三方 crate，「平台」一列写用在哪边。",
     "生成绑定的命令行（uniffi-bindgen，只在电脑上跑）不编进 App，不列。UniFFI（MPL-2.0）没有改过，源码见表里的仓库地址。",
+]
+
+
+SERVER_HEAD = [
+    "# 编进服务器程序的 Rust 依赖",
+    "",
+    "由 `scripts/gen-licenses.py` 生成（不要手改）：`captae-server`（自己部署的网页版，镜像 deploy/docker/）在 Linux（x86_64、aarch64 GNU）上",
+    "真正编进去的第三方 crate，「平台」一列写只在哪种架构上编进去（「全部」就是两种都有）。通行密钥用的 webauthn-rs 一族是 MPL-2.0，没有改过，源码见表里的仓库地址。",
 ]
 
 
@@ -223,14 +234,20 @@ def write_rust(rows, verbatim, std_texts, head=None, name="rust-crates.md"):
 
 def per_target(pkgs, targets):
     """按平台取依赖，返回 (全部的包, {包: 「全部」或「macOS + Linux」这样的平台})"""
-    per = {label: tree(pkgs, t) for t, label in targets}
+    per = {}
+    for t, label in targets:
+        per.setdefault(label, set()).update(tree(pkgs, t))
     want = set().union(*per.values())
-    where = {k: "全部" if all(k in per[l] for _, l in targets) else " + ".join(l for _, l in targets if k in per[l]) for k in want}
+    where = {k: "全部" if all(k in s for s in per.values()) else " + ".join(l for l, s in per.items() if k in s) for k in want}
     return want, where
 
 
 def rust_desktop():
     return rust(*per_target(["captae-desktop", "captae-cli"], DESKTOP_TARGETS))
+
+
+def rust_server():
+    return rust(*per_target(["captae-server"], SERVER_TARGETS))
 
 
 def rust_mobile():
@@ -241,8 +258,8 @@ def rust_mobile():
 
 
 # ---------------- npm ----------------
-def npm():
-    app = os.path.join(ROOT, "apps", "desktop")
+def npm(app=None):
+    app = app or os.path.join(ROOT, "apps", "desktop")
     lock = json.load(open(os.path.join(app, "package-lock.json"), encoding="utf-8"))
     rows, texts = [], OrderedDict()
     for path, info in sorted(lock["packages"].items()):
@@ -265,12 +282,14 @@ def npm():
             t = read(f)
             if "MIT" in picks and "MIT" not in texts and mit_body(t):
                 texts["MIT"] = mit_body(t)
+            if "Apache-2.0" in picks and "Apache-2.0" not in texts and "TERMS AND CONDITIONS" in t:
+                texts["Apache-2.0"] = t.strip()
             if "0BSD" in picks and "0BSD" not in texts:
                 texts["0BSD"] = t.strip()
     return rows, texts
 
 
-def write_npm(rows, texts):
+def write_npm(rows, texts, web=False):
     lines = [
         "# 打进界面的 npm 依赖",
         "",
@@ -282,12 +301,18 @@ def write_npm(rows, texts):
         "| 包 | 版本 | 许可证 | 按 | 来源 | 版权 |",
         "|---|---|---|---|---|---|",
     ]
+    if web:
+        lines[2:7] = [
+            "由 `scripts/gen-licenses.py --web` 生成（不要手改）：`web/package-lock.json` 中的生产依赖。",
+            "用于网页下载页与管理控制台，构建工具不进入运行时。",
+            "Liquid Glass 源码（MIT）单独记录于 `web/LIQUID-GLASS-SOURCES.json`，许可原文见 `web/LIQUID-GLASS-LICENSE`。", "",
+        ]
     for name, ver, lic, pick, repo, cr in rows:
         lines.append(f"| {md_cell(name)} | {ver} | {md_cell(lic)} | {md_cell(pick)} | {md_cell(repo)} | {md_cell('；'.join(cr) or '—')} |")
     for k, t in texts.items():
         lines += ["", f"## {k} 许可原文", "", "（版权行见上表）" if k == "MIT" else "", "```", t, "```"]
     lines.append("")
-    with open(os.path.join(OUT, "npm-packages.md"), "w", encoding="utf-8") as f:
+    with open(os.path.join(OUT, "npm-web-packages.md" if web else "npm-packages.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
 
 
@@ -420,16 +445,25 @@ def write_android(rows):
 
 
 if __name__ == "__main__":
+    if "--web" in sys.argv:
+        n = npm(os.path.join(ROOT, "web"))
+        write_npm(*n, web=True)
+        print(f"licenses/npm-web-packages.md：{len(n[0])} 个包")
+        sys.exit(0)
     r = rust_desktop()
     write_rust(*r)
     m = rust_mobile()
     write_rust(*m, head=MOBILE_HEAD, name="rust-crates-mobile.md")
+    sv = rust_server()
+    write_rust(*sv, head=SERVER_HEAD, name="rust-crates-server.md")
     n = npm()
     write_npm(*n)
+    write_npm(*npm(os.path.join(ROOT, "web")), web=True)
     a = android()
     if a is not None:
         write_android(a)
     print(f"licenses/rust-crates.md：{len(r[0])} 个 crate，原样附上的许可证文本 {len(r[1])} 份")
     print(f"licenses/rust-crates-mobile.md：{len(m[0])} 个 crate，原样附上的许可证文本 {len(m[1])} 份")
+    print(f"licenses/rust-crates-server.md：{len(sv[0])} 个 crate，原样附上的许可证文本 {len(sv[1])} 份")
     print(f"licenses/npm-packages.md：{len(n[0])} 个包")
     print(f"licenses/android-libraries.md：{len(a)} 个库" if a is not None else "licenses/android-libraries.md：跳过（见上面的原因）")

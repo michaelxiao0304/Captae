@@ -1,0 +1,128 @@
+<page-meta page-style="{{qualityOpen ? 'overflow: hidden;' : ''}}" />
+<view wx:if="{{promoDetail || promoEntry}}" class="page">
+  <view class="row">
+    <view class="title"><image src="/logo.png" mode="aspectFit" aria-hidden="true" /><text>{{l.title}}</text></view>
+    <button class="small" hover-class="pressed" bindtap="enterTool">{{l.closeAd}}</button>
+  </view>
+  <view wx:if="{{promoDetail}}" class="panel promo-detail">
+    <text class="promo-label">{{l.ad}} · {{promoDetail.brand}}</text>
+    <image mode="widthFix" src="{{promoDetail.src}}" binderror="enterTool" />
+    <text class="heading">{{promoDetail.title}}</text>
+    <text class="muted">{{promoDetail.detail}}</text>
+    <button class="primary" hover-class="pressed" bindtap="enterTool">{{l.back}}</button>
+  </view>
+  <block wx:else>
+    <view class="promo-intro">
+      <text class="heading">{{l.tool}}</text><text class="muted">{{l.intro}}</text>
+      <button class="primary" hover-class="pressed" bindtap="enterTool">{{l.enter}}</button>
+    </view>
+    <view class="panel promo-card">
+      <image mode="aspectFill" src="{{promoEntry.src}}" binderror="enterTool" />
+      <view class="row">
+        <view class="promo-copy"><text class="promo-label">{{l.ad}} · {{promoEntry.brand}}</text><text class="heading">{{promoEntry.title}}</text></view>
+        <button wx:if="{{promoEntry.detail}}" data-slot="entry" class="promo-link" hover-class="pressed" bindtap="promoInfo">{{l.details}} ›</button>
+      </view>
+    </view>
+  </block>
+</view>
+<view class="page" hidden="{{!!promoDetail || !!promoEntry}}" bindtouchstart="touchTool">
+  <view class="row">
+    <view class="title">
+      <image src="/logo.png" mode="aspectFit" aria-hidden="true" />
+      <text>{{l.title}}</text>
+    </view>
+    <navigator class="about" url="/pages/about/index">{{l.about}}</navigator>
+  </view>
+  <view class="panel promo-card row promo-top" wx:if="{{promoTop && !promoEntry && !promoDetail}}">
+    <image mode="aspectFill" src="{{promoTop.src}}" binderror="dismissBanner" />
+    <view class="promo-copy">
+      <text class="promo-label">{{l.ad}} · {{promoTop.brand}}</text><text class="heading">{{promoTop.title}}</text>
+      <button wx:if="{{promoTop.detail}}" data-slot="home_top" class="promo-link" hover-class="pressed" bindtap="promoInfo">{{l.details}} ›</button>
+    </view>
+    <button class="promo-close" hover-class="pressed" aria-label="{{l.closeAd}}" bindtap="dismissBanner">×</button>
+  </view>
+  <view wx:if="{{!current.example}}" class="panel">
+    <view class="row">
+      <text class="heading">{{l.link}}</text>
+      <button wx:if="{{!text}}" class="small example" hover-class="pressed"
+        disabled="{{reading || busy || !authenticated || downloading || !!saving}}" bindtap="tryExample">{{l.example}}</button>
+      <button wx:else class="small clear" hover-class="pressed" bindtap="clearInput">{{l.clear}}</button>
+    </view>
+    <textarea wx:if="{{!qualityOpen && !promoDetail && !promoEntry}}" class="share" maxlength="4096" value="{{text}}" focus="{{focus}}" bindfocus="touchTool" bindblur="blur" bindinput="input" placeholder="{{l.placeholder}}" />
+    <view wx:else class="share">{{text}}</view>
+    <text class="muted">{{l.rights}}</text>
+    <text class="muted privacy-note">{{l.personal}}</text>
+    <text wx:if="{{!authenticated && !syncError}}" class="muted">{{l.loggingIn}}</text>
+    <button class="primary" hover-class="pressed" disabled="{{reading || busy || !authenticated || !!saving}}" bindtap="submit">{{overseas ? l.agree : l.resolve}}</button>
+    <view wx:if="{{syncError}}" class="error" role="alert">{{syncError}}</view>
+    <button wx:if="{{syncError}}" class="secondary" hover-class="pressed" bindtap="retry">{{l.retry}}</button>
+  </view>
+  <view wx:if="{{error && !current}}" class="error" role="alert">{{error}}</view>
+  <view wx:if="{{current}}" class="panel">
+    <view class="row">
+      <text class="heading">{{current.title || current.label}}</text>
+      <button wx:if="{{current.example}}" class="small clear" hover-class="pressed" disabled="{{!!saving}}" bindtap="clearInput">{{l.exitExample}}</button>
+    </view>
+    <text wx:if="{{failure || (current.title && !current.example)}}" class="{{failure ? 'error' : 'muted'}}">{{failure || current.label}}</text>
+    <block wx:if="{{entries.length}}">
+      <text class="muted" wx:if="{{!current.example || current.state === 'select'}}">{{current.example ? l.exampleGuide : l.guide}}</text>
+      <view class="grid {{current.example ? 'example-grid' : ''}}">
+        <button wx:for="{{entries}}" wx:key="key" class="card {{item.selected ? 'selected' : ''}}" hover-class="pressed"
+          data-index="{{index}}" data-key="{{item.key}}" bindtap="tapEntry" aria-pressed="{{item.selected}}"
+          disabled="{{item.saved || item.pending || busy || !!saving}}">
+          <view class="preview">
+            <image wx:if="{{item.src}}" src="{{item.src}}" mode="aspectFit" binderror="previewError"
+              data-index="{{index}}" data-key="{{item.key}}" aria-label="{{item.kind === 'image' ? item.label : (item.preview === 'frame' ? l.frame : l.cover)}}" />
+            <text wx:else class="fallback">{{item.previewFailed ? l.noPreview : l.loading}}</text>
+            <text wx:if="{{item.kind === 'video'}}" class="badge">{{l.video}}</text>
+            <text wx:if="{{item.selected}}" class="check">✓</text>
+          </view>
+          <view class="caption">
+            <text class="name">{{item.label}}</text>
+            <text class="state {{item.ready || item.selected ? 'active' : ''}}">{{item.saved ? l.saved : savingVideo === item.key ? saving : item.ready ? l.ready : item.pending ? l.waiting : item.selected ? l.selected : item.failed ? l.again : l.choose}}</text>
+          </view>
+        </button>
+      </view>
+      <button wx:if="{{!current.example || current.state === 'select'}}" class="primary prepare" hover-class="pressed" disabled="{{busy || downloading || !selectedCount || !!saving}}" bindtap="prepare">{{l.get}} ({{selectedCount}})</button>
+      <button wx:if="{{imageCount}}" class="secondary" hover-class="pressed" disabled="{{busy || downloading || !!saving}}" bindtap="saveImages">{{l.batch}} ({{imageCount}})</button>
+      <text wx:if="{{saving && !savingVideo}}" class="muted">{{saving}}</text>
+    </block>
+    <view wx:if="{{error}}" class="error" role="alert">{{error}}</view>
+    <button wx:if="{{denied}}" class="secondary" hover-class="pressed" open-type="openSetting" bindopensetting="settingsChanged">{{l.settings}}</button>
+    <button wx:if="{{systemDenied}}" class="secondary" hover-class="pressed" bindtap="openSystemSettings">{{l.systemSettings}}</button>
+  </view>
+  <view class="row recent">
+    <text class="heading">{{l.jobs}}</text>
+    <button class="small" hover-class="pressed" disabled="{{busy || !!saving}}" bindtap="retry">{{l.refresh}}</button>
+  </view>
+  <button wx:for="{{jobs}}" wx:key="id" data-id="{{item.id}}" bindtap="selectJob" disabled="{{busy || !!saving}}"
+    class="job {{current.id === item.id ? 'chosen' : ''}}" hover-class="pressed">
+    <text class="name">{{item.title || item.label}}</text>
+    <text class="muted" wx:if="{{item.title}}">{{item.label}}</text>
+  </button>
+  <text class="muted limits">{{l.limits}}</text>
+  <text class="muted">{{l.notice}}</text>
+  <view class="actions support">
+    <button class="secondary" hover-class="pressed" bindtap="privacy">{{l.privacy}}</button>
+    <button class="secondary" hover-class="pressed" open-type="feedback">{{l.feedback}}</button>
+  </view>
+</view>
+<view wx:if="{{qualityOpen}}" class="overlay">
+  <view class="backdrop" bindtap="cancelQuality" />
+  <view class="sheet" aria-role="dialog" aria-label="{{l.qualityTitle}}">
+    <text class="heading">{{l.qualityTitle}}</text>
+    <picker class="quality" mode="selector" value="{{quality}}" range="{{qualities}}" range-key="label"
+      bindchange="chooseQuality" disabled="{{qualities.length === 1}}" aria-label="{{l.quality}}">
+      <view class="row field">
+        <text>{{l.quality}}</text>
+        <text class="name value">{{qualities[quality].label}}</text>
+        <text wx:if="{{qualities.length > 1}}" aria-hidden="true">⌄</text>
+      </view>
+    </picker>
+    <text wx:if="{{qualities.length === 1}}" class="muted">{{l.auto}}</text>
+    <view class="actions">
+      <button class="secondary" hover-class="pressed" bindtap="cancelQuality">{{l.cancel}}</button>
+      <button class="primary" hover-class="pressed" disabled="{{busy}}" bindtap="confirmQuality">{{l.start}}</button>
+    </view>
+  </view>
+</view>

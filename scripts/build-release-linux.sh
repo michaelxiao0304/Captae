@@ -8,12 +8,15 @@
 # 1. 编译时把打包这台电脑上的路径从程序里去掉（rustc 的 --remap-path-prefix、C 代码的 -ffile-prefix-map），
 #    check-bundle-linux.sh 检查程序里还有没有主目录的路径。
 # 2. 用 tauri.release.linux.conf.json：附带程序不走 externalBin，作为 resources 平铺进 /usr/lib/Captae/（原因见 fetch-sidecars-linux.sh 开头），
+#    搜画面用的 ONNX Runtime 动态库（libonnxruntime.so.<版本>）也平铺在那里，
 #    带上插件文件夹、licenses/、THIRD_PARTY_NOTICES.md、AppStream 元数据，自定义 .desktop 模板，deb 的依赖。
 # 3. AppImage 分两步打：Tauri 打 AppImage 时用 linuxdeploy 处理 AppDir 里所有现成的 ELF 文件——找它们的依赖拷进来、用 patchelf 改 rpath。
 #    附带程序不能让它动：yt-dlp 目录版里 PyInstaller 带的 libreadline 依赖系统没有的 libtinfo.so.5，linuxdeploy 直接失败；
 #    就算不失败，改 PyInstaller 程序和 deno、ffmpeg 的 rpath 也没有必要、有风险。所以先让 Tauri 打一份不带附带程序的
 #    （再叠一层 tauri.release.linux-appimage.conf.json，把那两项 resources 去掉），linuxdeploy 只处理桌面端和 GTK、WebKitGTK；
 #    再解开这个 AppImage，把附带程序放进 usr/lib/Captae/（和 deb 同一个位置），用它原来的 runtime 和压缩方式重新打包。
+#    ONNX Runtime 的动态库照同样的办法后放：它是微软编好、校验过的原样文件，不让 linuxdeploy 改它的 rpath、也不用它替我们找依赖
+#    （它只依赖 glibc 和 libstdc++，系统都有）。
 #
 # 用法：scripts/build-release-linux.sh [--install-deps]
 #   --install-deps  先用 apt-get 装编译要的系统包（要 root 或 sudo；Ubuntu / Debian），没有 tauri-cli、或者版本低于 2.12 时用 cargo install 装 2.12.6
@@ -24,6 +27,8 @@
 #       检查要的（desktop-file-utils appstream，没有时那两项跳过）。
 #       AppImage 带上 GStreamer 的插件（bundleMediaFramework）：素材库里播放视频要 WebKitGTK 经 GStreamer 解 H.264 / AAC，
 #       打包机器上要装 gstreamer1.0-plugins-base / -good / gstreamer1.0-libav（deb 版靠依赖从系统装，见 tauri.release.linux.conf.json）。
+#       H.264 / HEVC 的解析器在 gstreamer1.0-plugins-bad 里，这个包不要装在打包机器上：装了会整包拷进 AppImage，连带几十个用不着的库。
+#       脚本自己下载它、只取那一个插件放进去（要 apt-get、dpkg-deb、patchelf）。
 # 在 Mac 上：只能在 Docker 里验证脚本（Apple Silicon 上是 arm64，打出来的不是正式包），见 work/winlinux/C/NOTES.md。
 # 产物：$CARGO_TARGET_DIR（默认 target）/release/bundle/deb/Captae_<版本>_amd64.deb、bundle/appimage/Captae_<版本>_amd64.AppImage
 set -euo pipefail
@@ -48,14 +53,14 @@ if [[ "${1:-}" == "--install-deps" ]]; then
   "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     build-essential curl ca-certificates pkg-config file git unzip xz-utils gnupg perl python3 xdg-utils squashfs-tools \
     libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev \
-    desktop-file-utils appstream \
+    desktop-file-utils appstream patchelf \
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
   if ! tauri_cli_ok; then
     cargo install tauri-cli --version "$TAURI_CLI" --locked --force
   fi
 fi
 
-for c in cargo node npm xdg-open mksquashfs unsquashfs; do
+for c in cargo node npm xdg-open mksquashfs unsquashfs patchelf apt-get dpkg-deb; do
   command -v "$c" >/dev/null || { echo "缺少 ${c}（见开头的「需要」）" >&2; exit 2; }
 done
 tv="$(cargo tauri --version 2>/dev/null)"
@@ -118,6 +123,17 @@ case "$(uname -m)" in x86_64) darch=amd64 aarch=amd64 ;; aarch64) darch=arm64 aa
 deb="$TARGET_DIR/release/bundle/deb/Captae_${ver}_${darch}.deb"
 appimage="$TARGET_DIR/release/bundle/appimage/Captae_${ver}_${aarch}.AppImage"
 
+# 开了 tray-icon，cargo tauri 会自己给 deb 的「依赖」加上托盘图标用的库，关不掉。应用内更新是 dpkg -i，不会补装，多一个依赖老用户就更新不了：
+# 从「依赖」里去掉，配置里已经写进「推荐」（没有它时 Captae 不用托盘，src/tray.rs 的 available）。压缩用 gzip，和 Tauri 打的一样，旧的 dpkg 也认
+[[ -f "$deb" ]] || { echo "没找到打出来的 $deb" >&2; exit 1; }
+debwork="$TARGET_DIR/release/bundle/deb/repack"
+rm -rf "$debwork"
+dpkg-deb -R "$deb" "$debwork"
+sed -i -E '/^Depends:/{s/(, *)?lib(ayatana-)?appindicator3-1//; s/^Depends: *, */Depends: /}' "$debwork/DEBIAN/control"
+dpkg-deb --root-owner-group -Zgzip -b "$debwork" "$deb.new" >/dev/null
+mv -f "$deb.new" "$deb"
+rm -rf "$debwork"
+
 # ---------- AppImage：先打不带附带程序的，再放进去重新打包（原因见开头第 3 条） ----------
 # Tauri 不清空打 AppImage 用的中间目录 bundle/appimage_deb，上一次放进去的附带程序会留在里面，先删掉
 rm -rf "$TARGET_DIR/release/bundle/appimage_deb"
@@ -133,7 +149,17 @@ comp="$(unsquashfs -s -o "$offset" "$appimage" | sed -n 's/^Compression \([a-z0-
 [[ -n "$offset" && -n "$comp" ]] || { echo "读不出 AppImage 的 squashfs 位置或压缩方式" >&2; exit 1; }
 (cd "$work" && "$appimage" --appimage-extract >/dev/null)
 mkdir -p "$work/squashfs-root/usr/lib/Captae"
-cp -a "$TAURI_DIR"/binaries/linux/bin/* "$TAURI_DIR/binaries/linux/yt-dlp" "$work/squashfs-root/usr/lib/Captae/"
+cp -a "$TAURI_DIR"/binaries/linux/bin/* "$TAURI_DIR/binaries/linux/yt-dlp" "$TAURI_DIR"/binaries/linux/lib/libonnxruntime.so.* "$work/squashfs-root/usr/lib/Captae/"
+# H.264 / HEVC 的解析器（gstreamer1.0-plugins-bad 的 videoparsersbad）：没有它，有的电脑上视频卡在第一帧（2026-12 在 Devin 的 Ubuntu 22.04 上实测，
+# deb 版靠依赖装）。只取这一个插件和它要的 libgstcodecparsers，rpath 照 linuxdeploy 给别的插件写的那样改
+plugins="$work/squashfs-root/usr/lib/gstreamer-1.0"
+[[ -f "$plugins/libgstlibav.so" ]] || { echo "AppImage 里没有 GStreamer 的插件（bundleMediaFramework 没起作用？打包机器上没装 gstreamer1.0-libav？）" >&2; exit 1; }
+mkdir -p "$work/gst"
+(cd "$work/gst" && apt-get download -qq gstreamer1.0-plugins-bad libgstreamer-plugins-bad1.0-0 && for d in *.deb; do dpkg-deb -x "$d" x; done)
+install -m 644 "$work"/gst/x/usr/lib/*/gstreamer-1.0/libgstvideoparsersbad.so "$plugins/"
+install -m 644 "$work"/gst/x/usr/lib/*/libgstcodecparsers-1.0.so.0 "$work/squashfs-root/usr/lib/"
+patchelf --set-rpath '$ORIGIN/..:$ORIGIN' "$plugins/libgstvideoparsersbad.so"
+patchelf --set-rpath '$ORIGIN' "$work/squashfs-root/usr/lib/libgstcodecparsers-1.0.so.0"
 head -c "$offset" "$appimage" >"$work/runtime"
 mksquashfs "$work/squashfs-root" "$work/payload.squashfs" -root-owned -noappend -no-progress -quiet -comp "$comp"
 cat "$work/runtime" "$work/payload.squashfs" >"$appimage.new"

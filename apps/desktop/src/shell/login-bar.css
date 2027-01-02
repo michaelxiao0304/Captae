@@ -5,7 +5,7 @@
 .cp-loginpage {
   position: fixed;
   inset: 0;
-  background: #f6f6f6;
+  background: var(--win);
   overflow: hidden;
   -webkit-user-select: none;
   user-select: none;
@@ -16,13 +16,17 @@
   left: 10px;
   right: 10px;
   height: 40px;
-  background: #fff;
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.04);
+  background: var(--card);
+  box-shadow: 0 0 0 0.5px rgba(var(--k), 0.1), 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 /* 网页没加密：主机名那块换成提醒色 */
 .cp-loginpage .cp-loginbar .site[data-insecure] {
   background: rgba(214, 92, 0, 0.1);
   color: #9a4a00;
+}
+:root[data-theme="dark"] .cp-loginpage .cp-loginbar .site[data-insecure] {
+  background: rgba(232, 149, 60, 0.16);
+  color: var(--warn);
 }
 .cp-loginpage .cp-loginbar .site[data-insecure] svg {
   color: currentColor;
@@ -30,7 +34,7 @@
 .cp-loginpage .cp-loginfoot {
   height: 52px;
   padding: 0 16px;
-  background: #f6f6f6;
+  background: var(--win);
 }
 /* 窄窗口时说明折成两行，最多两行（52px 放得下） */
 .cp-loginpage .cp-loginfoot span {

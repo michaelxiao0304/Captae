@@ -4,6 +4,16 @@ pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// 给文件、文件夹起名用的编号：平时就是毫秒时间，同一毫秒里再要一个就往后加一，这个进程里不会给出两个一样的。
+/// 原来直接拿 `now_ms` 起名，两条下载在同一毫秒做封面会写进同一个文件（一条的封面成了另一条的画面，删一条带走另一条的封面）
+pub fn stamp() -> i64 {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    let now = now_ms();
+    let next = |last: i64| now.max(last + 1);
+    LAST.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| Some(next(last))).map(next).unwrap_or(now)
+}
+
 /// 秒数 → "9:56" / "1:02:03"，和设计稿缩略图角标一致。
 pub fn clock(secs: f64) -> String {
     if !secs.is_finite() || secs <= 0.0 {
@@ -76,6 +86,16 @@ pub fn cut_bytes(s: &str, max: usize) -> &str {
 /// 不许 `<>:"/\|?*` 和控制字符，开头结尾不留点和空格（Windows 会悄悄去掉结尾的点和空格，文件名就对不上了），
 /// 不用 CON、PRN、AUX、NUL、COM1～9、LPT1～9 这些保留名（带扩展名也不行，比如 `con.mp4`），前面加 `_`
 pub fn safe_name(s: &str) -> String {
+    clean_name(s, 120, NAME_BYTES)
+}
+
+/// 文件夹名：规矩和 `safe_name` 一样，只是最多 60 个字。Windows 上整条路径超过 260 个字就打不开，
+/// 要给里面的文件名留地方；后面不用接扩展名，字节数可以放宽到一个汉字 3 字节也装得下
+pub fn safe_dir_name(s: &str) -> String {
+    clean_name(s, 60, 200)
+}
+
+fn clean_name(s: &str, chars: usize, bytes: usize) -> String {
     let cleaned: String = s
         .chars()
         .map(|c| match c {
@@ -85,9 +105,9 @@ pub fn safe_name(s: &str) -> String {
         })
         .collect();
     let edge = |c: char| c == '.' || c.is_whitespace();
-    let t: String = cleaned.trim_matches(edge).chars().take(120).collect();
+    let t: String = cleaned.trim_matches(edge).chars().take(chars).collect();
     // 截断以后结尾可能又是点或空格；保留名前面加的 `_` 也算在字节数里
-    let t = cut_bytes(&t, NAME_BYTES - 1).trim_matches(edge).to_string();
+    let t = cut_bytes(&t, bytes - 1).trim_matches(edge).to_string();
     if t.is_empty() {
         return "captae".into();
     }
@@ -177,9 +197,37 @@ pub fn fix_lone_surrogates(s: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
-/// 同名文件已存在时加 " (2)"、" (3)"。
+/// 「这个路径有没有人占着」除了看盘上，另外要问的（[`also_taken`]）
+pub type Taken = dyn Fn(&std::path::Path) -> bool + Send + Sync;
+
+static ALSO_TAKEN: std::sync::Mutex<Vec<(Vec<std::path::PathBuf>, std::sync::Weak<Taken>)>> = std::sync::Mutex::new(Vec::new());
+
+/// 登记：`roots` 下面的路径，盘上没有也可能有人占着，问 `f`。
+/// 对象存储用它：文件传完以后本地那一份会删，名字在盘上空出来了，但那条素材、桶里那个对象还用着这个路径；
+/// 这时再有同名的文件落到这里，会把原来那条素材的内容和记录一起换掉（见 `storage/`）。
+/// 只记一个弱引用：`f` 没人拿着了这一条自己失效
+pub fn also_taken(roots: Vec<std::path::PathBuf>, f: &std::sync::Arc<Taken>) {
+    let mut g = ALSO_TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+    g.retain(|(_, w)| w.strong_count() > 0);
+    g.push((roots, std::sync::Arc::downgrade(f)));
+}
+
+/// 这个路径有没有人占着：盘上有，或者登记过的地方说有（[`also_taken`]）。取新文件名时用它，不直接看 `exists()`
+pub fn taken(p: &std::path::Path) -> bool {
+    if p.exists() {
+        return true;
+    }
+    let asks: Vec<std::sync::Arc<Taken>> = {
+        let mut g = ALSO_TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+        g.retain(|(_, w)| w.strong_count() > 0);
+        g.iter().filter(|(roots, _)| roots.iter().any(|r| p.starts_with(r))).filter_map(|(_, w)| w.upgrade()).collect()
+    };
+    asks.iter().any(|f| f(p))
+}
+
+/// 同名文件已存在（或者名字有人占着，[`taken`]）时加 " (2)"、" (3)"。
 pub fn unique_path(p: std::path::PathBuf) -> std::path::PathBuf {
-    if !p.exists() {
+    if !taken(&p) {
         return p;
     }
     let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
@@ -187,7 +235,7 @@ pub fn unique_path(p: std::path::PathBuf) -> std::path::PathBuf {
     let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
     for n in 2.. {
         let c = dir.join(format!("{stem} ({n}){ext}"));
-        if !c.exists() {
+        if !taken(&c) {
             return c;
         }
     }
@@ -197,6 +245,16 @@ pub fn unique_path(p: std::path::PathBuf) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 几条下载同时要编号（同一毫秒里要很多个），一个都不能重
+    #[test]
+    fn stamps_never_repeat() {
+        let all: Vec<i64> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..8).map(|_| s.spawn(|| (0..2000).map(|_| stamp()).collect::<Vec<_>>())).collect();
+            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(all.iter().collect::<std::collections::HashSet<_>>().len(), 16_000);
+        assert!(all.iter().all(|t| *t >= 1_700_000_000_000), "还是毫秒时间的样子");
+    }
     #[test]
     fn clock_formats() {
         assert_eq!(clock(596.0), "9:56");
@@ -263,6 +321,18 @@ mod tests {
         assert_eq!(cut_bytes("中文", 2), "");
     }
     #[test]
+    fn dir_names_are_short_and_plain() {
+        // 群里反馈的那套课：名字整个装得下
+        let set = "【初中英语暑假预习】一个暑假学完人教版英语七上  人教版英语七年级上册全书精讲 2026秋季人教版英语提前学";
+        assert_eq!(safe_dir_name(set), set);
+        assert_eq!(safe_dir_name(&"课".repeat(100)).chars().count(), 60);
+        assert!(safe_dir_name(&"🎬".repeat(100)).len() <= 200);
+        // 写什么都只是一层普通的文件夹
+        for (s, want) in [("..", "captae"), ("../../etc", "_.._etc"), ("/a/b", "_a_b"), ("C:\\x", "C__x"), (" 名字. ", "名字"), ("con", "_con"), ("", "captae")] {
+            assert_eq!(safe_dir_name(s), want, "{s}");
+        }
+    }
+    #[test]
     fn file_names_keep_extension() {
         // 网站给的文件名很长：截前面那段，留住扩展名
         let n = safe_file_name(&format!("{}.mp4", "视".repeat(100)));
@@ -289,8 +359,16 @@ mod tests {
     }
 }
 
+/// 按链接算一个抗碰撞的名字：SHA-256 的前 32 位十六进制（128 位）。目录里的东西会被当成「这条链接自己的」来接着用时用它
+/// （M3U8 的分片目录，engine/hls.rs）：`url_key` 是 FNV-1a，可以照着一条链接构造出另一条同名的（2026-10 安全扫描 F13、F14）
+pub fn url_digest(s: &str) -> String {
+    use sha2::Digest;
+    hex::encode(&sha2::Sha256::digest(s.as_bytes())[..16])
+}
+
 /// 按链接算一个稳定的短名字，用来命名临时目录。
 /// 任务编号每次启动都从 1 开始，用编号命名会把别的任务留下的分片当成自己的。
+/// 不抗碰撞（FNV-1a）：只用在名字撞了也不要紧的地方；要紧的用 `url_digest`
 pub fn url_key(s: &str) -> String {
     // FNV-1a 64
     let mut h: u64 = 0xcbf29ce484222325;

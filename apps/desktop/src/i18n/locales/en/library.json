@@ -22,7 +22,6 @@
   "搜标题、标签、字幕里的话": "Search titles, tags and subtitles",
   "筛选素材": "Filter items",
   "退出多选": "Stop selecting",
-  "多选：批量转换、拼接、加标签": "Select multiple to convert, combine or tag them together",
   "多选": "Select multiple",
   "素材的操作": "Item actions",
   "素材": "Items",
@@ -146,7 +145,6 @@
   "已经是中文了§字幕已经是界面语言，不用翻译：每种语言都写「已经是这种语言了」（英文 It's already in English）": "It's already in English",
   "把字幕嵌进画面": "Burn in subtitles",
   "另存一份新视频，原文件不变": "Saves a new video, the original stays as it is",
-  "现在的 ffmpeg 做不到，需要完整版": "The current ffmpeg can't do this. It needs the full version",
   "正在识别": "Transcribing",
   "下载字幕": "Download subtitles",
   "生成字幕": "Create subtitles",
@@ -431,7 +429,10 @@
     "one": "{n} item is still uncategorized",
     "other": "{n} items are still uncategorized"
   },
-  "先在设置里填 AI 模型": "Set up an AI model in Settings first",
+  "要用 AI 模型翻译：在设置里选一家服务、填上密钥。连上「AI 助手」不算": "To translate you need an AI model: choose a service in Settings and add your key. Connecting an “AI assistant” is separate",
+  "识别模型只管把声音转成文字。翻译还要一个 AI 模型：在设置里选一家服务、填上密钥": "The speech model only turns audio into text. To translate you also need an AI model: choose a service in Settings and add your key",
+  "只把声音转成原文，不翻译；翻译用的是设置里的 AI 模型": "Turns speech into text in the original language; translation uses the AI model from Settings",
+  "还没填 AI 模型的密钥": "The AI model's key is missing",
   "用你在设置里填的 AI 模型翻译": "Uses the AI model from Settings",
   "没有放进分类": "Couldn't move to category",
   "{n}项放进了「{name}」": {
@@ -465,5 +466,122 @@
   "都分好类了": "Everything is filed",
   "没有未分类的素材": "No uncategorized items",
   "这个分类里还没有素材": "Nothing in this category yet",
-  "在素材详情里可以把素材放进这个分类": "You can move items here from their details"
+  "在素材详情里可以把素材放进这个分类": "You can move items here from their details",
+  "字幕里说到的": "Said in subtitles",
+  "字幕里说到「{q}」的": "Lines that say “{q}”",
+  "{n}句": {
+    "one": "{n} line",
+    "other": "{n} lines"
+  },
+  "拼成一段 · {n}句": {
+    "one": "Join into one clip · {n} line",
+    "other": "Join into one clip · {n} lines"
+  },
+  "剪出这一句": "Cut out this line",
+  "正在拼成一段": "Joining into one clip",
+  "正在剪出这一句": "Cutting out this line",
+  "没剪成": "Couldn't cut it",
+  "选这一句": "Select this line",
+  "从这里开始播": "Play from here",
+  "这条里还有{n}句": {
+    "one": "{n} more line in this one",
+    "other": "{n} more lines in this one"
+  },
+  "显示全部{n}个素材": {
+    "one": "Show all {n} item",
+    "other": "Show all {n} items"
+  },
+  "进度在素材卡片上，好了以后放在原素材下面": "Progress shows on the item's card. It goes under the original when it's done",
+  "剪好了": "Clip is ready",
+  "复制文件": "Copy files",
+  "粘贴到剪辑软件或访达里": "Paste into a video editor or Finder",
+  "粘贴到剪辑软件或文件资源管理器里": "Paste into a video editor or File Explorer",
+  "粘贴到剪辑软件或文件管理器里": "Paste into a video editor or your file manager",
+  "复制了{n}个文件": {
+    "one": "Copied {n} file",
+    "other": "Copied {n} files"
+  },
+  "文件已复制": "File copied",
+  "可以粘贴到剪辑软件或文件管理器里": "You can paste it into a video editor or your file manager",
+  "可以粘贴到访达或剪辑软件里": "You can paste it into Finder or a video editor",
+  "可以粘贴到文件资源管理器或剪辑软件里": "You can paste it into File Explorer or a video editor",
+  "字幕里写": "Subtitles show",
+  "只要译文": "Translation only",
+  "原文 + 译文": "Original + translation",
+  "另存一份新视频，原文件不变。译文在上，原文在下、小一号": "Saves a new video and leaves the original as is. Translation on top, original below in a smaller size",
+  "图片§搜索结果里「画面相近的」那一组，图片素材的小标题": "Images",
+  "图片「{title}」，看这张图": "Image “{title}”, show this image",
+  "刚上传的": "Just uploaded",
+  "正在上传「{name}」…": "Uploading “{name}”…",
+  "上传一个…": "Upload one…",
+  "用素材库里的音乐，或者从这台设备上传一个": "Use music from the Library, or upload one from this device",
+  "网页版还不能回放复刻的网站": "The web version can’t replay cloned sites yet",
+  "有定格版的话，可以在右边的详情里打开": "If there’s a snapshot, you can open it from the details on the right",
+  "YouTube 自动翻译": "YouTube auto-translate",
+  "{name}（网站字幕）": "{name} (site's subtitles)",
+  "AI 模型翻译": "Translate with AI model",
+  "用网站上现成的译文，按时间对到原文上": "Uses the site's own translation, lined up with the original by time",
+  "译文从哪来": "Translation",
+  "把字幕放进视频": "Put subtitles in the video",
+  "怎么放": "How",
+  "字幕轨": "Subtitle track",
+  "烧进画面": "Burned in",
+  "样子": "Look",
+  "半透明底": "Translucent box",
+  "柔光": "Soft glow",
+  "不重新编码，几秒钟就好；在播放器的字幕菜单里开关、换语言": "No re-encoding, done in seconds. Turn them on or off and switch languages in the player's subtitle menu",
+  "不重新编码，几秒钟就好；在播放器的字幕菜单里开关、换语言。烧进画面要完整版的 ffmpeg": "No re-encoding, done in seconds. Turn them on or off and switch languages in the player's subtitle menu. Burning in needs the full version of ffmpeg",
+  "画进画面里，放到哪里都看得到；要重新编码，比较慢": "Drawn into the picture, so they show up anywhere. Re-encodes, so it's slower",
+  "下载对照的译文": "Download the translation",
+  "把字幕轨放进视频": "Add subtitle tracks to the video",
+  "删除选中的{n}项？": {
+    "one": "Delete the {n} selected item?",
+    "other": "Delete the {n} selected items?"
+  },
+  "把选中的{n}项移到{trash}？": {
+    "one": "Move the {n} selected item to the {trash}?",
+    "other": "Move the {n} selected items to the {trash}?"
+  },
+  "这些文件会从服务器上删掉，素材库里也不再显示。几秒内可以撤销；服务器上没有废纸篓，之后就找不回来了。": "These files are deleted from the server and removed from the Library. You can undo for a few seconds. The server has no trash, so after that they're gone.",
+  "这些文件会移到{trash}，素材库里也不再显示。几秒内可以撤销，之后想找回的话，可以去{trash}里拿。": "These files move to the {trash} and no longer show in your Library. You can undo for a few seconds. After that, you can still get them back from the {trash}.",
+  "其中{n}项的文件已经不在了，只从素材库里去掉。": {
+    "one": "The file for {n} of them is already gone, so it's only removed from the Library.",
+    "other": "The files for {n} of them are already gone, so they're only removed from the Library."
+  },
+  "有{n}项没有删除": {
+    "one": "{n} item wasn't deleted",
+    "other": "{n} items weren't deleted"
+  },
+  "有{n}项没移到{trash}": {
+    "one": "Couldn't move {n} item to the {trash}",
+    "other": "Couldn't move {n} items to the {trash}"
+  },
+  "多选：批量转换、拼接、加标签、删除": "Select multiple to convert, combine, tag or delete them together",
+  "点素材来选，也可以按住拖动框选": "Click or drag to select items",
+  "全选": "Select All",
+  "取消全选": "Deselect All",
+  "只看文件不在了的": "Missing files only",
+  "文件不在了§素材库筛选按钮上，正在只看这样的素材": "Missing files",
+  "看看还有哪些文件不在了": "Show all missing files",
+  "没有失效的素材": "No missing files",
+  "文件都还在原来的地方": "Every file is still where it was",
+  "这{n}项的文件已经不在原来的地方了": {
+    "one": "{n} item's file is no longer where it was",
+    "other": "{n} items' files are no longer where they were"
+  },
+  "可能被移走、改名或删掉了。文件在外置硬盘或网络盘上的，先把盘接上再看": "They may have been moved, renamed or deleted. If they're on an external or network drive, connect it first",
+  "全部从素材库移除": "Remove All from Library",
+  "从素材库里移除这{n}项？": {
+    "one": "Remove {n} item from the Library?",
+    "other": "Remove {n} items from the Library?"
+  },
+  "它们的文件已经不在原来的地方了，这里只去掉素材库里的记录，不会删任何文件。几秒内可以撤销。文件在外置硬盘或网络盘上的，先不要移除，把盘接上就又能用了。": "Their files are no longer where they were. This only removes the Library entries and doesn't delete any files. You can undo it for a few seconds. If the files are on an external or network drive, don't remove them: connect the drive and they'll work again.",
+  "有{n}项的文件又找到了，留着没动": {
+    "one": "{n} item's file is back, so it was kept",
+    "other": "{n} items' files are back, so they were kept"
+  },
+  "有{n}项没有移除": {
+    "one": "Couldn't remove {n} item",
+    "other": "Couldn't remove {n} items"
+  }
 }

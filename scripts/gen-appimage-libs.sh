@@ -12,6 +12,9 @@
 # AppImage 一起给（上一版是 GitHub 的机器打的；0.2.0 那份带着 libwayland-client.so.0，Devin 那台 Ubuntu 打的没有，
 # 那台打的又多 5 个 GIO 模块），两边都盖住，发版时 GitHub 上的检查才过得去。多列了几个包里没有的库不要紧（多给了许可证）。
 #
+# AppImage 里的 libgstvideoparsersbad.so、libgstcodecparsers-1.0.so.0 是打包脚本单独下载放进去的（打包机器上不装那个包），
+# 运行这个脚本之前先在这台机器上 apt-get install gstreamer1.0-plugins-bad，不然查不到它们属于哪个包（先打包、后装，别反过来）。
+#
 # 用法：scripts/gen-appimage-libs.sh <Captae_*.AppImage> [<另一个 AppImage> …]
 set -euo pipefail
 
@@ -85,7 +88,7 @@ os="$(. /etc/os-release && echo "$PRETTY_NAME")"
     src="$(dpkg-query -W -f='${source:Package}' "$pkg" 2>/dev/null || echo "$pkg")"
     srcver="$(dpkg-query -W -f='${source:Version}' "$pkg" 2>/dev/null || echo "$ver")"
     cr="/usr/share/doc/${pkg%%:*}/copyright"
-    lic="$(grep -h -E '^License:' "$cr" 2>/dev/null | sed 's/^License:[[:space:]]*//' | sort -u | tr '\n' ';' | sed 's/;$//; s/;/；/g' || true)"
+    lic="$(grep -h -E '^License:' "$cr" 2>/dev/null | sed 's/^License:[[:space:]]*//; s/ | / or /g' | sort -u | tr '\n' ';' | sed 's/;$//; s/;/；/g' || true)"
     echo "| $pkg | $ver | [$src $srcver](https://launchpad.net/ubuntu/+source/$src/$srcver) | ${lic:-见 copyright 文件} | $files |"
   done
 } >"$out"

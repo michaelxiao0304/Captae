@@ -38,6 +38,7 @@
   "已连上{browser}": "Verbunden mit {browser}",
   "插件{version}": "Erweiterung {version}",
   "在打开的页面里打开「开发者模式」，点「加载已解压的扩展程序」，选 extension 文件夹": "Aktiviere auf der geöffneten Seite den „Entwicklermodus“, klicke auf „Entpackte Erweiterung laden“ und wähle den Ordner „extension“",
+  "打开「开发者模式」，把访达里的 {folder} 拖进那个页面": "Aktiviere den „Entwicklermodus“ und zieh {folder} aus dem Finder auf die Seite",
   "会打开{name}的扩展程序页面，照着装好就行": "Öffnet die Erweiterungsseite von {name}. Folge dort den Schritten zur Installation",
   "装上插件，网页里的视频旁边会出现「下载」按钮。": "Mit der Erweiterung erscheint neben Videos auf Webseiten eine Schaltfläche „Herunterladen“.",
   "看到就能下": "Herunterladen, was du siehst",

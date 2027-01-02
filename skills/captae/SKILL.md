@@ -13,10 +13,13 @@ Captae is a local media tool installed on the user's computer, and all files sta
 |---|---|
 | `download` | The user gives you a link and wants to save it. Pages on YouTube, Bilibili and other sites, direct media links and m3u8 all work. By default it waits until the download finishes and returns `path`, `asset_id` and `type` (video / audio / image). For playlists and posts with several videos, see “Playlists and live streams” below |
 | `library_query` | The user says “the one I downloaded before” or “find xx”. `q` searches titles, descriptions, tags and speech transcripts; you can filter by `type` (`video`, `audio`, `image`, or `page` / `site` for web pages the user saved or cloned with the browser extension), `source` (source site), `days`, `tags` and `category` |
+| `search_cues` | The user remembers something that was **said** (“the clip where she says…”). Returns which items say it and at what time (seconds), newest first. Only items with subtitles are searched; if nothing comes up, the item may not have subtitles yet (`subtitle` makes them) |
+| `search_frames` | The user remembers what something **looked like** (“the shot with the red train”, “那张白板的截图”). Describe the picture in a few words, English or Chinese; returns items with the times (seconds) of the matching frames and a still image file for each. It is a similarity search on a local model, so treat results as look-alikes: check the stills or say so. English queries are usually right, Chinese about half the time. If `note` says the model isn't downloaded or the library is still being looked at, tell the user (the model is downloaded in Captae's Settings › Search) |
+| `get_cues` | You need every line of one item with its times, to find a moment or quote it. Pass `asset_id`; `lang` is optional (the original language by default) |
 | `share_video` | You need to **understand** what a video is about. Returns a Markdown transcript (with timestamps) and several key frame images, so you don't have to watch the video yourself; the prepared files are in `bundle_dir` |
 | `subtitle` | The user wants a subtitle file. It uses the site's own subtitles first, and transcribes locally if there are none |
 | `convert` | Change the format: MP4 / WebM / MOV / ProRes 422 / MP3 / AAC / FLAC / WAV / PNG / JPG / WebP / AVIF |
-| `trim` | Cut out a section. Times can be seconds or `mm:ss`; pass an audio item id or a file path in `replace_audio` to replace the sound |
+| `trim` | Cut out a section (to cut one line found with `search_cues`, take its start and end, about a second wider on each side). Times can be seconds or `mm:ss`; pass an audio item id or a file path in `replace_audio` to replace the sound |
 | `concat` | Join several videos into one, in order. `inputs` is an array of item ids or local paths, at least two |
 | `library_add_tag` | Tag an item so it's easier to find later |
 | `library_categories` | See how the user's library is organized: categories (like folders, each item in at most one), item counts, how many are uncategorized |
@@ -28,6 +31,11 @@ Most tools accept either an `asset_id` (from what `download` or `library_query` 
 The user can turn off AI access in Captae, or turn off individual tools. Tools that are turned off don't appear in the tool list, and Captae sends `notifications/tools/list_changed` when the list changes. In the Captae interface these tools are shown with names like `captae.library.query` and `captae.library.add_tag`; when you call them, use the names in the table above.
 
 `convert`, `trim` and `subtitle` name their results automatically and put them next to the original file (or in `output_dir`), adding “(2)” when the name is taken. To choose the file name, pass the full path in `output` (the extension must match the result; if you leave it out, it's added for you). If the file in `output` already exists, the call fails with `OUTPUT_EXISTS` and nothing is overwritten.
+
+## Prompts and resources
+
+Captae also offers a few MCP prompts for studying a video: `analyze_shots` (how it is shot), `structure` (its parts, with times), `key_points` (points and word-for-word quotes) and `find_clips` (moments that work as short clips, ready for `trim`). Each takes an `asset_id` or a `url`. They tell you to call `share_video` and `get_cues` first; only describe what the frames and subtitles show.
+Resources: `captae://share/<folder>/context.md` and `transcript.srt` are the materials from recent `share_video` calls; `captae://asset/{asset_id}/cues` is the same as `get_cues`.
 
 ## How to work
 
@@ -44,6 +52,7 @@ The user can turn off AI access in Captae, or turn off individual tools. Tools t
 
 - When the link is a playlist, a post with several videos, or a Bilibili video with several parts, `download` doesn't download everything right away. It returns `status: "choose"` and `entries` (each with `id`, number `n`, title and duration).
   Ask the user which ones they want (unless they already said), then call it again with the same `url` plus `items`: `items` takes `entries[].id` values or numbers, and `["all"]` means all of them.
+  When several items are picked from a playlist or a video with several parts, they go into a subfolder named after it; pass `output_dir` to save them directly in that folder instead.
 - While a live stream is in progress, `download` fails with `code` `live`. If the user wants to record it, add `record_live: true` to record from now on, with `max_minutes` as the maximum length in minutes:
   it defaults to 10 minutes and can be at most 180, and decimals are allowed (more than 180, or a value that isn't positive, fails with `BAD_ARGS`). Recording stops automatically when the limit is reached, and the recorded part is saved as a playable file in the library.
   It returns `path` and `asset_id`, plus `recording`: `seconds` (how many seconds were recorded), `max_seconds` (the maximum number of seconds) and `note` (why it stopped: the limit was reached, the live stream ended, or the user clicked “Stop and save” in Captae).
@@ -84,7 +93,7 @@ When a tool fails, `isError` is true and the content is JSON: `error` (a code fo
 | `OUTPUT_NOT_WRITABLE` | The save location can't be written to (for example, an external drive isn't connected) | Tell the user, or use another location |
 | `FILE_NOT_FOUND` | The file in `path` doesn't exist | Check the path, or use `library_query` first |
 | `DOWNLOAD_FAILED` | The download didn't succeed. Also includes `code` (the reason), `next` (what to do next) and `raw` (the original error); see the table below | Pass `message` and `next` on to the user |
-| `PRESET_NOT_FOUND` / `PRESET_NOT_ALLOWED` / `PRESET_FAILED` | No such preset / the user hasn't allowed AI to use it / it failed while running | Check which presets exist with `preset_list` first |
+| `PRESET_NOT_FOUND` / `PRESET_FAILED` | No such preset, or the user hasn't allowed AI to use it (both are reported the same way; `download` with `preset` checks it too) / it failed while running | Check which presets you can use with `preset_list` first |
 | `CANCELLED` | The user cancelled this job in Captae | Tell the user it was cancelled. Don't retry on your own |
 | `FAILED` | Other failures, such as an item's file having been moved | Pass `message` on to the user; if an item can't be found, run `library_query` again |
 

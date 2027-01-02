@@ -1,28 +1,43 @@
-// 设置弹窗（第二版）：旧界面的设置项全部保留，新增「已登录的网站」「网络」「下载引擎」（来自这次的登录和可靠性工作）。
+// 设置弹窗（第二版）：旧界面的设置项全部保留，新增「已登录的网站」「网络」「Captae Engine」（1.0 以前叫「下载引擎」，卡片在 SettingsEngine.tsx）。
 // 分组用浅灰圆角块装设置行（macOS 系统设置的写法），不用彩色标签。
 // 弹窗用 affectUI 的 Dialog，进退场用它自带的（退场曲线在 theme.css 里换成了 ease-out）。
 // 「已登录的网站」「检查更新」「代理现状」的命令由第一、第二阶段提供：后端还没有这些命令时，对应的那一块不显示。
-import { Add01Icon, Logout01Icon } from "@hugeicons/core-free-icons";
+import { Add01Icon, FileImportIcon, Logout01Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { TextField } from "@/components/ui/text-field";
-import { lang, LANGS, N_, t, tAny } from "@/i18n";
-import { errText, invoke, platform } from "@/lib/bridge";
+import { Tooltip } from "@/components/ui/tooltip";
+import { joinList, lang, LANGS, N_, t, tAny } from "@/i18n";
+import { errText, invoke, openUrl, platform } from "@/lib/bridge";
 import { normalizeUrl } from "@/lib/detect";
+import { hasCommunity, openCommunity } from "@/lib/community";
 import { bare, dayLabel, etaText, home, whenLabel } from "@/lib/format";
+import { LLM_PRESETS, llmState, presetOf } from "@/lib/llm";
 import { notify } from "@/lib/notify";
 import { blockedText, checkUpdate, downloadUpdate, openRelease, requestRestart } from "@/lib/appUpdate";
 import { effectiveLang, getSystemLang, loadDeps, onEvent, setSettings, useApp } from "@/lib/store";
-import type { EngineReport, EngineStatus, LoginSite, ProxyStatus, Settings } from "@/lib/types";
+import { parseTheme, setWebTheme, webTheme } from "@/lib/theme";
+import { notesOf, upcomingNotes } from "@/lib/releaseNotes";
+import type { AppUpdateStatus, LoginSite, ProxyStatus, Settings } from "@/lib/types";
 import { installWhisper, modelInfo, useWhisper, WHISPER_MODELS } from "@/lib/whisper";
 import { Collapse, Icon, ProgressBar, SiteIcon } from "@/parts";
 import { restartOnboarding } from "@/dialogs/Onboarding";
 import { Phones } from "@/dialogs/SettingsPhones";
+import { PHONES_ENABLED } from "@/lib/phones";
+import { EngineCard, SearchSettings } from "@/dialogs/SettingsEngine";
+import { FileNameSettings } from "@/dialogs/SettingsFileName";
+import { SponsorSettings } from "@/dialogs/SettingsSponsor";
+import { MusicSettings } from "@/dialogs/SettingsMusic";
+import { isMac } from "@/lib/os";
+import { NoteList } from "@/shell/AppUpdate";
 import { openSiteLogin, takeSettingsAt } from "@/shell/actions";
 import "./settings-login.css";
+// D2 网页版：设置里的组换成网页版的（web/Settings.tsx）
+import { WEB } from "@/web/env";
+import { WebSettingsBody } from "@/web/Settings";
 
 /** 换了界面语言以后整个窗口重新挂一次（main.tsx），设置弹窗也是新挂的：焦点放回语言这一栏，不跳到「完成」。
  *  语言那一栏挂好时把它的下拉框放进 langFocus，弹窗打开时按 initialFocus 把焦点给它，用完清掉 */
@@ -49,7 +64,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
         </Button>
       }
     >
-      {s && <Body s={s} open={open} />}
+      {s && (WEB ? <WebSettingsBody s={s} open={open} /> : <Body s={s} open={open} />)}
     </Dialog>
   );
 }
@@ -60,6 +75,8 @@ function Body({ s, open }: { s: Settings; open: boolean }) {
       <h3 className="cp-set-h">{t("通用")}</h3>
       <div className="cp-group">
         <Language s={s} />
+        <Appearance s={s} />
+        <OnClose s={s} />
       </div>
 
       <h3 className="cp-set-h">{t("下载§设置里的一组")}</h3>
@@ -98,6 +115,26 @@ function Body({ s, open }: { s: Settings; open: boolean }) {
           />
         </Row>
         <SaveDir s={s} />
+        <FileNameSettings s={s} />
+        <div className="cp-set-sw">
+          <Switch
+            placement="end"
+            label={t("每次下载都问我存到哪")}
+            description={t("在 Captae 里或者浏览器里点下载时，先弹出窗口选文件夹；订阅和 AI 助手加的不问，存到上面的位置")}
+            checked={!!s.askDir}
+            onChange={(e) => setSettings({ askDir: e.target.checked })}
+          />
+        </div>
+        <div className="cp-set-sw">
+          <Switch
+            placement="end"
+            label={t("用显卡加速转换")}
+            description={t("转换格式、把字幕嵌进画面时用显卡编码，快很多，文件稍大；显卡编不了时自动换回普通编码")}
+            checked={s.hwEncode ?? true}
+            onChange={(e) => setSettings({ hwEncode: e.target.checked })}
+          />
+        </div>
+        <SponsorSettings s={s} />
       </div>
 
       <LoginSites s={s} open={open} />
@@ -107,10 +144,8 @@ function Body({ s, open }: { s: Settings; open: boolean }) {
         <Proxy s={s} open={open} />
       </div>
 
-      <h3 className="cp-set-h">{t("下载引擎")}</h3>
-      <div className="cp-group">
-        <Engines s={s} open={open} />
-      </div>
+      {/* 1.0：原来的「下载引擎」换成「Captae Engine」卡（SettingsEngine.tsx） */}
+      <EngineCard s={s} open={open} />
 
       <h3 className="cp-set-h" id="set-ai">
         {t("AI 模型")}
@@ -137,10 +172,17 @@ function Body({ s, open }: { s: Settings; open: boolean }) {
         </div>
       </div>
 
-      <h3 className="cp-set-h">{t("字幕")}</h3>
+      <h3 className="cp-set-h" id="set-subs">
+        {t("字幕")}
+      </h3>
       <div className="cp-group">
         <Whisper />
       </div>
+
+      {/* 加入 Apple Music 的两组（只在 Mac 版桌面端，work/apple-music/PLAN.md 1.2）：放在「字幕」后面，「在本机对歌词时间」用的就是那里的语音识别 */}
+      {isMac && <MusicSettings s={s} open={open} />}
+
+      <SearchSettings open={open} />
 
       <h3 className="cp-set-h">{t("AI 助手")}</h3>
       <div className="cp-group">
@@ -149,7 +191,8 @@ function Body({ s, open }: { s: Settings; open: boolean }) {
         </div>
       </div>
 
-      <Phones open={open} />
+      {/* 手机 App 发布以前不显示（lib/phones.ts） */}
+      {PHONES_ENABLED && <Phones open={open} />}
 
       <AboutCaptae s={s} />
 
@@ -178,7 +221,8 @@ function Language({ s }: { s: Settings }) {
     langFocus.current = null;
   }, []);
   const sys = LANGS.find((l) => l.code === getSystemLang())?.name ?? "English";
-  const options = [{ value: "system", label: t("跟随系统（{lang}）", { lang: sys }) }, ...LANGS.map((l) => ({ value: l.code, label: l.name }))];
+  // 网页版：跟的是浏览器的语言（服务器在容器里，它的系统语言没有意义）
+  const options = [{ value: "system", label: WEB ? t("跟随浏览器（{lang}）", { lang: sys }) : t("跟随系统（{lang}）", { lang: sys }) }, ...LANGS.map((l) => ({ value: l.code, label: l.name }))];
   return (
     <Row
       title={
@@ -204,6 +248,53 @@ function Language({ s }: { s: Settings }) {
           options={options}
         />
       </div>
+    </Row>
+  );
+}
+
+/** 外观。桌面端存进设置（窗口、菜单和登录窗口也跟着变，src-tauri/src/theme.rs）；网页版只管这个浏览器（lib/theme.ts） */
+function Appearance({ s }: { s: Settings }) {
+  const [web, setWeb] = useState(webTheme);
+  return (
+    <Row title={t("外观")} sub={t("浅色、深色，或者跟着系统变")}>
+      <Select
+        size="sm"
+        aria-label={t("外观")}
+        className="cp-set-select"
+        value={WEB ? web : parseTheme(s.theme)}
+        onChange={(v) => {
+          const next = parseTheme(v);
+          if (WEB) {
+            setWeb(next);
+            setWebTheme(next);
+          } else setSettings({ theme: next === "system" ? "" : next });
+        }}
+        options={[
+          { value: "system", label: t("跟随系统§外观") },
+          { value: "light", label: t("浅色") },
+          { value: "dark", label: t("深色") },
+        ]}
+      />
+    </Row>
+  );
+}
+
+/** 点主窗口的关闭以后做什么（src-tauri/src/tray.rs）。没选过时存空，点关闭会问一句（shell/CloseAsk.tsx） */
+function OnClose({ s }: { s: Settings }) {
+  return (
+    <Row title={t("关闭窗口时")} sub={platform === "mac" ? t("留在后台时下载不停，图标还在程序坞里") : t("留在后台时下载不停，窗口收进系统托盘")}>
+      <Select
+        size="sm"
+        aria-label={t("关闭窗口时")}
+        className="cp-set-select"
+        value={s.onClose === "background" || s.onClose === "quit" ? s.onClose : "ask"}
+        onChange={(v) => setSettings({ onClose: v === "ask" ? "" : v })}
+        options={[
+          { value: "ask", label: t("先问我") },
+          { value: "background", label: t("留在后台") },
+          { value: "quit", label: t("退出 Captae") },
+        ]}
+      />
     </Row>
   );
 }
@@ -288,10 +379,26 @@ function siteNote(x: LoginSite): string {
 
 const siteState = (x: LoginSite) => (x.state === "in" ? t("已登录") : x.state === "verified" ? t("验证过") : t("没有登录"));
 
+/** 导入 cookies.txt 的结果（src-tauri/src/login.rs 的 login_import_cookies）：导进了哪几个网站各几个、几个网站不认得没导入、重试了几个下载 */
+type CookieImport = { sites: { site: string; name: string; count: number; state: "in" | "verified" }[]; others: number; expired: number; retried: number };
+
+/** 导入以后提示条上的说明：哪几个网站各几个；另外几个网站没导入；几个过期的没导入；几个下载接着下了。几句独立的话，按语言用「，」或「, 」隔开 */
+function importNote(r: CookieImport): string {
+  return [
+    joinList(r.sites.map((x) => t("{site} {n} 个§导入 cookies.txt 以后：这个网站导入了几个 cookie", { site: tAny(x.name), n: x.count }))),
+    r.others ? t("另外{n}个网站 Captae 不认得，没有导入", { n: r.others }) : "",
+    r.expired ? t("{n}个过期的 cookie 没有导入", { n: r.expired }) : "",
+    r.retried ? t("{n}个任务接着下载", { n: r.retried }) : "",
+  ]
+    .filter(Boolean)
+    .join(t("，§两句说明之间的分隔"));
+}
+
 function LoginSites({ s, open }: { s: Settings; open: boolean }) {
   const [sites, setSites] = useState<LoginSite[] | null>(null);
   const [other, setOther] = useState(false);
   const [url, setUrl] = useState("");
+  const [importing, setImporting] = useState(false);
   const load = () =>
     invoke<LoginSite[]>("login_sites")
       .then(setSites)
@@ -311,6 +418,18 @@ function LoginSites({ s, open }: { s: Settings; open: boolean }) {
         return load();
       })
       .catch((e) => notify(t("没有退出"), errText(e)));
+  // 导入 cookies.txt（issue #17）：选文件、解析、写进登录存储都在后端；没选文件回 null
+  const importFile = () => {
+    setImporting(true);
+    invoke<CookieImport | null>("login_import_cookies")
+      .then((r) => {
+        if (!r) return;
+        notify(t("导入了{n}个网站的登录状态", { n: r.sites.length }), importNote(r));
+        return load();
+      })
+      .catch((e) => notify(t("没有导入"), errText(e)))
+      .finally(() => setImporting(false));
+  };
   const typed = normalizeUrl(url);
   const openOther = () => {
     if (!typed) return;
@@ -357,6 +476,11 @@ function LoginSites({ s, open }: { s: Settings; open: boolean }) {
           <Button variant="ghost" size="sm" icon={<Icon icon={Add01Icon} size={14} />} aria-expanded={other} onClick={() => setOther(!other)}>
             {t("登录其他网站")}
           </Button>
+          <Tooltip content={t("选一个 Netscape 格式的 cookies.txt（浏览器扩展、yt-dlp 导出的都行）。只导入 Captae 认得的网站，登录状态只存在这台电脑上")}>
+            <Button variant="ghost" size="sm" loading={importing} icon={<Icon icon={FileImportIcon} size={14} />} onClick={importFile}>
+              {t("导入 cookies.txt…")}
+            </Button>
+          </Tooltip>
         </div>
         <Collapse open={other}>
           <div className="cp-site-other">
@@ -398,7 +522,8 @@ function LoginSites({ s, open }: { s: Settings; open: boolean }) {
 
 /* ---------------- 网络 ---------------- */
 
-const PROXY_RE = /^(https?|socks5h?):\/\/[^\s/]+:\d+\/?$/i;
+// 认带用户名密码的写法（socks5://user:pass@host:1080），后端是认的；和网页版的 web/first/api.ts 同一条
+const PROXY_RE = /^(https?|socks5h?):\/\/([^\s:@/]+(:[^\s@/]*)?@)?[^\s:@/]+:\d{2,5}\/?$/i;
 
 function Proxy({ s, open }: { s: Settings; open: boolean }) {
   const mode = s.proxyMode ?? "system";
@@ -450,11 +575,33 @@ function Proxy({ s, open }: { s: Settings; open: boolean }) {
           />
         </div>
       </Collapse>
+      {/* socks 代理下哪些不一样（后端 net.rs 的 status.through）：直链不交给 aria2，只下一段、录部分直播用不了 */}
+      <Collapse open={!!net?.socks && net.through?.ffmpeg === false}>
+        <p className="cp-set-foot">{t("socks 代理下，直链用 Captae 自己的下载器（不走 aria2 加速）；「只下一段」和录一部分直播不支持 socks，要用的话换成 http 代理")}</p>
+      </Collapse>
     </>
   );
 }
 
 /* ---------------- 关于 Captae：版本和 Captae 自己的更新（lib/appUpdate.ts，后端 src-tauri/src/app_update.rs） ---------------- */
+
+/** 「关于 Captae」下面的说明：有新版（能下、下载中、下好了）时看新版本有什么，平时看这一版有什么。点了才展开（Collapse，低频，MOTION.md 1.2） */
+function AboutNotes({ st }: { st: AppUpdateStatus }) {
+  const [open, setOpen] = useState(false);
+  const next = !!st.latest && (st.state === "available" || st.state === "downloading" || st.state === "ready");
+  const items = next ? upcomingNotes(st.notes) : notesOf(st.current);
+  if (!items.length) return null;
+  return (
+    <div className="cp-set-notes">
+      <button className="cp-link" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? t("收起说明") : next ? t("{version} 有什么新内容", { version: st.latest ?? "" }) : t("这一版有什么新内容")}
+      </button>
+      <Collapse open={open}>
+        <NoteList items={items} />
+      </Collapse>
+    </div>
+  );
+}
 
 function AboutCaptae({ s }: { s: Settings }) {
   const st = useApp((x) => x.appUpdate);
@@ -515,6 +662,8 @@ function AboutCaptae({ s }: { s: Settings }) {
           </div>
           {action ?? <span />}
         </div>
+        <AboutNotes st={st} />
+        {hasCommunity() && <CommunityRow />}
         {st.blocked !== "unsupported" && st.blocked !== "test" && (
           <div className="cp-set-sw">
             <Switch
@@ -541,101 +690,19 @@ function AboutCaptae({ s }: { s: Settings }) {
   );
 }
 
-/* ---------------- 下载引擎 ---------------- */
-
-const DEP_NAME: Record<string, string> = { ffmpeg: "ffmpeg", aria2: "aria2", deno: "deno", python: "Python" };
-
-/** 「deno 2.9.8 (stable, release, aarch64-apple-darwin)」「ffmpeg version 8.0.1 Copyright…」只留版本号 */
-function shortVersion(v?: string | null): string {
-  const m = (v ?? "").match(/\d+(\.\d+)+/);
-  return m ? m[0] : (v ?? "");
-}
-
-function Engines({ s, open }: { s: Settings; open: boolean }) {
-  const deps = useApp((st) => st.deps);
-  // undefined：还没查；null：后端还没有这个命令（第一阶段做完以前）
-  const [eng, setEng] = useState<EngineStatus | null | undefined>(undefined);
-  const [checking, setChecking] = useState(false);
-  const loadEng = () =>
-    invoke<EngineStatus>("engine_status")
-      .then(setEng)
-      .catch(() => setEng(null));
-  useEffect(() => {
-    if (open) loadEng();
-  }, [open]);
-  const yt = deps?.find((d) => d.key === "ytdlp");
-  const version = eng?.version ?? yt?.version;
-  const custom = eng?.source === "custom";
-  const sub = !version
-    ? deps
-      ? t("没找到下载组件，重新安装 Captae 可以修好")
-      : t("正在检查…")
-    : custom
-      ? t("用的是你在设置里指定的 yt-dlp，不会自动更新")
-      : eng?.checking
-        ? t("正在检查更新…")
-        : eng?.latest && eng.latest !== version
-          ? t("有新版{version}", { version: eng.latest })
-          : eng?.lastError
-            ? t("上次没检查成：{error}", { error: eng.lastError })
-            : eng?.lastCheck
-              ? t("已经是最新的 · 上次检查：{when}", { when: whenLabel(eng.lastCheck) })
-              : t("网站改版以后，要新版的下载引擎才读得到视频");
-  const check = () => {
-    setChecking(true);
-    invoke<EngineReport>("engine_update")
-      .then((r) => {
-        if (r.result === "updated") notify(t("下载引擎已更新到{version}", { version: r.active ?? r.latest ?? "" }), t("之后的下载都用新版本"));
-        else if (r.result === "latest") notify(t("已经是最新的"), `yt-dlp ${r.current ?? version ?? ""}`);
-        else notify(r.result === "skipped" ? t("这次没有检查") : t("没有更新"), r.message);
-      })
-      .catch((e) => notify(t("没有检查成"), errText(e)))
-      .finally(() => {
-        setChecking(false);
-        loadEng();
-        loadDeps();
-      });
-  };
-  // JS 运行时：yt-dlp 读 YouTube 要用（安装包自带 deno；设置里指定的、系统里的 node / bun 也行）
-  const js = deps?.find((d) => d.key === "deno");
-  const jsKind = eng?.jsRuntime?.kind ?? "deno";
-  const others = (deps ?? []).filter((d) => d.key !== "ytdlp" && d.key !== "whisper" && d.key !== "deno");
+/** 用户交流群：打开时邀请过一次，之后从这里找二维码（lib/community.ts） */
+function CommunityRow() {
+  const [busy, setBusy] = useState(false);
   return (
-    <>
-      <Row title={`yt-dlp${version ? ` ${version}` : ""}`} sub={sub}>
-        {eng !== null && !custom && (
-          <Button variant="secondary" size="sm" className="cp-pill" loading={checking || !!eng?.checking} onClick={check}>
-            {t("检查更新")}
-          </Button>
-        )}
-      </Row>
-      <div className="cp-set-sw">
-        <Switch
-          placement="end"
-          label={t("自动更新下载引擎")}
-          description={t("网站改版后旧版本会读不到视频。每天查一次，核对官方签名后才换，新版出问题会自动换回旧版")}
-          checked={s.autoUpdate ?? true}
-          onChange={(e) => setSettings({ autoUpdate: e.target.checked })}
-        />
-      </div>
-      {(js || others.length > 0) && (
-        <div className="cp-engines">
-          {js && (
-            <span data-bad={!js.ok || undefined}>
-              {jsKind} {js.ok ? shortVersion(js.version) : t("没找到")}
-              <small>{js.ok ? t("读取 YouTube 用") : t("YouTube 可能读不了")}</small>
-            </span>
-          )}
-          {others.map((d) => (
-            <span key={d.key} data-bad={!d.ok || undefined}>
-              {DEP_NAME[d.key] ?? d.key} {d.ok ? shortVersion(d.version) : t("没找到")}
-            </span>
-          ))}
-        </div>
-      )}
-    </>
+    <Row title={t("用户交流群")} sub={t("微信群和 QQ 群，问问题、提建议、聊用法")}>
+      <Button variant="secondary" size="sm" className="cp-pill" loading={busy} onClick={() => (setBusy(true), void openCommunity().finally(() => setBusy(false)))}>
+        {t("看二维码")}
+      </Button>
+    </Row>
   );
 }
+
+/* ---------------- 下载引擎 ---------------- */
 
 /* ---------------- 字幕：语音转文字、翻译 ---------------- */
 
@@ -657,6 +724,8 @@ function Whisper() {
       <div>
         <b>{t("语音转文字")}</b>
         <small>{sub}</small>
+        {/* 群里有人下了识别模型，以为就能翻译了（2026-12-30） */}
+        <small>{t("只把声音转成原文，不翻译；翻译用的是设置里的 AI 模型")}</small>
         {state === "installing" && (
           <div className="cp-tprog">
             <ProgressBar p={(task?.pct ?? 0) / 100} indeterminate={!task || task.pct <= 0} tick={900} label={t("安装语音识别")} />
@@ -686,16 +755,6 @@ function Whisper() {
 
 /* ---------------- AI 模型（字幕翻译、素材库整理共用；core llm.rs） ---------------- */
 
-/** 常见的模型服务：选了填好地址（和确定的模型名）。都是 OpenAI 兼容接口。model 为空的要用户自己填，placeholder 给个样子 */
-const LLM_PRESETS: { id: string; name: string; url: string; model: string; placeholder: string; local?: boolean }[] = [
-  { id: "deepseek", name: "DeepSeek", url: "https://api.deepseek.com", model: "deepseek-flash", placeholder: "deepseek-flash" },
-  { id: "openai", name: "OpenAI", url: "https://api.openai.com/v1", model: "gpt-5-mini", placeholder: "gpt-5-mini" },
-  { id: "openrouter", name: "OpenRouter", url: "https://openrouter.ai/api/v1", model: "deepseek/deepseek-v4.1-flash", placeholder: "deepseek/deepseek-v4.1-flash" },
-  { id: "gemini", name: "Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "", placeholder: "gemini-…-flash" },
-  { id: "ollama", name: "Ollama", url: "http://localhost:11434/v1", model: "", placeholder: "qwen2.5:7b", local: true },
-  { id: "lmstudio", name: "LM Studio", url: "http://localhost:1234/v1", model: "", placeholder: "google/gemma-4-e4b", local: true },
-];
-const presetOf = (url: string) => LLM_PRESETS.find((p) => url.trim().replace(/\/+$/, "") === p.url) ?? null;
 /** 不加密的 http、又不是这台电脑：密钥和发过去的内容在网络上是明文。照样能用（局域网里的 Ollama 常这样），给一句提示 */
 const plainRemote = (url: string) => {
   try {
@@ -714,6 +773,8 @@ function AiModel({ s, open }: { s: Settings; open: boolean }) {
   const [test, setTest] = useState<LlmTest>({ st: "idle" });
   const preset = presetOf(s.llmBaseUrl);
   const set = !!(s.llmBaseUrl && s.llmModel);
+  // 要密钥的那几家选好了、密钥还空着：用不了，说出来（原来这一行和填好了的一样，翻译时才报 401）
+  const noKey = llmState(s) === "key";
   const plain = plainRemote(s.llmBaseUrl);
   // 从「用 AI 整理」跳过来：滚到这一组、把填写的地方打开
   useEffect(() => {
@@ -721,12 +782,19 @@ function AiModel({ s, open }: { s: Settings; open: boolean }) {
     setFields(true);
     requestAnimationFrame(() => document.getElementById("set-ai")?.scrollIntoView({ block: "start" }));
   }, [open]);
+  // 填写的地方展开以后（Collapse 270ms）整块滚到看得见：这一组在设置靠下的位置，原来密钥那一栏留在弹窗下沿外面，选好服务就像填完了
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open || !fields) return;
+    const id = window.setTimeout(() => box.current?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }), 300);
+    return () => clearTimeout(id);
+  }, [open, fields]);
   // 换了地址、模型、密钥：上次测的结果不算了
   useEffect(() => setTest({ st: "idle" }), [s.llmBaseUrl, s.llmModel, s.llmKeyHint]);
 
   const vision = s.llmVision === "yes" ? t("能看图") : s.llmVision === "no" ? t("不能看图") : "";
   const sub = set
-    ? [preset?.name ?? bare(s.llmBaseUrl).slice(0, 40), s.llmModel, vision].filter(Boolean).join(" · ")
+    ? [preset?.name ?? bare(s.llmBaseUrl).slice(0, 40), s.llmModel, noKey ? t("还没填密钥") : vision].filter(Boolean).join(" · ")
     : t("用你自己的模型服务和密钥：字幕翻译、素材库整理会用到");
 
   const runTest = () => {
@@ -759,12 +827,19 @@ function AiModel({ s, open }: { s: Settings; open: boolean }) {
         </div>
       </Row>
       <Collapse open={fields}>
-        <div className="cp-set-fields">
+        <div className="cp-set-fields" ref={box}>
           <LazyField k="llmBaseUrl" value={s.llmBaseUrl} label={t("接口地址")} placeholder="https://api.deepseek.com" />
           <LazyField k="llmModel" value={s.llmModel} label={t("模型")} placeholder={preset?.placeholder ?? "deepseek-flash"} />
           <KeyField hint={s.llmKeyHint ?? ""} local={!!preset?.local} />
+          {preset?.keyUrl && !s.llmKeyHint && (
+            <p className="cp-set-keyhelp">
+              <button className="cp-link" onClick={() => openUrl(preset.keyUrl!).catch((e) => notify(t("没有打开网页"), errText(e)))}>
+                {t("去 {name} 的网站申请密钥", { name: preset.name })}
+              </button>
+            </p>
+          )}
           <div className="cp-set-test">
-            <Button variant="secondary" size="sm" className="cp-pill" disabled={!set || test.st === "run"} onClick={runTest}>
+            <Button variant="secondary" size="sm" className="cp-pill" disabled={!set || noKey || test.st === "run"} onClick={runTest}>
               {test.st === "run" ? t("正在测试") : t("测试连接")}
             </Button>
             <span className="cp-set-test-r" data-tone={test.st === "err" ? "err" : test.st === "idle" && plain ? "warn" : undefined} aria-live="polite">
@@ -858,3 +933,7 @@ function LazyField({
     />
   );
 }
+
+// —— D2 网页版 开始：网页版的设置（web/Settings.tsx）直接用这里的几块（语言、AI 模型、语音转文字、一行的版式），不另抄一份
+export { AiModel as SetAiModel, Appearance as SetAppearance, Language as SetLanguage, Row as SetRow, Whisper as SetWhisper };
+// —— D2 网页版 结束

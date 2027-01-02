@@ -1,0 +1,1 @@
+<view class="page about-version"><text user-select="true">{{version}}</text></view>

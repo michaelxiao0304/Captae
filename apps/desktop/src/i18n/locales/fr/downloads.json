@@ -112,7 +112,8 @@
   "正在识别链接": "Analyse du lien",
   "开始下载": "Démarrer le téléchargement",
   "正在识别链接…": "Analyse du lien…",
-  "回车开始 · 输入 @ 选预设": "Appuyez sur Retour pour démarrer · Tapez @ pour un préréglage",
+  "回车开始§输入框下面的提示，后面可能跟着「· 输入 @ 选预设」": "Appuyez sur Retour pour démarrer",
+  "输入 @ 选预设§输入框下面的提示，接在「回车开始 ·」后面；放不下时整句不显示": "Tapez @ pour un préréglage",
   "回车开始下载": "Appuyez sur Retour pour télécharger",
   "链接好像不完整，检查一下有没有复制全": "Ce lien semble incomplet, vérifiez que vous l’avez copié en entier",
   "预设里有{n}步做不了": {
@@ -127,7 +128,6 @@
   "继续": "Reprendre",
   "暂停": "Mettre en pause",
   "这个下载的更多操作": "Plus d’actions pour ce téléchargement",
-  "更多": "Plus",
   "正在读取视频信息…": "Récupération des infos de la vidéo…",
   "正在读取视频信息": "Récupération des infos de la vidéo",
   "{n}秒后自动用{quality}": {
@@ -169,6 +169,13 @@
   "选别的分 P": "Choisir d’autres parties",
   "下载全部分 P": "Télécharger toutes les parties",
   "下载整个列表": "Télécharger toute la playlist",
+  "下载整个合集": "Télécharger toute la collection",
+  "这个视频在合集「{title}」里（共{n}个），只下了这一个。": {
+    "one": "Cette vidéo est dans la collection « {title} » ({n} vidéo). Seule celle-ci a été téléchargée.",
+    "other": "Cette vidéo est dans la collection « {title} » ({n} vidéos). Seule celle-ci a été téléchargée."
+  },
+  "这个视频在合集「{title}」里，只下了这一个。": "Cette vidéo est dans la collection « {title} ». Seule celle-ci a été téléchargée.",
+  "这个视频在一个合集里，只下了这一个。": "Cette vidéo est dans une collection. Seule celle-ci a été téléchargée.",
   "就用{quality}": "Utiliser {quality}",
   "已经开始下载，清晰度不能再改了": "Le téléchargement a commencé, la qualité ne peut plus être modifiée",
   "计算中": "Calcul en cours",
@@ -197,7 +204,6 @@
   "Sintel 预告片": "Bande-annonce de Sintel",
   "M3U8 测试流": "Flux de test M3U8",
   "已取消": "Annulé",
-  "剪贴板里不是链接": "Le presse-papiers ne contient pas de lien",
   "已加入排队": "Ajouté à la file d’attente",
   "取消这次录制？": "Annuler cet enregistrement ?",
   "取消这个下载？": "Annuler ce téléchargement ?",
@@ -211,7 +217,8 @@
   "YouTube、B 站、X、抖音等上千个网站都可以，M3U8 和直链也行": "Fonctionne avec des milliers de sites comme YouTube, Bilibili, X ou Douyin, ainsi qu’avec les M3U8 et les liens directs",
   "试试这些链接": "Essayez ces liens",
   "装好浏览器插件以后，也可以在网页上直接点视频的「下载」": "Avec l’extension de navigateur, vous pouvez aussi cliquer sur « Télécharger » directement sur les vidéos des pages web",
-  "{n}个下载中 · {speed} MB/s": "{n} en cours · {speed} MB/s",
+  "{n}个下载中§下载页顶栏的状态，后面可能跟着「· 速度」": "{n} en cours",
+  "{speed} MB/s§下载页顶栏的状态，接在「几个下载中 ·」后面；放不下时不显示": "{speed} MB/s",
   "全部暂停了": "Tout est en pause",
   "{n}个等着下载": "{n} en attente",
   "已清空{n}个已完成的下载": {
@@ -262,5 +269,88 @@
   "结尾": "Jusqu’à la fin",
   "精确到帧，要重新编码，慢一些；不开时按关键帧切，开头可能早一点": "Coupe à l’image près, mais réencode et prend plus de temps. Désactivé, la coupe se fait sur les images clés et peut commencer un peu plus tôt",
   "改回整个下载": "Revenir au téléchargement complet",
-  "{start}–结尾": "{start}–fin"
+  "{start}–结尾": "{start}–fin",
+  "剪贴板里没有链接": "Aucun lien dans le presse-papiers",
+  "加了{n}个下载": {
+    "one": "{n} téléchargement ajouté",
+    "other": "{n} téléchargements ajoutés"
+  },
+  "{n}个链接认不出或者暂不支持，跳过了": {
+    "one": "{n} lien non reconnu ou pas encore pris en charge a été ignoré",
+    "other": "{n} liens non reconnus ou pas encore pris en charge ont été ignorés"
+  },
+  "{n}个链接": {
+    "one": "{n} lien",
+    "other": "{n} liens"
+  },
+  "回车开始下载其中{n}个，其余的认不出": {
+    "one": "Appuyez sur Retour pour en télécharger {n}. Les autres ne sont pas reconnus",
+    "other": "Appuyez sur Retour pour en télécharger {n}. Les autres ne sont pas reconnus"
+  },
+  "回车全部开始下载": "Appuyez sur Retour pour tout télécharger",
+  "素材库里已有": "Déjà dans la bibliothèque",
+  "链接从{time}开始": "Le lien commence à {time}",
+  "只下这一段": "Télécharger seulement cette partie",
+  "从分享的文字里取出了链接": "Lien extrait du texte partagé",
+  "{n}个没加上：{reason}": {
+    "one": "{n} n’a pas été ajouté : {reason}",
+    "other": "{n} n’ont pas été ajoutés : {reason}"
+  },
+  "读取帖子": "Lire la publication",
+  "下载原图": "Télécharger les images originales",
+  "{n}张": {
+    "one": "{n} image",
+    "other": "{n} images"
+  },
+  "{n}张，其中{live}张实况": {
+    "one": "{n} image · Live Photos : {live}",
+    "other": "{n} images · Live Photos : {live}"
+  },
+  "{n}张没下成": {
+    "one": "{n} image n’a pas été téléchargée",
+    "other": "{n} images n’ont pas été téléchargées"
+  },
+  "重试这{n}张": {
+    "one": "Réessayer cette {n}",
+    "other": "Réessayer ces {n}"
+  },
+  "第{i}/{n}张": "Image {i} sur {n}",
+  "图片 › Captae": "Images › Captae",
+  "下载微信视频号之前": "Les vidéos WeChat Channels sont enregistrées telles quelles en MP4 : pas de conversion, pas de téléchargement partiel, ni les étapes du préréglage après le téléchargement",
+  "我知道了，继续": "Vidéo obtenue via votre connexion Tencent Yuanbao. Elle est déchiffrée sur cet ordinateur après le téléchargement",
+  "先不下": "Le lien de la vidéo Channels a expiré. Cliquez sur Réessayer pour le relire",
+  "会用你的腾讯元宝账号": "C’est un direct Channels, impossible de le télécharger",
+  "视频号只能借元宝来解析分享链接。元宝账号有被封的先例，建议在 Captae 里登录一个不常用的元宝账号。": "Cette publication Channels contient des images et du texte. Seules les vidéos sont téléchargeables pour l’instant",
+  "画质是预览档，不是原画": "Qualité d’aperçu, pas l’original",
+  "能拿到的是视频号给分享预览用的那一档，常见 720p。": "Vous obtenez la version utilisée par Channels pour les aperçus de partage, souvent en 720p.",
+  "只下你有权保存的视频": "Ne téléchargez que des vidéos que vous avez le droit de garder",
+  "视频号的视频是加密的，Captae 下完在这台电脑上解开。微信改了做法时可能突然下不了。": "Les vidéos Channels sont chiffrées ; Captae les déchiffre sur cet ordinateur après le téléchargement. Cela peut cesser de fonctionner sans prévenir si WeChat change sa méthode.",
+  "订阅这个频道": "S’abonner à cette chaîne",
+  "订阅这个播放列表": "S’abonner à cette playlist",
+  "订阅了": "Abonné",
+  "{name}出新视频时，在「订阅」里告诉你": "Quand {name} publie une nouvelle vidéo, vous la verrez dans Abonnements",
+  "没订阅上": "Impossible de s’abonner",
+  "订阅这个播客": "S’abonner à ce podcast",
+  "已暂停 · 已下载的部分会保留": "En pause · Ce qui a été téléchargé est conservé",
+  "把代理换成 http 的再试；只下一段的话，也可以整个下完再剪": "Passez à un proxy HTTP et réessayez. Pour une partie seulement, vous pouvez aussi tout télécharger puis rogner",
+  "正在传到对象存储 · {pct}%": "Envoi vers le stockage objet · {pct} %",
+  "传到对象存储的进度": "Progression de l’envoi vers le stockage objet",
+  "下载好了，正在传到对象存储": "Téléchargé, envoi vers le stockage objet en cours",
+  "还没选保存位置": "Emplacement pas encore choisi",
+  "选好文件夹就开始下载": "Le téléchargement commence dès que vous choisissez un dossier",
+  "选好保存位置后开始": "Commence dès que l’emplacement est choisi",
+  "开播了自动录": "Enregistrer au début du direct",
+  "开播了会自动录，录好放进素材库": "Le direct sera enregistré dès son début et ajouté à la Bibliothèque",
+  "去掉赞助片段": "Retirer les passages sponsorisés",
+  "去掉了{time}赞助": "{time} de sponsors retirés",
+  "选清晰度和格式…": "Choisir la qualité et le format…",
+  "选清晰度和格式": "Choisir la qualité et le format",
+  "列出每一档的大小和码率": "Affiche la taille et le débit de chaque version",
+  "先粘贴一个视频链接": "Collez d’abord le lien d’une vidéo",
+  "正在读取这个视频有哪几档…": "Lecture des versions disponibles de cette vidéo…",
+  "这个链接里有{n}个视频。先点下载，选好要下哪几个；清晰度用「保存成」里选的": {
+    "one": "Ce lien contient {n} vidéo. Cliquez d’abord sur télécharger et choisissez. La qualité est celle de « Enregistrer en »",
+    "other": "Ce lien contient {n} vidéos. Cliquez d’abord sur télécharger et choisissez lesquelles. La qualité est celle de « Enregistrer en »"
+  },
+  "这个链接没有别的清晰度可选，直接下载就行": "Ce lien ne propose pas d’autre qualité. Téléchargez-le directement"
 }

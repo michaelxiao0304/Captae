@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 打正式安装包（macOS arm64 的 dmg）：准备附带程序 → 编译出 Captae.app → 用 dmgbuild 做成 dmg → 检查（scripts/check-bundle.sh）。
+# 打正式安装包（macOS 的 dmg，给这台电脑的那种芯片：Apple 芯片的叫 _aarch64，Intel 的叫 _x64）：准备附带程序 → 编译出 Captae.app → 用 dmgbuild 做成 dmg → 检查（scripts/check-bundle.sh）。
 #
 # 和直接运行 `cargo tauri build` 的区别：
 # 1. 编译时把打包这台电脑上的路径从程序里去掉。
@@ -14,6 +14,10 @@
 #    没有证书时照旧只做本地签名（Tauri 签的 adhoc），不公证：下载的人第一次打开要到「系统设置 › 隐私与安全性」里点「仍要打开」。
 #
 # 用法：scripts/build-release.sh
+#       scripts/build-release.sh --prebuilt <Captae.app 的 tar.gz>
+#   --prebuilt：不编译，拿别处编好、还没正式签名的 Captae.app 从签名那一步往下做。Intel 版用：GitHub 的 Intel 机器上编（release-winlinux.yml 的
+#               macos-intel），签名的证书和私钥只在维护者的 Mac 上，所以取回来在这里签（scripts/release-macos-intel.sh 下载、核对以后这样调用）。
+#               维护者的 Mac 是 Apple 芯片时要装着 Rosetta：签完、打好以后要把 Intel 的附带程序真的跑一遍
 # 需要：Rust、Node（apps/desktop 里 npm ci 过）、tauri-cli、Python 3.11 以上（dmgbuild 要求；用 PYTHON=<路径> 指定别的）、
 #       pkg-config（fetch-sidecars.sh 从源码编 aria2 时用，brew install pkg-config）。
 # 签名和公证（都不设时自动找）：
@@ -29,6 +33,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO_DIR="${CARGO_HOME:-$HOME/.cargo}"
+PREBUILT=""
+if [[ $# -gt 0 ]]; then
+  if [[ "$1" != "--prebuilt" || $# != 2 || ! -f "$2" ]]; then
+    echo "用法：build-release.sh [--prebuilt <Captae.app 的 tar.gz>]" >&2
+    exit 2
+  fi
+  PREBUILT="$2"
+fi
 
 # 多条规则都对得上时，rustc 和 clang 都用最后一条：先写最宽的（主目录），再写具体的
 remaps=("$HOME=~")
@@ -39,7 +51,7 @@ done
 remaps+=("$ROOT=/captae")
 
 for r in "${remaps[@]}"; do
-  if [[ "$r" == *" "* ]]; then
+  if [[ -z "$PREBUILT" && "$r" == *" "* ]]; then # 编好的拿来签名时用不上这些规则
     echo "路径里有空格，没法去掉：$r" >&2
     exit 2
   fi
@@ -56,10 +68,10 @@ CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; echo "${rust_flags[*]}")"
 export CARGO_ENCODED_RUSTFLAGS
 export CFLAGS="${CFLAGS:-} ${c_flags[*]}"
 export CXXFLAGS="${CXXFLAGS:-} ${c_flags[*]}"
-# Rust 和 cc 编的 C 代码（SQLite、ring 这些）都按 macOS 12.0 编，和 Info.plist 写的最低系统（tauri.conf.json 的 bundle.macOS.minimumSystemVersion）、
+# Rust 和 cc 编的 C 代码（SQLite、ring 这些）都按 macOS 12.3 编，和 Info.plist 写的最低系统（tauri.conf.json 的 bundle.macOS.minimumSystemVersion）、
 # fetch-sidecars.sh 的 MACOS_MIN 一样。不设的话 cc 用这台电脑上 Xcode SDK 的版本（现在是 27.2），哪天某个 C 库用上新系统才有的函数，
 # 老一点的 Mac 上就会像 issue #3 的 aria2c 一样启动不了（2026-11-29 比较过：按 SDK 编和按 11.0 编的命令行引用的系统符号一样，0.3.0 还没碰上）
-export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.3}"
 
 # ---------- 签名和公证用哪张证书、什么凭据（先定下来，免得编译了半天才发现不对） ----------
 # shellcheck disable=SC1091
@@ -90,13 +102,38 @@ else
   echo "签名：只做本地签名（钥匙串里没有 Developer ID Application 证书），不公证。下载的人第一次打开会被系统拦"
 fi
 
-echo "编译时去掉本机路径：${#remaps[@]} 条规则"
-"$ROOT/scripts/fetch-sidecars.sh"
-(cd "$ROOT/apps/desktop/src-tauri" && cargo tauri build --config tauri.release.conf.json --bundles app)
+ver="$(plutil -extract version raw -o - "$ROOT/apps/desktop/src-tauri/tauri.conf.json")"
+if [[ -n "$PREBUILT" ]]; then
+  # 解到自己的目录里，不碰这台电脑上编出来的那份
+  pre="$ROOT/target/release/prebuilt"
+  rm -rf "$pre"
+  mkdir -p "$pre"
+  tar -xzf "$PREBUILT" -C "$pre"
+  app="$pre/Captae.app"
+  [[ -d "$app" ]] || { echo "$PREBUILT 里没有 Captae.app" >&2; exit 1; }
+  got="$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")"
+  [[ "$got" == "$ver" ]] || { echo "$PREBUILT 是 ${got} 的，tauri.conf.json 是 ${ver}" >&2; exit 1; }
+else
+  echo "编译时去掉本机路径：${#remaps[@]} 条规则"
+  "$ROOT/scripts/fetch-sidecars.sh"
+  (cd "$ROOT/apps/desktop/src-tauri" && cargo tauri build --config tauri.release.conf.json --bundles app)
+  app="$ROOT/target/release/bundle/macos/Captae.app"
+  [[ -d "$app" ]] || { echo "没找到编译出来的 $app" >&2; exit 1; }
+fi
+
+# 给哪种芯片的，看主程序。文件名和 Tauri 的命名一样：Captae_<版本>_aarch64.dmg、Captae_<版本>_x64.dmg
+arch="$(lipo -archs "$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")")"
+case "$arch" in
+  arm64) suffix=aarch64 ;;
+  x86_64) suffix=x64 ;;
+  *) echo "看不出 Captae.app 是给哪种芯片的（lipo -archs：${arch}）" >&2; exit 1 ;;
+esac
+if [[ "$arch" == x86_64 && "$(uname -m)" == arm64 ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+  echo "签好 Intel 版以后要把它的附带程序跑一遍，这台电脑没装 Rosetta：先运行 softwareupdate --install-rosetta" >&2
+  exit 1
+fi
 
 DMG_SRC="$ROOT/apps/desktop/src-tauri/dmg"
-app="$ROOT/target/release/bundle/macos/Captae.app"
-[[ -d "$app" ]] || { echo "没找到编译出来的 $app" >&2; exit 1; }
 work="$ROOT/target/release/notary"
 mkdir -p "$work"
 
@@ -138,9 +175,9 @@ staple() {
 if [[ "$identity" != "-" ]]; then
   "$ROOT/scripts/sign-macos.sh" "$app" "$identity"
   if [[ ${#notary[@]} -gt 0 ]]; then
-    rm -f "$work/Captae.zip"
-    ditto -c -k --keepParent "$app" "$work/Captae.zip"
-    notarize "$work/Captae.zip"
+    rm -f "$work/Captae_$suffix.zip"
+    ditto -c -k --keepParent "$app" "$work/Captae_$suffix.zip"
+    notarize "$work/Captae_$suffix.zip"
     staple "$app"
   fi
 else
@@ -149,10 +186,7 @@ else
 fi
 
 # ---------- dmg ----------
-ver="$(plutil -extract version raw -o - "$ROOT/apps/desktop/src-tauri/tauri.conf.json")"
-arch="$(uname -m)"
-[[ "$arch" == arm64 ]] && arch=aarch64   # 和 Tauri 原来的命名一样：Captae_<版本>_aarch64.dmg
-dmg="$ROOT/target/release/bundle/dmg/Captae_${ver}_${arch}.dmg"
+dmg="$ROOT/target/release/bundle/dmg/Captae_${ver}_${suffix}.dmg"
 
 # dmgbuild 装在 target/dmgbuild-venv；requirements.txt 变了（换版本）才重装
 venv="$ROOT/target/dmgbuild-venv"
@@ -184,7 +218,7 @@ fi
 # COPYFILE_DISABLE、--no-mac-metadata：不打进 ._ 文件和扩展属性（签名、公证结果都在 app 里面的普通文件里，不靠扩展属性）。
 # 没有更新签名私钥（别人从源码打包）时跳过这一步，照样能打出 dmg。
 updater_dir="$ROOT/target/release/bundle/updater"
-tgz="$updater_dir/Captae_${ver}_${arch}.app.tar.gz"
+tgz="$updater_dir/Captae_${ver}_${suffix}.app.tar.gz"
 if [[ -f "${CAPTAE_UPDATER_KEY:-$ROOT/keys/updater.key}" ]]; then
   if [[ -n "$(find "$app" -type f -links +1 -print -quit)" ]]; then
     echo "Captae.app 里有硬链接，更新插件解不开：" >&2

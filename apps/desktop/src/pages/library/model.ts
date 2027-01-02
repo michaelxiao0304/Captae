@@ -53,6 +53,9 @@ export type Asset = {
   category_by?: string;
   /** tags 里哪些是 AI 加的 */
   ai_tags?: string[];
+  /** M4 加入 Apple Music：加过了才有（核心库 library.rs 从 asset_cache 的 music 读；改放进「自动添加到音乐」文件夹的没有 persistentId）。
+   *  详情里那颗音符按它画「加过了」；在「音乐」里删掉了这里还在，弹窗打开时 music_prepare 再核对一次 */
+  music?: { at: number; persistentId?: string | null } | null;
 };
 
 /** library_query 的返回：这一页、符合筛选的总数、库里一共多少、筛选条要用的来源和标签（按数量排） */
@@ -61,11 +64,18 @@ export type LibPage = { items: Asset[]; total: number; all: number; sites: [stri
 /** 网站上能下载的一条字幕（subtitle.rs 的 Track） */
 export type Track = { code: string; name: string; auto: boolean };
 
-/** subtitle_tracks 的返回 */
-export type SubInfo = { tracks: Track[]; err: string | null; hasAudio: boolean; whisper: boolean; canBurn: boolean };
+/** 「译文从哪来」能选的一条网站字幕（后端按界面语言挑好、好的在前）：track 网站上的人工字幕，auto 网站自动生成的，yt YouTube 自动翻译 */
+export type Second = { code: string; name: string; kind: "track" | "auto" | "yt" };
 
-/** task_subtitle 的返回：字幕文件、来源、条数、前几条预览（[时间, 文字]），嵌进画面的新视频 */
-export type SubResult = { path: string; source: string; language?: string | null; cues: number; preview?: [string, string][]; burned?: string; burnedId?: number };
+/** subtitle_tracks 的返回（second 是 2026-12-17 加的，老的网页版服务器没有） */
+export type SubInfo = { tracks: Track[]; err: string | null; hasAudio: boolean; whisper: boolean; canBurn: boolean; second?: Second[] };
+
+/** 字幕怎么放进视频：字幕轨（不重新编码）/ 烧进画面；烧进画面（和 MKV 的字幕轨）的样子：半透明底 / 柔光 */
+export type Embed = "track" | "burn";
+export type SubStyle = "plate" | "glow";
+
+/** task_subtitle 的返回：字幕文件、来源、条数、前几条预览（[时间, 文字]），放进了字幕的新视频（字段名沿用烧进画面那时的） */
+export type SubResult = { path: string; source: string; language?: string | null; cues: number; preview?: [string, string][]; burned?: string; burnedId?: number; embed?: Embed };
 
 /** task_convert / task_trim / task_concat 的返回 */
 export type NewFile = { path: string; assetId: number };
@@ -74,9 +84,9 @@ export type NewFile = { path: string; assetId: number };
 
 /** web：网页和整站（后端按 page、site 两种一起查） */
 export type KindFilter = "" | "video" | "audio" | "image" | "web";
-/** cat：按分类筛，"" 不筛、"none" 未分类、或分类 id（字符串） */
-export type Filters = { kind: KindFilter; site: string; days: 0 | 1 | 7 | 30; tag: string; q: string; cat: string };
-export const NO_FILTERS: Filters = { kind: "", site: "", days: 0, tag: "", q: "", cat: "" };
+/** cat：按分类筛，"" 不筛、"none" 未分类、或分类 id（字符串）；gone：只看文件已经不在了的 */
+export type Filters = { kind: KindFilter; site: string; days: 0 | 1 | 7 | 30; tag: string; q: string; cat: string; gone: boolean };
+export const NO_FILTERS: Filters = { kind: "", site: "", days: 0, tag: "", q: "", cat: "", gone: false };
 
 /** 一页多少条：和旧界面一样 60，往下滚到底附近再要下一页 */
 export const PAGE = 60;
@@ -89,14 +99,15 @@ export function queryOf(f: Filters, offset: number, limit: number): Record<strin
   if (f.days) q.days = f.days;
   if (f.tag) q.tags = [f.tag];
   if (f.cat) q.cat = f.cat === "none" ? 0 : Number(f.cat);
+  if (f.gone) q.missing = true;
   const text = f.q.trim();
   if (text) q.q = text;
   return q;
 }
 
 /** 除了类型以外还筛了什么（类型在分段控件上已经看得见） */
-export const extraFilters = (f: Filters) => !!(f.site || f.days || f.tag);
-export const anyFilter = (f: Filters) => !!(f.kind || f.site || f.days || f.tag || f.cat || f.q.trim());
+export const extraFilters = (f: Filters) => !!(f.site || f.days || f.tag || f.gone);
+export const anyFilter = (f: Filters) => !!(f.kind || f.site || f.days || f.tag || f.cat || f.gone || f.q.trim());
 
 /** 时间筛选的几档；label 是原文，显示时 t(label)。「今天」加了说明：lib/format.ts 的「今天」嵌在句子里（英文小写），这里是单独的选项 */
 export const DAYS: { v: Filters["days"]; label: Key }[] = [
@@ -109,7 +120,7 @@ export const DAYS: { v: Filters["days"]; label: Key }[] = [
 /** 「筛选」按钮上的字：没筛就是「筛选」，筛了就写出筛了什么（来源存的是中文原文，显示时翻译） */
 export function filterLabel(f: Filters): string {
   const day = f.days ? DAYS.find((d) => d.v === f.days)?.label : undefined;
-  const parts = [f.site ? tAny(f.site) : "", day ? t(day) : "", f.tag ? `#${f.tag}` : ""].filter(Boolean);
+  const parts = [f.site ? tAny(f.site) : "", day ? t(day) : "", f.tag ? `#${f.tag}` : "", f.gone ? t("文件不在了§素材库筛选按钮上，正在只看这样的素材") : ""].filter(Boolean);
   if (!parts.length) return t("筛选");
   return parts.length > 2 ? t("{first} 等 {n} 项", { first: parts[0], n: parts.length }) : parts.join(" · ");
 }
@@ -127,6 +138,7 @@ const NO_MATCH: Record<KindFilter, Key> = {
 export function emptyText(all: number, f: Filters): { title: string; text: string; clear: boolean } {
   if (!all && !anyFilter(f)) return { title: t("素材库还是空的"), text: t("下载完成的视频、音乐和图片都会自动放进来"), clear: false };
   if (f.q.trim()) return { title: t("没有找到"), text: t("可以搜标题、简介、标签和字幕里的话，换个词试试"), clear: true };
+  if (f.gone && !f.kind && !f.site && !f.days && !f.tag) return { title: t("没有失效的素材"), text: t("文件都还在原来的地方"), clear: true };
   if (f.cat && !extraFilters(f) && !f.kind) return f.cat === "none" ? { title: t("都分好类了"), text: t("没有未分类的素材"), clear: false } : { title: t("这个分类里还没有素材"), text: t("在素材详情里可以把素材放进这个分类"), clear: false };
   return { title: t(NO_MATCH[f.kind] ?? NO_MATCH[""]), text: t("换个筛选条件试试"), clear: extraFilters(f) || !!f.kind };
 }
@@ -156,7 +168,7 @@ export const sitePages = (a: Asset) => Math.max(1, Number(a.fmt) || 1);
 export const isMedia = (a: Asset) => a.type === "video" || a.type === "audio";
 
 /** 站点名 → SiteIcon 认得的代号；不认识的用来源网址找图标 */
-const SITE_KEYS: Record<string, string> = { YouTube: "youtube", 哔哩哔哩: "bilibili", 抖音: "douyin", TikTok: "tiktok", X: "x", Instagram: "instagram" };
+const SITE_KEYS: Record<string, string> = { YouTube: "youtube", 哔哩哔哩: "bilibili", 抖音: "douyin", TikTok: "tiktok", X: "x", Instagram: "instagram", Threads: "threads" };
 export const siteKey = (a: Asset) => SITE_KEYS[a.src] ?? (a.page || a.url || null);
 export const siteKeyOf = (site: string) => SITE_KEYS[site] ?? site;
 
@@ -327,12 +339,14 @@ export const trackName = (tk: Track) => (tk.auto ? t("{name}（自动生成）",
  *  其他语言传它自己的名字（English、日本語……），翻译接口按这个名字翻，文件名后缀也是它 */
 export const translateTarget = () => (lang() === "zh-CN" ? "中文" : (LANGS.find((l) => l.code === lang())?.name ?? "English"));
 
-/** 字幕任务的步骤（显示用；进度按百分比落在第几步）。trackLabel：网站字幕那一条的名字（不带「（自动生成）」），用语音转文字时不用 */
-export function subSteps(mode: SubMode, trackLabel: string, fmt: string, translate: boolean, burn: boolean): string[] {
+/** 字幕任务的步骤（显示用；进度按百分比落在第几步）。trackLabel：网站字幕那一条的名字（不带「（自动生成）」），用语音转文字时不用。
+ *  fromSite：译文是下网站上现成的（不是 AI 翻的） */
+export function subSteps(mode: SubMode, trackLabel: string, fmt: string, translate: boolean, embed: Embed | null, fromSite = false): string[] {
   const s = mode === "platform" ? [t("读取网站字幕"), t("下载{lang}字幕", { lang: trackLabel })] : [t("提取声音"), t("把语音转成文字")];
-  if (translate) s.push(t("翻译成中文§字幕翻译成界面语言：每种语言都写「翻译成这种语言」（英文 Translate to English）"));
+  if (translate) s.push(fromSite ? t("下载对照的译文") : t("翻译成中文§字幕翻译成界面语言：每种语言都写「翻译成这种语言」（英文 Translate to English）"));
   s.push(t("导出{fmt}", { fmt }));
-  if (burn) s.push(t("把字幕嵌进画面"));
+  if (embed === "burn") s.push(t("把字幕嵌进画面"));
+  if (embed === "track") s.push(t("把字幕轨放进视频"));
   return s;
 }
 

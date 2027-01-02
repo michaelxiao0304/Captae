@@ -162,6 +162,31 @@ pub static SITES: &[Site] = &[
         featured: false,
         logout_also: &[],
     },
+    Site {
+        id: "threads",
+        name: "Threads",
+        // threads.net 会跳到 threads.com，登录后的 cookie 种在 .threads.com 上：两个域名算一个网站，
+        // 不然从 threads.net 的链接去登录，记下来的那一份里是空的
+        domains: &["threads.com", "threads.net"],
+        login_cookies: &["sessionid"],
+        login_url: "https://www.threads.com/login",
+        gain: crate::tr_key!("受限的帖子要登录才能下"),
+        // 公开的帖子不登录就能下，设置里不默认列出来
+        featured: false,
+        logout_also: &[],
+    },
+    // 腾讯元宝：微信视频号的分享链接借它来解析（channels.rs，2026-11-30）。登录状态是 hy_token
+    Site {
+        id: "yuanbao",
+        name: crate::tr_key!("腾讯元宝"),
+        domains: &["yuanbao.tencent.com"],
+        login_cookies: &["hy_token"],
+        login_url: "https://yuanbao.tencent.com/",
+        gain: crate::tr_key!("用来下微信视频号。元宝账号有被封的先例，建议用不常用的号"),
+        // 设置里默认列出来：要下视频号的人从这里先登录，也看得到那句提醒
+        featured: true,
+        logout_also: &[],
+    },
 ];
 
 /// 登录存储的 UUID（WKWebsiteDataStore(forIdentifier:)，所有网站共用这一个）。
@@ -202,6 +227,10 @@ pub fn site_by_id(id: &str) -> Option<&'static Site> {
 
 /// 链接属于哪个内置网站
 pub fn site_of(url: &str) -> Option<&'static Site> {
+    // 微信视频号的分享链接要的是腾讯元宝的登录（channels.rs）：任务带元宝的登录状态，「登录」按钮打开元宝
+    if crate::channels::is_share(url) {
+        return SITES.iter().find(|s| s.id == "yuanbao");
+    }
     let h = host_of(url)?;
     SITES.iter().find(|s| s.domains.iter().any(|d| host_under(&h, d)))
 }
@@ -246,7 +275,18 @@ pub fn key_name(key: &str) -> String {
 /// 这个网站在这些 cookies 里是不是登录着（看网站规则里的登录 cookie）。没有规则的网站（host:…）永远 false
 pub fn logged_in(key: &str, cookies: &[Cookie], now: i64) -> bool {
     let Some(site) = site_by_id(key) else { return false };
-    cookies.iter().any(|c| site.login_cookies.contains(&c.name.as_str()) && !c.value.is_empty() && !c.expired(now) && site.domains.iter().any(|d| host_under(c.bare_domain(), d)))
+    cookies.iter().any(|c| is_login_cookie(site, c, now))
+}
+
+/// 这个 cookie 是不是这个网站登录以后才有的那个（登录窗口也按它判断登录成功）
+pub fn is_login_cookie(site: &Site, c: &Cookie, now: i64) -> bool {
+    site.login_cookies.contains(&c.name.as_str()) && !c.value.is_empty() && !c.expired(now) && !is_guest(site, c) && site.domains.iter().any(|d| host_under(c.bare_domain(), d))
+}
+
+/// 小红书没登录也发 `web_session`：打开网页十几秒就有，值以 030037 开头（2026-12-27 在 rednote.com 上实测，网页自己的状态写着 guest）。
+/// 只排除认得出的访客值，别的照旧算登录：网站换了写法时，最多回到原来那样提早关窗，不会登录了却认不出
+fn is_guest(site: &Site, c: &Cookie) -> bool {
+    site.id == "xiaohongshu" && c.name == "web_session" && c.value.starts_with("030037")
 }
 
 // ------------------------------------------------------------------ cookie
@@ -589,6 +629,10 @@ pub enum Plan {
 /// - `needed`：这个任务报过 need_login / need_verify（YouTube 只有这时才带）
 /// - `browser`：设置里「也读取浏览器里的登录状态」选的浏览器（空 = 关）
 pub fn plan(url: &str, page_url: Option<&str>, has_ext: bool, needed: bool, logins: &Logins, browser: &str) -> Plan {
+    // 视频号分享链接只认 Captae 里登录的元宝（插件带来的是 qq.com 的 cookie，没用）
+    if crate::channels::is_share(url) {
+        return logins.get("yuanbao").map(|r| Plan::Store(r.site.clone())).unwrap_or(Plan::None);
+    }
     let youtube = is_youtube(url) || page_url.is_some_and(is_youtube);
     if youtube && !needed {
         return Plan::None;
@@ -669,6 +713,52 @@ pub fn handoff_domains(key: &str) -> Vec<String> {
 /// 只留和这些域名有关的、能安全写进存储的（插件那边已经按域名挑过，这里再挑一次：桌面端只信自己定的域名）
 pub fn keep_related(cookies: Vec<BrowserCookie>, domains: &[String]) -> Vec<BrowserCookie> {
     cookies.into_iter().filter(|c| c.cookie.writable() && domains.iter().any(|d| c.cookie.related_to(d))).collect()
+}
+
+// ------------------------------------------------------------------ 导入 cookies.txt（桌面端）
+
+/// 桌面端「导入 cookies.txt」（设置 ›「已登录的网站」，issue #17）要写进登录存储的：按网站分好的 cookies，和没导入的有几样。
+///
+/// **只收 Captae 认得的网站**（[`SITES`] 表；google.com 的跟着 YouTube，见 [`crate::login_server::site_of_cookie`]），理由：
+/// - 桌面端的登录存储就是登录窗口那个浏览器的存储，下载时也只按「登录过的网站」去读（[`Logins::find_for_url`]）。
+///   浏览器导出的整份常常有几百个网站（广告、统计、邮箱、网银），全写进去用不上，又把和下载不相干的登录放进了 Captae；
+///   设置里「已登录的网站」也会多出几百行，一行行「退出」才清得掉。
+/// - 认得的网站有登录规则：导进来以后能照实说是「已登录」还是只是「验证过」（有 cookie、但没有登录用的那几个）。
+/// - 别的网站照旧在「登录其他网站」里登录（登录窗口知道是哪个网站，用户自己点「完成」）。
+///
+/// 网页版（`login_server::ServerJar::put`）是全收的：服务器的存储只给下载用，列表也是按交上来的网站列，两边的存储本来就不一样。
+#[derive(Debug, Default)]
+pub struct Import {
+    /// 网站代号 → 这个网站的 cookies，按 [`SITES`] 的顺序
+    pub sites: Vec<(String, Vec<Cookie>)>,
+    /// 文件里还有几个 Captae 不认得的网站，没有导入
+    pub others: usize,
+    /// 过期了、没导入的 cookie 有几个
+    pub expired: usize,
+}
+
+/// 读好的一份 cookies（[`crate::login_server::parse_netscape`] 的结果）→ 要导入的。过期的、写不进存储的（[`Cookie::writable`]）不要
+pub fn plan_import(cookies: Vec<Cookie>, now: i64) -> Import {
+    let mut by: BTreeMap<String, Vec<Cookie>> = BTreeMap::new();
+    let mut others = std::collections::BTreeSet::new();
+    let mut expired = 0;
+    for c in cookies {
+        if c.expired(now) {
+            expired += 1;
+            continue;
+        }
+        if !c.writable() {
+            continue;
+        }
+        let key = crate::login_server::site_of_cookie(&c);
+        if key.starts_with("host:") {
+            others.insert(key);
+            continue;
+        }
+        by.entry(key).or_default().push(c);
+    }
+    let sites = SITES.iter().filter_map(|s| by.remove(s.id).map(|v| (s.id.to_string(), v))).collect();
+    Import { sites, others: others.len(), expired }
 }
 
 /// 桌面端从 WebView2 读到的、网站那块实际用的 User-Agent（Windows 上不改它，见 [`login_user_agent`]）
@@ -983,6 +1073,44 @@ pub fn take_cookie_header(headers: &mut BTreeMap<String, String>, url: &str) -> 
 mod tests {
     use super::*;
 
+    /// 导入 cookies.txt：注释行、#HttpOnly_ 前缀、过期时间 0（会话 cookie）、过期的、不认得的网站、google.com 跟着 YouTube
+    #[test]
+    fn import_keeps_known_sites_only() {
+        let now = 1_800_000_000;
+        let text = concat!(
+            "# Netscape HTTP Cookie File\n",
+            "# 这一行是注释\n",
+            "\n",
+            ".youtube.com\tTRUE\t/\tTRUE\t1900000000\tSAPISID\tyt-1\n",
+            "#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\tYSC\tyt-2\n",
+            ".google.com\tTRUE\t/\tTRUE\t1900000000\tSID\tg-1\n",
+            "#HttpOnly_.bilibili.com\tTRUE\t/\tFALSE\t1900000000\tSESSDATA\tbili-1\n",
+            ".bilibili.com\tTRUE\t/\tFALSE\t1700000000\tbili_jct\told\n",
+            ".doubleclick.net\tTRUE\t/\tTRUE\t1900000000\tIDE\tad-1\n",
+            "www.example.org\tFALSE\t/\tFALSE\t0\tsid\tex-1\n",
+            ".xiaohongshu.com\tTRUE\t/\tFALSE\t1700000000\tweb_session\tgone\n",
+        );
+        let all = crate::login_server::parse_netscape(text).unwrap();
+        assert_eq!(all.len(), 8, "注释和空行不算，#HttpOnly_ 开头的算");
+        let p = plan_import(all, now);
+        let keys: Vec<&str> = p.sites.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["youtube", "bilibili"], "按网站表的顺序；小红书的都过期了，不算");
+        let yt = &p.sites[0].1;
+        assert_eq!(yt.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["SAPISID", "YSC", "SID"], "google.com 的跟着 YouTube");
+        let ysc = yt.iter().find(|c| c.name == "YSC").unwrap();
+        assert!(ysc.http_only && ysc.expires.is_none(), "#HttpOnly_ 前缀 → HttpOnly；过期时间 0 → 会话 cookie");
+        assert!(logged_in("youtube", yt, now));
+        assert_eq!(p.sites[1].1.len(), 1, "哔哩哔哩过期的那个不要");
+        assert!(logged_in("bilibili", &p.sites[1].1, now));
+        assert_eq!(p.others, 2, "doubleclick.net、example.org 不导入，只记个数");
+        assert_eq!(p.expired, 2);
+        // 什么都不认得：sites 是空的
+        let p = plan_import(crate::login_server::parse_netscape(".example.com\tTRUE\t/\tFALSE\t0\ta\tb\n").unwrap(), now);
+        assert!(p.sites.is_empty() && p.others == 1);
+        // 值不进 {:?}（日志里可能打出来）
+        assert!(!format!("{p:?}").contains("yt-1"));
+    }
+
     fn ck(name: &str, value: &str, domain: &str) -> Cookie {
         Cookie { name: name.into(), value: value.into(), domain: domain.into(), path: "/".into(), secure: true, http_only: true, host_only: false, expires: Some(4_102_444_800) }
     }
@@ -1027,7 +1155,15 @@ mod tests {
         assert!(yes("xiaohongshu", ck("web_session", "abc", ".xiaohongshu.com")));
         assert!(yes("xiaohongshu", ck("web_session", "abc", ".rednote.com")));
         assert!(!yes("xiaohongshu", ck("a1", "abc", ".rednote.com")));
+        // 访客也有 web_session，不算登录
+        assert!(!yes("xiaohongshu", ck("web_session", "030037ac00", ".rednote.com")));
+        assert!(!yes("xiaohongshu", ck("web_session", "030037ac00", ".xiaohongshu.com")));
         assert_eq!(site_key("https://www.rednote.com/explore/6b0336bd000000001b01ff7f").as_deref(), Some("xiaohongshu"));
+        // Threads：threads.net 会跳到 threads.com，两个域名是同一个网站
+        assert!(yes("threads", ck("sessionid", "abc", ".threads.com")));
+        assert!(!yes("threads", ck("csrftoken", "abc", ".threads.com")));
+        assert_eq!(site_key("https://www.threads.net/@nasa/post/Df-IxZ8AgOO").as_deref(), Some("threads"));
+        assert_eq!(site_key("https://www.threads.com/@nasa/post/Df-IxZ8AgOO").as_deref(), Some("threads"));
         // 过期、空值的不算
         let mut old = ck("SESSDATA", "abc", ".bilibili.com");
         old.expires = Some(now - 1);

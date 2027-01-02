@@ -101,6 +101,8 @@ async fn end_to_end() {
     // 界面语言设成中文：下面的断言是按中文写的，不管这台电脑是什么语言（i18n.rs）
     Settings { pick_seconds: 1, threads: 4, language: "zh-CN".into(), ..Default::default() }.save(&paths.settings()).unwrap();
     let core = Core::open(Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
+    // 显卡编码有自己的测试（ffmpeg.rs）；这里走 libx264，换回普通编码时进度会回到 0，下面「进度只增不减」的断言才对
+    core.patch_settings(&json!({"hwEncode": false})).unwrap();
     let mut events = core.subscribe();
 
     // 1. aria2 直链，MOV → MP4
@@ -235,8 +237,12 @@ async fn end_to_end() {
     assert!(ffmpeg::burn_subtitles(&core.toolbox(), &a.path, &txt, |_| {}).await.is_err());
     if ffmpeg::has_filter(&core.toolbox(), "subtitles").await {
         let cues = vec![subtitle::Cue { start: 0.5, end: 2.0, text: "你好".into() }];
-        let b = subtitle::burn(&core, &a.path, &cues, |_| {}).await.unwrap();
-        assert!(b.exists());
+        match subtitle::burn(&core, &a.path, &cues, |_| {}).await {
+            Ok(b) => assert!(b.exists()),
+            // Linux 上没装中日韩字体（Docker 的 Ubuntu 镜像）：不烧出满屏方框，先说清楚（issue #5）
+            Err(e) if cfg!(target_os = "linux") && e.to_string().contains("fonts-noto-cjk") => {}
+            Err(e) => panic!("{e:#}"),
+        }
     }
 
     // 6. 预设「参考片段」：下载 1080p → 只留前 30 秒 → 去掉声音 → 转为 WebM（对本地文件跑下载后的步骤）
@@ -260,7 +266,11 @@ async fn end_to_end() {
     let media = format!("{base}/hls/180/index.m3u8");
     let segs = std::fs::read_dir(www.join("hls/180")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".ts")).count();
     assert!(segs >= 5, "{segs}");
-    let work = paths.work.join(format!("hls-{}", util::url_key(&media))).join("v");
+    // 分片目录按链接的 SHA-256 命名、里面记着是哪条链接的（2026-10 安全扫描 F13、F14 以后）：先照引擎开始下这条列表时那样认领，
+    // 再放进「上次下好的」分片。没认领过的目录里的分片不会被接着用（queue::tests::planted_segments_are_not_reused）
+    let work = captae_core::engine::hls::work_dir(&paths, &media);
+    captae_core::engine::hls::claim_work(&work, &media, None).await.unwrap();
+    let work = work.join("v");
     std::fs::create_dir_all(&work).unwrap();
     for i in 0..3 {
         std::fs::copy(www.join(format!("hls/180/seg{i:03}.ts")), work.join(format!("{i:05}.seg"))).unwrap();
@@ -297,6 +307,8 @@ async fn section_download() {
     paths.ensure().unwrap();
     Settings { pick_seconds: 1, threads: 4, language: "zh-CN".into(), ..Default::default() }.save(&paths.settings()).unwrap();
     let core = Core::open(Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
+    // 显卡编码有自己的测试（ffmpeg.rs）；这里走 libx264，换回普通编码时进度会回到 0，下面「进度只增不减」的断言才对
+    core.patch_settings(&json!({"hwEncode": false})).unwrap();
     let dur = |p: PathBuf| {
         let c = core.clone();
         async move { ffmpeg::probe(&c.toolbox(), &p).await.unwrap().duration.unwrap() }
@@ -366,4 +378,179 @@ async fn section_download() {
     assert!(!a.clip && !a.title.contains('–'), "{} {}", a.clip, a.title);
     let full = dur(www.join("clip.mp4")).await;
     assert!((dur(j.path.clone().unwrap()).await - full).abs() < 0.6, "整个视频");
+}
+
+/// 标题一样的两条视频各是各的文件、各是各的素材。yt-dlp 的文件名只有标题：第二条它看到同名的文件就不下、直接给出第一条的，
+/// 原来 Captae 照收（把第一条素材的来源换成第二条的链接，内容还是第一条）。同一条链接再下一次才是「直接用已有的」
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn same_title_videos_do_not_share_a_file() {
+    if !(have("ffmpeg") && have("yt-dlp")) {
+        eprintln!("skip: ffmpeg/yt-dlp not installed");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let www = tmp.path().join("www");
+    std::fs::create_dir_all(&www).unwrap();
+    let s = |p: &str| www.join(p).display().to_string();
+    // 两段不一样长的片子（6 秒、3 秒），两个网页，标题一样
+    ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=6", "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", &s("one.mp4")]);
+    ffmpeg(&["-f", "lavfi", "-i", "testsrc=size=320x180:rate=25:duration=3", "-f", "lavfi", "-i", "sine=frequency=880:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", &s("two.mp4")]);
+    for (page, clip, title) in [("a.html", "one.mp4", "Video by someone"), ("b.html", "two.mp4", "Video by someone"), ("talk.html", "one.mp4", "Talk")] {
+        std::fs::write(www.join(page), format!("<html><head><title>{title}</title><meta property=\"og:title\" content=\"{title}\"></head><body><video src=\"{clip}\" controls></video></body></html>")).unwrap();
+    }
+    let app = axum::Router::new().route("/{*p}", get(serve_file)).with_state(www.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let paths = Paths::portable(&tmp.path().join("home"));
+    paths.ensure().unwrap();
+    Settings { pick_seconds: 1, threads: 4, language: "zh-CN".into(), ..Default::default() }.save(&paths.settings()).unwrap();
+    let core = Core::open(Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
+    core.patch_settings(&json!({"hwEncode": false})).unwrap();
+
+    let get_as = |page: &'static str, audio: Option<&'static str>| {
+        let (core, base) = (core.clone(), base.clone());
+        async move {
+            let j = core.add(AddRequest { url: format!("{base}/{page}"), audio_only: audio.is_some(), format: audio.map(str::to_string), ..Default::default() }).unwrap();
+            assert_eq!(j.eng, Engine::YtDlp);
+            let j = done(&core, j.id).await;
+            assert_eq!(j.state, JobState::Done, "{:?} {:?}", j.err, j.log);
+            j
+        }
+    };
+    let get = |page: &'static str| get_as(page, None);
+    let dur = |p: PathBuf| {
+        let core = core.clone();
+        async move { ffmpeg::probe(&core.toolbox(), &p).await.unwrap().duration.unwrap_or(0.0) }
+    };
+    let a = get("a.html").await;
+    let b = get("b.html").await;
+    let (pa, pb) = (a.path.clone().unwrap(), b.path.clone().unwrap());
+    assert_ne!(pa, pb, "标题一样的两条视频不共用一个文件");
+    assert_ne!(a.asset_id, b.asset_id, "也各是各的素材");
+    assert!((dur(pa.clone()).await - 6.0).abs() < 0.5 && (dur(pb.clone()).await - 3.0).abs() < 0.5, "内容各是各的：{pa:?} {pb:?}");
+    let first = core.lib.get(a.asset_id.unwrap()).unwrap().unwrap();
+    assert!(first.url.ends_with("/a.html") && first.path == pa, "第一条素材没被第二条改掉：{} {:?}", first.url, first.path);
+    assert!(!b.log.iter().any(|l| l.1.contains("直接用它")), "第二条是真的下了一遍：{:?}", b.log);
+
+    // 同一条链接再下一次：才是直接用已有的那个文件，写一句说明，素材还是那一条
+    let again = get("a.html").await;
+    assert_eq!((again.path.clone(), again.asset_id), (Some(pa.clone()), a.asset_id));
+    assert!(again.log.iter().any(|l| l.1.contains("直接用它")), "{:?}", again.log);
+    // 第二条再下一次：用的是带编号的那个文件
+    let again = get("b.html").await;
+    assert_eq!((again.path.clone(), again.asset_id), (Some(pb.clone()), b.asset_id));
+    assert_eq!(core.lib.count().unwrap(), 2);
+
+    // 保存位置里原来就有的同名文件（不在素材库里：用户自己的、从库里拿掉了文件还留着的）：不拿来当成品，也绝不删
+    //（2026-12-08 安全扫描 F15：原来拿它当这次下的，时长对不上就当「只有试看」删掉）
+    let mine = pa.with_file_name("Talk.mp4");
+    std::fs::copy(&pb, &mine).unwrap();
+    let before = std::fs::read(&mine).unwrap();
+    let t = get("talk.html").await;
+    assert!(t.path.as_ref().unwrap() != &mine && (dur(t.path.clone().unwrap()).await - 6.0).abs() < 0.5, "真的下了一份，另取名字：{:?}", t.path);
+    assert!(std::fs::read(&mine).unwrap() == before && core.lib.by_path(&mine).unwrap().is_none());
+    // 同一条先存 M4A、再存 MP3：两个都在（原来 yt-dlp 转 MP3 时把前面那个 M4A 当成中间文件删了）
+    let m4a = get_as("talk.html", Some("M4A")).await.path.unwrap();
+    let kept = std::fs::read(&m4a).unwrap();
+    let mp3 = get_as("talk.html", Some("MP3")).await.path.unwrap();
+    assert_eq!((m4a.extension().unwrap().to_str(), mp3.extension().unwrap().to_str()), (Some("m4a"), Some("mp3")));
+    assert!(std::fs::read(&m4a).is_ok_and(|b| b == kept) && mp3.exists());
+    assert!(!m4a.parent().unwrap().join(".captae-tmp").exists() && !mine.parent().unwrap().join(".captae-tmp").exists(), "中间目录删掉了");
+}
+
+/// 自定义文件名（带子文件夹）、下好的文件里写标题、作者、日期、封面、章节（naming.rs、tagging.rs）
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn custom_names_and_file_info() {
+    if !(have("ffmpeg") && have("yt-dlp")) {
+        eprintln!("skip: ffmpeg/yt-dlp not installed");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let www = tmp.path().join("www");
+    std::fs::create_dir_all(&www).unwrap();
+    fixtures(&www);
+    ffmpeg(&["-f", "lavfi", "-i", "testsrc=size=640x360", "-frames:v", "1", &www.join("cover.jpg").display().to_string()]);
+    let ld = |cover: &str| {
+        json!({"@context": "https://schema.org", "@type": "VideoObject", "name": "标题: 一/二", "contentUrl": "clip.mp4", "thumbnailUrl": cover, "uploadDate": "2026-05-06T12:00:00Z", "author": {"@type": "Person", "name": "某某工作室"},
+               "hasPart": [{"@type": "Clip", "name": "开头", "startOffset": 0, "endOffset": 2}, {"@type": "Clip", "name": "正片", "startOffset": 2, "endOffset": 6}]})
+    };
+    let app = axum::Router::new().route("/{*p}", get(serve_file)).with_state(www.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    for (page, cover) in [("v.html", "cover.jpg"), ("w.html", "missing.jpg")] {
+        let mut v = ld(&format!("{base}/{cover}"));
+        v["contentUrl"] = json!(format!("{base}/clip.mp4"));
+        std::fs::write(www.join(page), format!("<html><head><title>x</title><script type=\"application/ld+json\">{v}</script></head><body></body></html>")).unwrap();
+    }
+    let paths = Paths::portable(&tmp.path().join("home"));
+    paths.ensure().unwrap();
+    Settings { pick_seconds: 1, threads: 4, language: "zh-CN".into(), ..Default::default() }.save(&paths.settings()).unwrap();
+    let core = Core::open(Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
+    core.patch_settings(&json!({"hwEncode": false, "nameTemplate": "{author}/{date} {title} {quality}"})).unwrap();
+    let run = |r: AddRequest| {
+        let core = core.clone();
+        async move {
+            let j = core.add(r).unwrap();
+            let j = done(&core, j.id).await;
+            assert_eq!(j.state, JobState::Done, "{:?} {:?}", j.err, j.log);
+            j
+        }
+    };
+    let page = |p: &str| AddRequest { url: format!("{base}/{p}"), ..Default::default() };
+    // 标签、封面、章节
+    let look = |p: &Path| -> serde_json::Value {
+        let o = Command::new("ffprobe").args(["-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json"]).arg(p).output().unwrap();
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    let covers = |v: &serde_json::Value| v["streams"].as_array().unwrap().iter().filter(|s| s["disposition"]["attached_pic"] == 1).count();
+    let marks = |v: &serde_json::Value| v["chapters"].as_array().unwrap().iter().map(|c| c["tags"]["title"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+
+    let a = run(page("v.html")).await;
+    let pa = a.path.clone().unwrap();
+    assert_eq!(pa, paths.movies.join("某某工作室/2026-05-06 标题： 一⧸二 360p.mp4"), "{:?}", a.log);
+    let v = look(&pa);
+    let tags = &v["format"]["tags"];
+    assert_eq!((tags["title"].as_str(), tags["artist"].as_str(), tags["date"].as_str()), (Some("标题: 一/二"), Some("某某工作室"), Some("2026-05-06")));
+    assert_eq!((covers(&v), marks(&v)), (1, vec!["开头".to_string(), "正片".to_string()]));
+    // 只留成品，没有临时文件
+    let files = |d: &Path| std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect::<Vec<_>>();
+    assert_eq!(files(pa.parent().unwrap()).len(), 1, "{:?}", files(pa.parent().unwrap()));
+
+    // 同一条再下一次：认得子文件夹里的那个，直接用
+    let again = run(page("v.html")).await;
+    assert_eq!((again.path.clone(), again.asset_id), (Some(pa.clone()), a.asset_id), "{:?}", again.log);
+
+    // 只下后半段：时间接在名字最后，章节挪到这一段自己的时间上
+    let s = run(AddRequest { section: Some(model::Section { start: 1.0, end: Some(5.0), precise: true }), ..page("v.html") }).await;
+    let ps = s.path.clone().unwrap();
+    assert_eq!(ps.file_name().unwrap().to_string_lossy(), "2026-05-06 标题： 一⧸二 360p 0.01-0.05.mp4");
+    let v = look(&ps);
+    let at: f64 = v["chapters"][1]["start_time"].as_str().unwrap().parse().unwrap();
+    assert!(marks(&v).len() == 2 && (at - 1.0).abs() < 0.05, "{}", v["chapters"]);
+
+    // 封面下不到：照样下完，只是没有封面。同名的另一条带上编号，不覆盖
+    let w = run(page("w.html")).await;
+    let pw = w.path.clone().unwrap();
+    let v = look(&pw);
+    assert!(pw != pa && pw.parent() == pa.parent() && covers(&v) == 0 && v["format"]["tags"]["title"] == "标题: 一/二", "{pw:?}");
+
+    // M3U8：插件带来的网页标题写进文件，清晰度是选的那档
+    let m = run(AddRequest { page_title: Some("一集".into()), quality: Some("180p".into()), ..page("hls/master.m3u8") }).await;
+    let pm = m.path.clone().unwrap();
+    assert_eq!(pm, paths.movies.join("一集 180p.mp4"));
+    assert_eq!(look(&pm)["format"]["tags"]["title"], "一集");
+
+    // 直链：名字和内容都是网站给的，一个字节不动
+    let d = run(page("clip.mp4")).await;
+    let pd = d.path.clone().unwrap();
+    assert_eq!((pd.clone(), std::fs::read(&pd).unwrap() == std::fs::read(www.join("clip.mp4")).unwrap()), (paths.movies.join("clip.mp4"), true));
+
+    // 关掉「写进文件」、名字换回默认：和以前一样
+    core.patch_settings(&json!({"embedInfo": false, "nameTemplate": ""})).unwrap();
+    let n = run(AddRequest { audio_only: true, format: Some("M4A".into()), ..page("v.html") }).await;
+    let pn = n.path.clone().unwrap();
+    assert_eq!(pn.file_name().unwrap().to_string_lossy(), "标题： 一⧸二.m4a");
+    assert_eq!(covers(&look(&pn)), 0);
 }

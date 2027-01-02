@@ -5,7 +5,9 @@
 #   1. 安装包大小；deb 的包名、版本（和 tauri.conf.json 对照）、架构、依赖；AppImage 的 AppRun、.desktop、图标
 #   2. 附带程序齐不齐：captae、yt-dlp（目录版）、deno、ffmpeg、ffprobe、aria2c 都在 usr/lib/Captae/ 下，
 #      在干净的环境里（env -i，PATH 只有 /usr/bin:/bin，临时的 HOME 和 CAPTAE_HOME）都跑得出版本；版本和 fetch-sidecars-linux.sh 写的一致；
-#      deno 能跑 JS；ffmpeg 带 libass；aria2c 只动态依赖 glibc
+#      deno 能跑 JS；ffmpeg 带 libass；aria2c 只动态依赖 glibc；
+#      搜画面用的 ONNX Runtime 动态库（usr/lib/Captae/libonnxruntime.so.<版本>）在、只有这一个、是真文件，和 fetch-sidecars-linux.sh 写的校验值一样，
+#      加载得了、报的版本对，要的 glibc 不超过 2.35（和别的附带程序同一条线），除了 glibc 只依赖 libstdc++、libgcc_s
 #   3. 不和系统的包抢文件：usr/bin 里只有桌面端主程序（附带程序要是装进 /usr/bin，会和系统的 ffmpeg、aria2 包冲突）；
 #      deb 里的文件只在 /usr/bin、/usr/lib/Captae、/usr/share 下
 #   4. 正式构建：嵌进桌面端的前端文件里没有演示数据，图片只有上手引导的剧照
@@ -62,6 +64,9 @@ want_deno="$(want_of DENO_VER)"
 want_ffmpeg="$(want_of FFMPEG_VER)"
 want_aria2="$(want_of ARIA2_VER)"
 want_openssl="$(want_of OPENSSL_VER)"
+want_ort="$(want_of ORT_VER)"
+# 库文件的校验值按架构写了两个（ORT_LIB_SHA256_X86_64、ORT_LIB_SHA256_AARCH64）
+want_ort_sha="$(want_of "ORT_LIB_SHA256_$(uname -m | tr '[:lower:]' '[:upper:]')")"
 MAIN_BIN="captae-desktop"
 
 # 检查解开后的目录树（deb 解到的根目录，或 AppImage 的 squashfs-root）：check_tree <根目录> <说明>
@@ -108,7 +113,7 @@ check_tree() {
   fi
   # 附带程序要求的 glibc 最高版本（打包机器是 Ubuntu 22.04 时应该不超过 2.35）
   local maxg=""
-  for f in "$main" "$L"/{captae,ffmpeg,ffprobe,aria2c,deno}; do
+  for f in "$main" "$L"/{captae,ffmpeg,ffprobe,aria2c,deno} "$L"/libonnxruntime.so*; do
     [[ -f "$f" ]] || continue
     g="$(LC_ALL=C objdump -T "$f" 2>/dev/null | grep -o -E 'GLIBC_[0-9]+\.[0-9]+' | sort -t. -k2 -n -u | tail -1)"
     [[ -n "$g" ]] && maxg="$(printf '%s\n%s\n' "$maxg" "$g" | sort -t. -k2 -n | tail -1)"
@@ -116,6 +121,41 @@ check_tree() {
   if [[ -z "$maxg" ]]; then warn "看不出要求的 glibc 版本（没有 objdump？）"
   elif [[ "${maxg#GLIBC_2.}" -le 35 ]]; then pass "主程序和附带程序最高要求 ${maxg}（Ubuntu 22.04 / Debian 12 / Fedora 39 都满足）"
   else fail "要求 ${maxg}：比 Ubuntu 22.04 的 glibc 2.35 新，老一点的发行版跑不起来（在 Ubuntu 22.04 上打包）"; fi
+  # 搜画面用的 ONNX Runtime 动态库：Captae 运行时按完整路径加载它（crates/captae-core/src/vision/runtime.rs），不在就搜不了画面
+  local ort="$L/libonnxruntime.so.$want_ort" orts ov og ogx oneeded obad=""
+  orts="$(cd "$L" 2>/dev/null && ls -d libonnxruntime.so* 2>/dev/null | tr '\n' ' ')"
+  if [[ -z "$want_ort" || -z "$want_ort_sha" ]]; then
+    fail "fetch-sidecars-linux.sh 里读不出 ONNX Runtime 的版本或这个架构（$(uname -m)）的校验值"
+  elif [[ ! -f "$ort" || -L "$ort" ]]; then
+    fail "ONNX Runtime 的动态库：没有 ${ort#"$R"}，或者它是个链接（${orts:-目录里一个也没有}）；没有它搜不了画面"
+  else
+    if [[ "$orts" == "libonnxruntime.so.$want_ort " ]]; then pass "ONNX Runtime 的动态库在，只有一个：${ort#"$R"}（$(mb "$(stat -c %s "$ort")")）"; else fail "usr/lib/Captae 里的 libonnxruntime.so* 不止一个：${orts}（目录里有几个时程序取名字最长的，可能加载错）"; fi
+    if [[ "$(sha256sum "$ort" | awk '{print $1}')" == "$want_ort_sha" ]]; then pass "和 fetch-sidecars-linux.sh 写的校验值一样（官方 ${want_ort} 原样，没被改过）"; else fail "libonnxruntime.so.$want_ort 的 SHA256 和 fetch-sidecars-linux.sh 写的不一样：$(sha256sum "$ort" | awk '{print $1}')"; fi
+    # 加载它、问它自己的版本（和别的附带程序一样在干净的环境里）
+    ov="$(env -i PATH=/usr/bin:/bin HOME="$SANDBOX" python3 -I -c '
+import ctypes, sys
+class Base(ctypes.Structure):
+    _fields_ = [("GetApi", ctypes.c_void_p), ("GetVersionString", ctypes.CFUNCTYPE(ctypes.c_char_p))]
+lib = ctypes.CDLL(sys.argv[1])
+lib.OrtGetApiBase.restype = ctypes.POINTER(Base)
+print(lib.OrtGetApiBase().contents.GetVersionString().decode())
+' "$ort" 2>&1 | tail -1)"
+    if [[ "$ov" == "$want_ort" ]]; then pass "加载得了，它自己报的版本是 $ov"; else fail "加载不了，或者版本不是 ${want_ort}：$ov"; fi
+    og="$(LC_ALL=C objdump -T "$ort" 2>/dev/null | grep -o -E 'GLIBC_[0-9]+\.[0-9]+' | sort -t. -k2 -n -u | tail -1)"
+    ogx="$(LC_ALL=C objdump -T "$ort" 2>/dev/null | grep -o -E 'GLIBCXX_[0-9]+\.[0-9]+\.[0-9]+' | sort -t. -k3 -n -u | tail -1)"
+    if [[ -z "$og" ]]; then warn "看不出 libonnxruntime 要求的 glibc 版本（没有 objdump？）"
+    elif [[ "${og#GLIBC_2.}" -le 35 ]]; then pass "libonnxruntime 最高要求 ${og}（不超过 Ubuntu 22.04 的 2.35）"
+    else fail "libonnxruntime 要求 ${og}：比 Ubuntu 22.04 的 glibc 2.35 新"; fi
+    # Ubuntu 22.04 的 libstdc++（GCC 12）到 GLIBCXX_3.4.30
+    if [[ -z "$ogx" ]]; then warn "看不出 libonnxruntime 要求的 libstdc++ 版本"
+    elif [[ "${ogx#GLIBCXX_3.4.}" -le 30 ]]; then pass "libonnxruntime 最高要求 ${ogx}（Ubuntu 22.04 的 libstdc++ 到 3.4.30）"
+    else fail "libonnxruntime 要求 ${ogx}：比 Ubuntu 22.04 的 libstdc++（3.4.30）新"; fi
+    oneeded="$(LC_ALL=C readelf -d "$ort" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | tr '\n' ' ')"
+    for lib in $oneeded; do
+      case "$lib" in libc.so.* | libm.so.* | libpthread.so.* | libdl.so.* | librt.so.* | ld-linux* | libstdc++.so.6 | libgcc_s.so.1) ;; *) obad="$obad $lib" ;; esac
+    done
+    if [[ -z "$obad" ]]; then pass "libonnxruntime 只动态依赖 glibc、libstdc++、libgcc_s：$oneeded"; else fail "libonnxruntime 动态依赖了系统不一定有的库：$obad"; fi
+  fi
   if [[ -x "$L/deno" ]]; then
     local js
     js="$(env -i PATH=/usr/bin:/bin HOME="$SANDBOX" DENO_NO_UPDATE_CHECK=1 "$L/deno" eval 'console.log(6 * 7)' 2>&1 | tail -1)"
@@ -193,7 +233,7 @@ check_tree() {
   if [[ -f "$L/THIRD_PARTY_NOTICES.md" ]]; then pass "THIRD_PARTY_NOTICES.md 在"; else fail "没有 THIRD_PARTY_NOTICES.md"; fi
   # Captae 自己是 AGPL-3.0：分发二进制要附许可证原文
   if cmp -s "$L/LICENSE" "$ROOT/LICENSE" 2>/dev/null; then pass "LICENSE（AGPL-3.0）在"; else fail "没有 LICENSE，或者和仓库里的不一样"; fi
-  for d in yt-dlp ffmpeg aria2 deno; do [[ -d "$L/licenses/$d" ]] || missing="$missing $d"; done
+  for d in yt-dlp ffmpeg aria2 deno onnxruntime; do [[ -d "$L/licenses/$d" ]] || missing="$missing $d"; done
   if [[ ! -f "$L/licenses/README.md" ]]; then fail "没有 licenses/README.md"; elif [[ -n "$missing" ]]; then fail "licenses/ 里缺：$missing"; else pass "licenses/ 在，附带程序各有自己的目录"; fi
   if [[ -f "$L/yt-dlp/_internal/THIRD_PARTY_LICENSES.txt" ]]; then pass "yt-dlp 目录版自带的 THIRD_PARTY_LICENSES.txt 在"; else fail "yt-dlp/_internal/THIRD_PARTY_LICENSES.txt 不在"; fi
   if [[ "$label" == appimage ]]; then
@@ -247,7 +287,8 @@ check_tree() {
     *) want_mark=__TAURI_BUNDLE_TYPE_VAR_APP ;;
   esac
   main_strs="$(strings -a "$main")"
-  marks="$(grep -o '__TAURI_BUNDLE_TYPE_VAR_[A-Z]*' <<<"$main_strs" | sort -u | tr '\n' ' ')"
+  # 标记是定长的，最后三个字母是安装方式；后面紧挨着别的数据，碰巧是大写字母时不能一起读进来
+  marks="$(grep -o '__TAURI_BUNDLE_TYPE_VAR_[A-Z]\{3\}' <<<"$main_strs" | sort -u | tr '\n' ' ')"
   if [[ "$marks" == "$want_mark " ]]; then pass "桌面端记着安装方式 ${label}（${want_mark}），更新时找对的包"; else fail "桌面端里的安装方式标记是 ${marks:-没有}，应该是 ${want_mark}（更新会找错包）"; fi
   want_pub="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["plugins"]["updater"]["pubkey"])' "$ROOT/apps/desktop/src-tauri/tauri.conf.json" 2>/dev/null)"
   if [[ -n "$want_pub" ]] && grep -qF -- "$want_pub" <<<"$main_strs"; then pass "桌面端里的更新公钥和 tauri.conf.json 一致"; else fail "桌面端里没有 tauri.conf.json 里的更新公钥"; fi
@@ -277,8 +318,21 @@ for PKG in "${PKGS[@]}"; do
       pass "架构 $(field Architecture)"
       dep="$(field Depends)"
       miss=""
-      for p in libwebkit2gtk-4.1-0 libgtk-3-0 xdg-utils ca-certificates gstreamer1.0-plugins-good gstreamer1.0-libav; do grep -q -w "$p" <<<"$dep" || miss="$miss $p"; done
+      for p in libwebkit2gtk-4.1-0 libgtk-3-0 xdg-utils ca-certificates gstreamer1.0-plugins-good gstreamer1.0-libav 'libstdc++6'; do grep -q -F -w "$p" <<<"$dep" || miss="$miss $p"; done
       if [[ -z "$miss" ]]; then pass "依赖：$dep"; else fail "依赖里缺：${miss}（现在是：${dep}）"; fi
+      # 应用内更新是 dpkg -i，不会去装缺的包：依赖比上一版多一个，老用户就更新不了。新增的写进「推荐」（docs/DESIGN.md 14.7）
+      extra=""
+      while read -r p; do
+        case "$p" in
+          "" | libwebkit2gtk-4.1-0 | libgtk-3-0 | xdg-utils | ca-certificates | gstreamer1.0-plugins-good | gstreamer1.0-libav | 'libstdc++6') ;;
+          *) extra="$extra $p" ;;
+        esac
+      done < <(tr ',' '\n' <<<"$dep" | sed -E 's/\(.*\)//; s/[[:space:]]//g')
+      if [[ -z "$extra" ]]; then pass "没有 0.5.0 里没有的依赖（应用内更新不会补装）"; else fail "多了 0.5.0 里没有的依赖：${extra}（应用内更新会装不上，改放「推荐」）"; fi
+      rec="$(field Recommends)"
+      miss=""
+      for p in gstreamer1.0-plugins-bad libayatana-appindicator3-1; do grep -q -F -w "$p" <<<"$rec" || miss="$miss $p"; done
+      if [[ -z "$miss" ]]; then pass "推荐：$rec"; else fail "推荐里缺：${miss}（现在是：${rec:-空}）"; fi
       check_tree "$R" deb
       ;;
     *.AppImage)
@@ -296,6 +350,11 @@ for PKG in "${PKGS[@]}"; do
       if [[ -x "$R/AppRun" || -L "$R/AppRun" ]]; then pass "有 AppRun"; else fail "没有 AppRun"; fi
       if [[ -f "$R/Captae.desktop" || -n "$(ls "$R"/*.desktop 2>/dev/null)" ]]; then pass "根目录有 .desktop：$(cd "$R" && ls *.desktop | tr '\n' ' ')"; else fail "根目录没有 .desktop"; fi
       if [[ -e "$R/.DirIcon" ]]; then pass "有 .DirIcon（文件管理器里显示的图标）"; else warn "没有 .DirIcon"; fi
+      # 播放 H.264 / HEVC 要的解析器和解码器；解析器是 build-release-linux.sh 单独放进去的，它要的库也得在包里找得到
+      gst="$R/usr/lib/gstreamer-1.0"
+      if [[ ! -f "$gst/libgstlibav.so" || ! -f "$gst/libgstvideoparsersbad.so" ]]; then fail "缺 GStreamer 的 libav 或 videoparsersbad 插件（素材库里 H.264 视频放不了）"
+      elif ldd "$gst/libgstvideoparsersbad.so" | grep -q 'not found' || ! ldd "$gst/libgstvideoparsersbad.so" | grep -q -F "libgstcodecparsers-1.0.so.0 => $R/"; then fail "videoparsersbad 要的库在包里找不全：$(ldd "$gst/libgstvideoparsersbad.so" | grep -E 'not found|codecparsers' | tr '\n' ' ')"
+      else pass "GStreamer 的 libav、videoparsersbad 插件在，要的库都找得到"; fi
       check_tree "$R" appimage
       ;;
     *)

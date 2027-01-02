@@ -4,6 +4,7 @@ import {
   AiBrain01Icon,
   Album02Icon,
   Download04Icon,
+  RssIcon,
   FileVideoIcon,
   Folder01Icon,
   Image01Icon,
@@ -23,9 +24,14 @@ import { shortcut } from "@/lib/os";
 import { go, useRoute, type Page } from "@/lib/route";
 import { isActive, useApp } from "@/lib/store";
 import { CaptaeLogo, Icon, MiniRing, type HugeIcon } from "@/parts";
+import { PartTitle } from "@/parts/PartTitle";
+import { useSubsNew } from "@/pages/subs/store";
 import { Checklist } from "@/dialogs/Onboarding";
 import { downloadSniffed, openDialog } from "./actions";
 import { UpdateRow } from "./AppUpdate";
+// D2 网页版：没有红绿灯；底部「AI 助手」那一行换成服务器的状态
+import { WEB } from "@/web/env";
+import { ServerRow } from "@/web/MainParts";
 
 const SNIFF_ICON: Record<string, HugeIcon> = { list: PlayListIcon, film: FileVideoIcon, music: MusicNote01Icon, image: Image01Icon };
 /** 侧栏「浏览器里发现的」最多放几条 */
@@ -72,12 +78,17 @@ export function Sidebar({ onToggle }: { onToggle: () => void }) {
     };
   }, [jobs]);
 
+  // 订阅：还没处理的新视频有几个
+  const subsNew = useSubsNew();
   const nav: [Page, HugeIcon, string, number | ""][] = [
     ["downloads", Download04Icon, t("下载§侧栏、顶栏里的页面名（Downloads）"), open || ""],
     ["library", Album02Icon, t("素材库"), libraryCount || ""],
+    ["subs", RssIcon, t("订阅"), subsNew || ""],
     ["agent", AiBrain01Icon, t("AI 助手"), ""],
     ["extension", PuzzleIcon, t("浏览器插件"), ""],
   ];
+  // 网页版 1.0 不做 AI 助手连服务器：侧栏里没有这一项（预设还在下面那一组里，「管理」去的是只有预设的那一页，pages/Agent.tsx）
+  const navShown = WEB ? nav.filter(([id]) => id !== "agent") : nav;
 
   // 「AI 助手」那一行的真实连接状态（mcp_status，30 秒看一次）
   const mcpOn = settings?.mcpOn ?? true;
@@ -91,7 +102,7 @@ export function Sidebar({ onToggle }: { onToggle: () => void }) {
   return (
     <aside className="cp-side" aria-label={t("侧栏")}>
       {/* macOS：红绿灯 + 收起侧栏；Windows、Linux 的这两样在窗口最上面的标题条里（WindowControls.tsx 的 TitleBar） */}
-      {platform === "mac" && (
+      {platform === "mac" && !WEB && (
         <div className="cp-side-top" data-tauri-drag-region>
           <WindowDots />
           <span className="end">
@@ -108,11 +119,12 @@ export function Sidebar({ onToggle }: { onToggle: () => void }) {
           </button>
           <span className="end">
             <IconButton icon={Search01Icon} label={t("搜索素材 {key}", { key: shortcut("K") })} size="sm" onClick={() => go("library", { search: true })} />
+            {WEB && <IconButton icon={SidebarLeftIcon} label={t("收起侧栏")} size="sm" onClick={onToggle} />}
           </span>
         </div>
 
         <nav className="cp-nav" aria-label={t("页面")}>
-          {nav.map(([id, icon, label, count]) => (
+          {navShown.map(([id, icon, label, count]) => (
             <button
               key={id}
               className="cp-nav-item"
@@ -136,8 +148,8 @@ export function Sidebar({ onToggle }: { onToggle: () => void }) {
                   {/* 只有真在干活、又不知道进度（读取中、不知道大小）时才呼吸；暂停和排队是静止的 */}
                   <MiniRing p={j.size ? j.got / j.size : 0} busy={j.state === "run" && (j.phase === "probe" || (j.phase === "dl" && !j.size))} />
                 </span>
-                <span className="t">{j.phase === "probe" && j.state === "run" ? t("正在读取…") : j.title}</span>
-                {j.state !== "run" && <span className="trail">{j.choose ? t("等你选") : j.state === "pause" ? t("已暂停") : j.boost ? t("正在开始") : t("排队")}</span>}
+                <span className="t">{j.phase === "probe" && j.state === "run" ? t("正在读取…") : <PartTitle title={j.title} urls={[j.url]} />}</span>
+                {j.state !== "run" && <span className="trail">{j.askDir ? t("选位置") : j.choose ? t("等你选") : j.state === "pause" ? t("已暂停") : j.boost ? t("正在开始") : t("排队")}</span>}
               </button>
             ))}
           </>
@@ -219,15 +231,19 @@ export function Sidebar({ onToggle }: { onToggle: () => void }) {
       </div>
 
       <Checklist />
-      <UpdateRow />
+      {!WEB && <UpdateRow />}
 
       <div className="cp-side-foot">
-        <button className="cp-side-row" title={mcpTip} onClick={() => go("agent")}>
-          <span className="cp-live" data-off={!mcpOn || live?.length === 0 || undefined} />
-          {/* 这一行很窄（名字 + 连接状态只有约 134px）：名字单独一条，别的语言可以译得比导航里的页面名短 */}
-          <span className="t">{t("AI 助手§侧栏底部那一行的名字，后面跟着连接状态，地方很窄，尽量短")}</span>
-          <span className="trail">{mcpText}</span>
-        </button>
+        {WEB ? (
+          <ServerRow />
+        ) : (
+          <button className="cp-side-row" title={mcpTip} onClick={() => go("agent")}>
+            <span className="cp-live" data-off={!mcpOn || live?.length === 0 || undefined} />
+            {/* 这一行很窄（名字 + 连接状态只有约 134px）：名字单独一条，别的语言可以译得比导航里的页面名短 */}
+            <span className="t">{t("AI 助手§侧栏底部那一行的名字，后面跟着连接状态，地方很窄，尽量短")}</span>
+            <span className="trail">{mcpText}</span>
+          </button>
+        )}
         <IconButton icon={Settings02Icon} label={t("设置")} size="sm" onClick={() => openDialog("settings")} />
       </div>
     </aside>

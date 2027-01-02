@@ -17,5 +17,5 @@ Blender Foundation 开放电影的剧照，来自 Wikimedia Commons，原样使�
 
 ## 站点图标（`*.svg`）
 
-YouTube、哔哩哔哩、抖音 / TikTok、X、Instagram 的标识来自 [Simple Icons](https://simpleicons.org/)（CC0 1.0）。
+YouTube、哔哩哔哩、抖音 / TikTok、X、Instagram、Threads 的标识来自 [Simple Icons](https://simpleicons.org/)（CC0 1.0）。
 标识本身归各自的所有者，界面里只用来指代来源网站。

@@ -58,6 +58,9 @@ fn io_fail(e: std::io::Error) -> Failure {
 
 /// 下一小段。失败时给出分类好的原因。整个过程最多 900 秒（测试脚本等 960 秒；到点时 yt-dlp、ffmpeg 一起结束）
 pub async fn run(tools: &Toolbox, http: &reqwest::Client, o: &Opts) -> Result<Sampled, Failure> {
+    if crate::channels::is_share(&o.url) {
+        return Err(Failure::new(ErrorCode::Unsupported, tr!("微信视频号不能先试看一段，直接下载"), "wechat channels"));
+    }
     // 跳转包装、B 站语言前缀、Dropbox 分享页、Commons 文件页先理顺（和真实下载一样）
     let o = &Opts { url: detect::canonical(&o.url), mb: o.mb, dir: o.dir.clone(), headers: o.headers.clone() };
     match tokio::time::timeout(Duration::from_secs(900), run_inner(tools, http, o)).await {
@@ -69,7 +72,7 @@ pub async fn run(tools: &Toolbox, http: &reqwest::Client, o: &Opts) -> Result<Sa
 async fn run_inner(tools: &Toolbox, http: &reqwest::Client, o: &Opts) -> Result<Sampled, Failure> {
     let d = detect::detect(&o.url).ok_or_else(|| Failure::new(ErrorCode::Unsupported, tr!("链接不完整，检查一下是不是少复制了开头的 https://"), format!("invalid url: {}", o.url)))?;
     let key = crate::util::url_key(&o.url);
-    let dir = o.dir.join(format!("{}-{}", crate::util::now_ms(), &key[..8]));
+    let dir = o.dir.join(format!("{}-{}", crate::util::stamp(), &key[..8]));
     tokio::fs::create_dir_all(&dir).await.map_err(io_fail)?;
     let max = (o.mb.max(0.1) * 1e6) as u64;
     let notes = Mutex::new(vec![]);
@@ -161,6 +164,8 @@ async fn probe_first(tools: &Toolbox, http: &reqwest::Client, o: &Opts, note: &(
     let pr = ytdlp::ProbeReq { url: &o.url, headers: &o.headers, item: None, record_live: false, note, auth: None, extra: extra.clone() };
     Ok(match ytdlp::probe_url(tools, http, &pr).await? {
         ytdlp::Probed::Video { raw, extra, .. } => (raw, extra, None),
+        ytdlp::Probed::Gallery(_) => return Err(Failure::new(ErrorCode::NoMedia, tr!("这是图集，没有视频，用不着试看片段"), "gallery")),
+        ytdlp::Probed::Channels(_) => return Err(Failure::new(ErrorCode::Unsupported, tr!("微信视频号不能先试看一段，直接下载"), "wechat channels")),
         ytdlp::Probed::List { entries, .. } => {
             // 播放列表、多视频帖子：只下第一个
             let n = entries.len();
@@ -171,6 +176,8 @@ async fn probe_first(tools: &Toolbox, http: &reqwest::Client, o: &Opts, note: &(
             match ytdlp::probe_url(tools, http, &pr).await? {
                 ytdlp::Probed::Video { raw, extra, .. } => (raw, extra, Some(n)),
                 ytdlp::Probed::List { .. } => return Err(Failure::new(ErrorCode::NoMedia, tr!("列表里的第一个还是列表，没有能直接下的视频"), "nested playlist")),
+                ytdlp::Probed::Gallery(_) => return Err(Failure::new(ErrorCode::NoMedia, tr!("这是图集，没有视频，用不着试看片段"), "gallery in list")),
+                ytdlp::Probed::Channels(_) => return Err(Failure::new(ErrorCode::Unsupported, tr!("微信视频号不能先试看一段，直接下载"), "wechat channels in list")),
             }
         }
     })
@@ -350,7 +357,7 @@ async fn file(tools: &Toolbox, http: &reqwest::Client, url: &str, headers: &BTre
     }
     if head.is_html() {
         // 地址以 .mp4/.jpg 结尾、打开却是网页：和真实下载一样交给下载引擎（FIXES 第 9 项）
-        notes.lock().unwrap().push(tr!("这个地址打开是网页，不是文件，改用下载引擎读取"));
+        notes.lock().unwrap().push(tr!("这个地址打开是网页，不是文件，改成按网页读取"));
         let o = Opts { url: url.to_string(), mb: max as f64 / 1e6, dir: dir.to_path_buf(), headers: headers.clone() };
         return page(tools, http, &o, dir, max, notes).await;
     }
@@ -409,6 +416,7 @@ async fn range_get(http: &reqwest::Client, url: &str, headers: &BTreeMap<String,
 /// `-fs` 只看已经写进文件的大小，攒着的那些最后一起写出来（Dropbox 的 4K 文件 3 MB 样片写出了 166 MB，正好约 10 秒）。
 /// 所以先用 ffprobe 读出码率，算出要几秒，用 `-t` 截；`-fs` 只留着放宽到 3 倍兜着。读不出码率时照旧只用 `-fs`
 async fn ffmpeg_cut(tools: &Toolbox, url: &str, headers: &BTreeMap<String, String>, max: u64, out: &Path) -> Result<(), Failure> {
+    ffmpeg_reads(tools, url).await?;
     let secs = cut_seconds(tools, url, headers, max).await;
     let mut c = tools.command(Tool::Ffmpeg).map_err(|e| errors::from_anyhow(&e, url))?;
     c.args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-user_agent", crate::net::UA]);
@@ -432,8 +440,17 @@ async fn ffmpeg_cut(tools: &Toolbox, url: &str, headers: &BTreeMap<String, Strin
     Ok(())
 }
 
+/// ffmpeg / ffprobe 直接读这个网址之前：socks 代理它们不支持（给了也是直连），明说这一步做不了；要拦内网地址时先查
+async fn ffmpeg_reads(tools: &Toolbox, url: &str) -> Result<(), Failure> {
+    if tools.proxy().socks_for(url) {
+        return Err(crate::net::no_socks(&tr!("用 ffmpeg 截取样片"), url));
+    }
+    crate::net::guard_url(tools, url).await.map_err(|e| errors::from_anyhow(&e, url))
+}
+
 /// 截前 `max` 字节要几秒：ffprobe 读网址的总码率（读不到就用 大小 × 8 ÷ 时长），最少 1 秒。读不出来时 None
 async fn cut_seconds(tools: &Toolbox, url: &str, headers: &BTreeMap<String, String>, max: u64) -> Option<f64> {
+    ffmpeg_reads(tools, url).await.ok()?;
     let mut c = tools.command(Tool::Ffprobe).ok()?;
     c.args(["-v", "error", "-user_agent", crate::net::UA]);
     if !headers.is_empty() {

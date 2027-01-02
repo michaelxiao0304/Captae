@@ -112,7 +112,8 @@
   "正在识别链接": "Checking link",
   "开始下载": "Start download",
   "正在识别链接…": "Checking link…",
-  "回车开始 · 输入 @ 选预设": "Press Return to start · Type @ for a preset",
+  "回车开始§输入框下面的提示，后面可能跟着「· 输入 @ 选预设」": "Press Return to start",
+  "输入 @ 选预设§输入框下面的提示，接在「回车开始 ·」后面；放不下时整句不显示": "Type @ for a preset",
   "回车开始下载": "Press Return to download",
   "链接好像不完整，检查一下有没有复制全": "This link looks incomplete. Check that you copied all of it.",
   "预设里有{n}步做不了": {
@@ -127,7 +128,6 @@
   "继续": "Resume",
   "暂停": "Pause",
   "这个下载的更多操作": "More actions for this download",
-  "更多": "More",
   "正在读取视频信息…": "Getting video info…",
   "正在读取视频信息": "Getting video info",
   "{n}秒后自动用{quality}": {
@@ -169,6 +169,13 @@
   "选别的分 P": "Choose other parts",
   "下载全部分 P": "Download all parts",
   "下载整个列表": "Download the whole playlist",
+  "下载整个合集": "Download the whole collection",
+  "这个视频在合集「{title}」里（共{n}个），只下了这一个。": {
+    "one": "This video is in the collection “{title}” ({n} video). Only this one was downloaded.",
+    "other": "This video is in the collection “{title}” ({n} videos). Only this one was downloaded."
+  },
+  "这个视频在合集「{title}」里，只下了这一个。": "This video is in the collection “{title}”. Only this one was downloaded.",
+  "这个视频在一个合集里，只下了这一个。": "This video is in a collection. Only this one was downloaded.",
   "就用{quality}": "Use {quality}",
   "已经开始下载，清晰度不能再改了": "The download has started, so the quality can't be changed",
   "计算中": "Calculating",
@@ -197,7 +204,6 @@
   "Sintel 预告片": "Sintel trailer",
   "M3U8 测试流": "M3U8 test stream",
   "已取消": "Canceled",
-  "剪贴板里不是链接": "The clipboard doesn't have a link",
   "已加入排队": "Added to the queue",
   "取消这次录制？": "Cancel this recording?",
   "取消这个下载？": "Cancel this download?",
@@ -211,7 +217,8 @@
   "YouTube、B 站、X、抖音等上千个网站都可以，M3U8 和直链也行": "Works with thousands of sites like YouTube, Bilibili, X, and Douyin, plus M3U8 and direct links",
   "试试这些链接": "Try these links",
   "装好浏览器插件以后，也可以在网页上直接点视频的「下载」": "With the browser extension, you can also click “Download” on videos right on the web page",
-  "{n}个下载中 · {speed} MB/s": "{n} downloading · {speed} MB/s",
+  "{n}个下载中§下载页顶栏的状态，后面可能跟着「· 速度」": "{n} downloading",
+  "{speed} MB/s§下载页顶栏的状态，接在「几个下载中 ·」后面；放不下时不显示": "{speed} MB/s",
   "全部暂停了": "All paused",
   "{n}个等着下载": "{n} waiting",
   "已清空{n}个已完成的下载": {
@@ -262,5 +269,88 @@
   "结尾": "To the end",
   "精确到帧，要重新编码，慢一些；不开时按关键帧切，开头可能早一点": "Frame-accurate, but it re-encodes and takes longer. When off, it cuts at keyframes and may start a little early",
   "改回整个下载": "Download the whole video",
-  "{start}–结尾": "{start}–end"
+  "{start}–结尾": "{start}–end",
+  "剪贴板里没有链接": "No link on the clipboard",
+  "加了{n}个下载": {
+    "one": "Added {n} download",
+    "other": "Added {n} downloads"
+  },
+  "{n}个链接认不出或者暂不支持，跳过了": {
+    "one": "Skipped {n} link that isn't recognized or supported yet",
+    "other": "Skipped {n} links that aren't recognized or supported yet"
+  },
+  "{n}个链接": {
+    "one": "{n} link",
+    "other": "{n} links"
+  },
+  "回车开始下载其中{n}个，其余的认不出": {
+    "one": "Press Return to download {n} of them. The rest aren't recognized",
+    "other": "Press Return to download {n} of them. The rest aren't recognized"
+  },
+  "回车全部开始下载": "Press Return to download them all",
+  "素材库里已有": "Already in your library",
+  "链接从{time}开始": "Link starts at {time}",
+  "只下这一段": "Download just this part",
+  "从分享的文字里取出了链接": "Took the link out of the shared text",
+  "{n}个没加上：{reason}": {
+    "one": "{n} wasn't added: {reason}",
+    "other": "{n} weren't added: {reason}"
+  },
+  "读取帖子": "Read the post",
+  "下载原图": "Download original images",
+  "{n}张": {
+    "one": "{n} image",
+    "other": "{n} images"
+  },
+  "{n}张，其中{live}张实况": {
+    "one": "{n} image · Live Photos: {live}",
+    "other": "{n} images · Live Photos: {live}"
+  },
+  "{n}张没下成": {
+    "one": "{n} image didn't download",
+    "other": "{n} images didn't download"
+  },
+  "重试这{n}张": {
+    "one": "Retry this {n}",
+    "other": "Retry these {n}"
+  },
+  "第{i}/{n}张": "Image {i} of {n}",
+  "图片 › Captae": "Pictures › Captae",
+  "下载微信视频号之前": "Before you download from WeChat Channels",
+  "我知道了，继续": "Got it, continue",
+  "先不下": "Not now",
+  "会用你的腾讯元宝账号": "Your Tencent Yuanbao account is used",
+  "视频号只能借元宝来解析分享链接。元宝账号有被封的先例，建议在 Captae 里登录一个不常用的元宝账号。": "Channels share links can only be read through Yuanbao. Yuanbao accounts have been banned for this before, so sign in to Yuanbao in Captae with an account you don't use much.",
+  "画质是预览档，不是原画": "Preview quality, not the original",
+  "能拿到的是视频号给分享预览用的那一档，常见 720p。": "What's available is the version Channels uses for share previews, usually 720p.",
+  "只下你有权保存的视频": "Only download videos you have the right to keep",
+  "视频号的视频是加密的，Captae 下完在这台电脑上解开。微信改了做法时可能突然下不了。": "Channels videos are encrypted. Captae decrypts them on this computer after downloading. It may stop working without warning if WeChat changes how this works.",
+  "订阅这个频道": "Subscribe to this channel",
+  "订阅这个播放列表": "Subscribe to this playlist",
+  "订阅了": "Subscribed",
+  "{name}出新视频时，在「订阅」里告诉你": "When {name} posts a new video, you'll see it in Subscriptions",
+  "没订阅上": "Couldn't subscribe",
+  "订阅这个播客": "Subscribe to this podcast",
+  "已暂停 · 已下载的部分会保留": "Paused · What's downloaded so far is kept",
+  "把代理换成 http 的再试；只下一段的话，也可以整个下完再剪": "Switch to an HTTP proxy and try again. For a section, you can also download the whole video and trim it afterward",
+  "正在传到对象存储 · {pct}%": "Uploading to object storage · {pct}%",
+  "传到对象存储的进度": "Upload to object storage progress",
+  "下载好了，正在传到对象存储": "Downloaded, uploading to object storage",
+  "还没选保存位置": "No save location chosen yet",
+  "选好文件夹就开始下载": "The download starts once you choose a folder",
+  "选好保存位置后开始": "Starts once you choose a save location",
+  "开播了自动录": "Record when it goes live",
+  "开播了会自动录，录好放进素材库": "It'll be recorded when it goes live and added to your Library",
+  "去掉赞助片段": "Remove sponsor segments",
+  "去掉了{time}赞助": "{time} of sponsors removed",
+  "选清晰度和格式…": "Choose quality and format…",
+  "选清晰度和格式": "Choose quality and format",
+  "列出每一档的大小和码率": "Lists the size and bitrate of each option",
+  "先粘贴一个视频链接": "Paste a video link first",
+  "正在读取这个视频有哪几档…": "Checking what’s available for this video…",
+  "这个链接里有{n}个视频。先点下载，选好要下哪几个；清晰度用「保存成」里选的": {
+    "one": "This link has {n} video. Click download first and pick what to download. The quality comes from “Save as”",
+    "other": "This link has {n} videos. Click download first and pick which ones to download. The quality comes from “Save as”"
+  },
+  "这个链接没有别的清晰度可选，直接下载就行": "This link has no other qualities to choose from. Just download it"
 }

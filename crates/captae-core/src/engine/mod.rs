@@ -7,6 +7,7 @@
 
 pub mod aria2;
 pub mod direct;
+pub mod gallery;
 pub mod hls;
 pub mod remux;
 pub mod ytdlp;
@@ -35,6 +36,22 @@ pub struct MediaInfo {
     /// yt-dlp 的 live_status（was_live / post_live 这类直播回放，时长本来就不准，下完不拿它核对）
     #[serde(default)]
     pub live_status: Option<String>,
+    /// 网站上的视频编号
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// 上传日期，`2026-12-30`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chapters: Vec<Chapter>,
+}
+
+/// 一章：从第几秒到第几秒
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Chapter {
+    pub start: f64,
+    pub end: f64,
+    pub title: String,
 }
 
 /// 引擎运行时需要的东西。
@@ -141,6 +158,8 @@ pub struct Output {
     pub path: PathBuf,
     /// 引擎已经按请求处理好了格式，不需要再转
     pub format_done: bool,
+    /// 没有下载：保存位置里已经有同名的成品，下载引擎直接给出了它（只有 yt-dlp 会）。是不是同一条视频由调用方核对（queue.rs）
+    pub reused: bool,
 }
 
 /// 把 "12.5MiB" / "340KiB" / "1.2GB" 转成字节。

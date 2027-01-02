@@ -99,6 +99,9 @@ pub struct Status {
     pub state: &'static str,
     /// 查到的新版本
     pub latest: Option<String>,
+    /// 新版本的更新说明：latest.json 的 `notes` 原文（release-sign-updates.sh 从 apps/desktop/release-notes/<版本>.json 生成的一行 JSON），界面解析、按语言挑。
+    /// 0.4.0 及以前发的是一句「Captae x: 网址」，界面认不出就只显示版本号
+    pub notes: Option<String>,
     /// 下载进度 0–1（不知道总大小时为空）
     pub progress: Option<f64>,
     pub last_check: Option<i64>,
@@ -126,6 +129,7 @@ struct Inner {
     saved: Saved,
     state: &'static str,
     latest: Option<String>,
+    notes: Option<String>,
     progress: Option<f64>,
     blocked: Option<&'static str>,
     kind: &'static str,
@@ -287,6 +291,7 @@ impl AppUpdate {
             current: current_version(app),
             state: i.state,
             latest: i.latest.clone(),
+            notes: i.notes.clone(),
             progress: i.progress,
             last_check: i.saved.last_check,
             error: i.saved.error.clone(),
@@ -387,11 +392,13 @@ pub fn init(app: &AppHandle, data: &Path) {
     let (blocked, needs_auth) = blocked_reason(app, kind);
     let state = if saved.ready.is_some() { "ready" } else { "idle" };
     let latest = saved.ready.as_ref().map(|r| r.version.clone());
+    // 已经下好、还没装的：说明从当时的 latest.json 原文里取，重启前也看得到
+    let notes = saved.ready.as_ref().and_then(|r| r.raw.get("notes")).and_then(|n| n.as_str()).map(str::to_string);
     let me = AppUpdate {
         dir,
         data: data.to_path_buf(),
         busy: AtomicBool::new(false),
-        inner: Mutex::new(Inner { saved: saved.clone(), state, latest, progress: None, blocked, kind, updated_from, needs_auth }),
+        inner: Mutex::new(Inner { saved: saved.clone(), state, latest, notes, progress: None, blocked, kind, updated_from, needs_auth }),
     };
     me.save(&saved);
     tracing::info!("Captae 更新：安装方式 {kind}，{}", blocked.map(|b| format!("装不了（{b}）")).unwrap_or_else(|| "能自动更新".into()));
@@ -402,6 +409,8 @@ pub fn init(app: &AppHandle, data: &Path) {
 
 /// 打开 1 分钟后查一次，之后每 10 分钟看一眼离上次检查满没满 24 小时（电脑睡眠醒来也能赶上）
 async fn daily(app: AppHandle) {
+    // 正式版里下面那段不编译，first 不会再改
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
     let mut first = Duration::from_secs(60);
     // 调试版：实测时把第一次检查提前（秒）
     #[cfg(debug_assertions)]
@@ -495,6 +504,7 @@ pub async fn check(app: &AppHandle) -> Status {
             tracing::info!("Captae 更新：已经是最新的");
             let mut i = u.inner.lock().unwrap();
             i.latest = None;
+            i.notes = None;
             // 查成了：上一次检查的错误不再显示（下载、安装的错误留着）
             if i.saved.error.as_ref().is_some_and(|p| p.step == "check") {
                 i.saved.error = None;
@@ -511,6 +521,7 @@ pub async fn check(app: &AppHandle) -> Status {
             {
                 let mut i = u.inner.lock().unwrap();
                 i.latest = Some(v.clone());
+                i.notes = up.body.clone();
                 if i.saved.error.as_ref().is_some_and(|p| p.step == "check") {
                     i.saved.error = None;
                 }
@@ -546,6 +557,7 @@ fn unavailable(app: &AppHandle) -> Status {
         current: current_version(app),
         state: "idle",
         latest: None,
+        notes: None,
         progress: None,
         last_check: None,
         error: None,
@@ -584,7 +596,11 @@ pub async fn download(app: &AppHandle) -> Result<Status, String> {
             Ok(download_update(app, up).await)
         }
         Ok(None) => {
-            u.inner.lock().unwrap().latest = None;
+            {
+                let mut i = u.inner.lock().unwrap();
+                i.latest = None;
+                i.notes = None;
+            }
             u.set_state(app, "idle");
             Ok(u.status(app))
         }
@@ -607,6 +623,7 @@ async fn download_update(app: &AppHandle, up: Update) -> Status {
         i.state = "downloading";
         i.progress = Some(0.0);
         i.latest = Some(v.clone());
+        i.notes = up.body.clone();
     }
     u.emit(app);
     let mut got: u64 = 0;

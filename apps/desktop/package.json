@@ -1,7 +1,7 @@
 {
   "name": "captae-desktop-ui",
   "private": true,
-  "version": "0.4.0",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit -p .",
     "affectui": "node scripts/fetch-affectui.mjs",
     "build:mock": "vite build --mode mock --outDir dist-mock",
+    "build:web": "tsc --noEmit -p . && vite build -c vite.web.config.ts --mode web && vite build -c vite.web.config.ts --mode login",
     "build:popup": "vite build -c vite.popup.config.ts",
     "build:dmg-bg": "vite build -c vite.dmg.config.ts",
     "dev:site": "npm run build:mock && vite -c vite.site.config.ts",
@@ -29,8 +30,10 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "marked": "^18.4.5",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
-    "vite-plugin-singlefile": "^2.3.4"
+    "vite-plugin-singlefile": "^2.3.4",
+    "yaml": "^2.9.1"
   }
 }

@@ -1,0 +1,10 @@
+# Install as /etc/systemd/system/opt-captae-swapfile.swap.
+[Unit]
+Description=Swap reserve for the added Captae workload
+
+[Swap]
+What=/opt/captae/swapfile
+Priority=10
+
+[Install]
+WantedBy=swap.target

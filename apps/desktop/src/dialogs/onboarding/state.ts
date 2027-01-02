@@ -10,17 +10,28 @@ import { notify } from "@/lib/notify";
 import { getPref, setPref } from "@/lib/prefs";
 import { onEvent, useApp } from "@/lib/store";
 import { getDialog, openDialog } from "@/shell/actions";
+import { PHONES_ENABLED } from "@/lib/phones";
+import { WEB } from "@/web/env";
 
-export type ItemKey = "dl" | "convert" | "ext" | "agent";
+// D2 网页版：清单多一项「给手机配对」（phone），见下面的 ITEMS；手机 App 发布以前没有这一项（lib/phones.ts）
+export type ItemKey = "dl" | "convert" | "ext" | "agent" | "phone";
 export type Ob = { items: Partial<Record<ItemKey, boolean>>; hidden: boolean };
 
 /** 清单的四项，顺序和旧界面一样。label 是原文，显示时 t(label) */
-export const ITEMS: { k: ItemKey; label: Key }[] = [
-  { k: "dl", label: N_("下载第一个视频") },
-  { k: "convert", label: N_("转换一次格式") },
-  { k: "ext", label: N_("装好浏览器插件") },
-  { k: "agent", label: N_("连接 AI 助手") },
-];
+export const ITEMS: { k: ItemKey; label: Key }[] = WEB
+  ? // D2 网页版的清单：没有「连接 AI 助手」，换成部署好以后接着该做的两件事（插件连到这台服务器、手机扫码配对）
+    [
+      { k: "dl", label: N_("下载第一个视频") },
+      { k: "ext", label: N_("把浏览器插件连上来") },
+      ...(PHONES_ENABLED ? [{ k: "phone" as const, label: N_("给手机配对") }] : []),
+      { k: "convert", label: N_("转换一次格式") },
+    ]
+  : [
+      { k: "dl", label: N_("下载第一个视频") },
+      { k: "convert", label: N_("转换一次格式") },
+      { k: "ext", label: N_("装好浏览器插件") },
+      { k: "agent", label: N_("连接 AI 助手") },
+    ];
 
 /** 浏览器插件的连接状态（ext_cmds.rs 的 extension_status：tasks.rs 的 ExtStatus + host） */
 export type ExtStatus = { connected: boolean; lastSeen?: number | null; version?: string | null; browser?: string | null; host?: unknown };
@@ -35,6 +46,8 @@ type ObState = {
   extWait: boolean;
   /** 打开扩展程序页面没成功的原因 */
   extErr: string;
+  /** 后端给的插件文件夹在哪（extension_install_help 的返回值）；null = 还没回来 */
+  extPath: string | null;
 };
 
 /** 旧值可能缺字段（或者被手动改坏了），读出来先整理成固定形状 */
@@ -44,7 +57,7 @@ function normalize(v: unknown): Ob {
   return { items: { ...items }, hidden: !!o.hidden };
 }
 
-let st: ObState = { ob: normalize(getPref("ob", null)), finishing: false, ext: null, extWait: false, extErr: "" };
+let st: ObState = { ob: normalize(getPref("ob", null)), finishing: false, ext: null, extWait: false, extErr: "", extPath: null };
 const subs = new Set<() => void>();
 
 function set(patch: Partial<ObState>) {
@@ -93,6 +106,13 @@ export function hideChecklist() {
   });
 }
 
+/** 网页版设置里的「上手清单 › 重新查看」（网页版没有上手引导，桌面端那个入口藏了）：把关掉的清单放回侧栏。
+ *  几项都做完了的，清掉打的勾从头来（不然放回来也是空的：做完的清单不显示） */
+export function showChecklist() {
+  const all = doneCount(st.ob) === ITEMS.length;
+  setOb({ items: all ? {} : st.ob.items, hidden: false });
+}
+
 /** 设置里的「重新查看上手引导」：清掉「看过了」和清单的「关掉了」，打开引导（会顺手关掉设置） */
 export function restartOnboarding() {
   setPref("onboarded", false);
@@ -130,7 +150,7 @@ function stopWait() {
 /** 「安装插件」：插件还没上架商店，打开浏览器的扩展程序页面并在访达里显示插件文件夹，用户照着「加载已解压的扩展程序」装；
  *  之后每 2 秒看一次连上没有，最多等 10 分钟（和旧界面一样）。关掉引导以后也接着等，连上时提示一下 */
 export function installExtension(browser: string) {
-  set({ extErr: "", extWait: true });
+  set({ extErr: "", extWait: true, extPath: null });
   if (!waitTimer) {
     waitStart = Date.now();
     waitTimer = window.setInterval(async () => {
@@ -141,10 +161,12 @@ export function installExtension(browser: string) {
       } else if (Date.now() - waitStart > 10 * 60_000) stopWait();
     }, 2000);
   }
-  invoke("extension_install_help", { browser }).catch((e) => {
-    stopWait();
-    set({ extErr: errText(e) });
-  });
+  invoke<string>("extension_install_help", { browser })
+    .then((p) => set({ extPath: p || "" }))
+    .catch((e) => {
+      stopWait();
+      set({ extErr: errText(e) });
+    });
 }
 
 /* ---------------- 自动打勾 ---------------- */
@@ -166,6 +188,16 @@ export function useAutoTick() {
   useEffect(() => {
     if (clients?.some((c) => c.connected || c.lastSeen)) markDone("agent");
   }, [clients]);
+  // D2 网页版：手机配上了（设置 › 手机里出的二维码被扫了）就打勾
+  useEffect(() => {
+    if (!WEB || !PHONES_ENABLED) return;
+    const look = () =>
+      invoke<{ devices: unknown[] }>("phone_status")
+        .then((r) => r.devices.length > 0 && markDone("phone"))
+        .catch(() => undefined);
+    look();
+    return onEvent("remote", look);
+  }, []);
   // 插件：没打勾之前 15 秒看一次（窗口在后台时不看）
   useEffect(() => {
     if (extDone) return;

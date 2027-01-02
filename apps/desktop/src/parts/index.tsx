@@ -10,6 +10,7 @@ import { fileSrc } from "@/lib/bridge";
 import { clock, since } from "@/lib/format";
 import bilibili from "@/assets/img/bilibili.svg";
 import instagram from "@/assets/img/instagram.svg";
+import threads from "@/assets/img/threads.svg";
 import tiktok from "@/assets/img/tiktok.svg";
 import x from "@/assets/img/x.svg";
 import youtube from "@/assets/img/youtube.svg";
@@ -54,6 +55,7 @@ const SITE: [RegExp, string][] = [
   // plat 是「x」；网址里是 x.com 前面跟着 / 或 .（不能误认 box.com 之类）
   [/^x$|(^|[/.])x\.com|twitter/, x],
   [/instagram/, instagram],
+  [/threads/, threads],
 ];
 
 /** 按 plat（youtube、bilibili……）或网址找站点图标，找不到返回空 */
@@ -63,9 +65,12 @@ export function siteIconOf(key?: string | null): string | undefined {
   return SITE.find(([re]) => re.test(k))?.[1];
 }
 
+/** 近黑的标（X、抖音、Threads）：深色里反成白的（theme.css 的 img[data-mono]） */
+const mono = (src: string) => src === x || src === tiktok || src === threads || undefined;
+
 export function SiteIcon({ site, size = 13 }: { site?: string | null; size?: number }) {
   const src = siteIconOf(site);
-  if (src) return <img className="cp-site-ico" src={src} alt="" width={size} height={size} />;
+  if (src) return <img className="cp-site-ico" data-mono={mono(src)} src={src} alt="" width={size} height={size} />;
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden style={{ flex: "none" }}>
       <circle cx="12" cy="12" r="9" />
@@ -84,7 +89,7 @@ export function Thumb({ src, dur, site, className = "cp-thumb" }: { src?: string
     return (
       <div className={`${className} is-empty`}>
         {ico ? (
-          <img src={ico} alt="" />
+          <img data-mono={mono(ico)} src={ico} alt="" />
         ) : (
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
             <rect x="3" y="5" width="18" height="14" rx="3" />
@@ -153,7 +158,7 @@ export function ProgressBar({ p, tone, indeterminate, tick = 300, label }: { p: 
 export function MiniRing({ p, busy }: { p: number; busy?: boolean }) {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden style={{ transform: "rotate(-90deg)", flex: "none" }}>
-      <circle cx="8" cy="8" r="6" fill="none" stroke="rgba(0,0,0,.12)" strokeWidth="2" />
+      <circle cx="8" cy="8" r="6" fill="none" stroke="var(--ring-track)" strokeWidth="2" />
       {!busy && <circle cx="8" cy="8" r="6" fill="none" stroke="var(--accent)" strokeWidth="2" pathLength={100} strokeDasharray={`${Math.max(0, Math.min(1, p)) * 100} 100`} strokeLinecap="round" />}
       {busy && <circle className="cp-pulse" cx="8" cy="8" r="2.5" fill="var(--ink-3)" />}
     </svg>
@@ -186,7 +191,7 @@ export function Countdown({ until, children }: { until: number; children: (left:
   return (
     <div className="cp-countdown" style={{ ["--countdown" as string]: `${total}s` }}>
       <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
-        <circle cx="8" cy="8" r="6" fill="none" stroke="rgba(0,0,0,.12)" strokeWidth="2" />
+        <circle cx="8" cy="8" r="6" fill="none" stroke="var(--ring-track)" strokeWidth="2" />
         <circle className="run" cx="8" cy="8" r="6" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" pathLength={100} style={steps} />
       </svg>
       <span>{children(left)}</span>

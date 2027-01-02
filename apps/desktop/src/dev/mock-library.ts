@@ -9,16 +9,21 @@
 //   &whisper   语音转文字已经装好（默认没装，字幕面板会引导安装）
 //   &fail      转换、字幕、剪辑、拼接都会失败（看出错的样子）
 //   &ltask     打开时已经有一个转换在跑（124 号 Sintel，停在 37%，截图用）
+//   &trashfail 多选移到废纸篓时，编号是单数的移不进去（看「有 N 项没移到废纸篓」的样子，issue #21）
 //   ?mock=empty 素材库是空的
 // 想一打开就选中某一条，用真实的跳转地址：#/library?asset=124
-import type { Asset, SubInfo, Track } from "@/pages/library/model";
+import type { Asset, Second, SubInfo, Track } from "@/pages/library/model";
 import type { MockCtx, MockHandler } from "./mock";
+import { LONG, LONG_EN, LONG_ZH } from "./mock-long";
 import { catFilter, decorate } from "./mock-categories";
 
 const qs = new URLSearchParams(location.search);
 const EMPTY = qs.get("mock") === "empty";
 const WHISPER = qs.has("whisper");
 const FAIL = qs.has("fail");
+const TRASH_FAIL = qs.has("trashfail");
+/** &gone：自动生成的素材里每三条有两条的文件不在了（看批量清掉失效素材） */
+const GONE = qs.has("gone");
 const T0 = Date.now();
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -488,7 +493,24 @@ function lib(ctx: MockCtx): Map<number, Asset> {
     if (!EMPTY) {
       const hand = handmade(ctx.img);
       const low = Math.min(...hand.map((s) => s.id));
-      for (const s of [...hand, ...generated(ctx.img, low - 1)]) db.set(s.id, make(s));
+      for (const s of [...hand, ...generated(ctx.img, low - 1)]) db.set(s.id, make(GONE && s.id < low && s.id % 3 ? { ...s, exists: false } : s));
+      // &bili=parts：前三条换成同一套分 P 的三集，看卡片上分不分得出
+      if (new URLSearchParams(location.search).get("bili") === "parts") {
+        const names = ["p01 第一单元 01 认识界面", "p02 第一单元 02 认识时间轴", "p03 第一单元 03 剪第一刀"];
+        [128, 127, 126].forEach((id, i) => {
+          const a = db?.get(id);
+          if (!a) return;
+          a.title = `【零基础学剪辑】三十天学会视频剪辑 从入门到独立做完一条片子 全套课程完整版 2026 新版 ${names[i]}`;
+          a.url = `https://www.bilibili.com/video/BV1qJ411m7Sg?p=${i + 1}`;
+        });
+      }
+      // &long：长标题（看网格卡片、详情会不会被挤坏）：前两条换成一条很长的中文标题、一条很长的英文文件名
+      if (LONG) {
+        const a = db.get(128);
+        const b = db.get(127);
+        if (a) a.title = LONG_ZH;
+        if (b) b.title = LONG_EN;
+      }
     }
   }
   // 下载页里刚下完的任务（演示后端给它们分了新的 assetId）也放进来
@@ -632,10 +654,15 @@ function peaks(id: number, n: number, speech: boolean): number[] {
 
 const YT_TRACKS: Track[] = [
   { code: "en", name: "English", auto: false },
-  { code: "zh-Hans", name: "中文（简体）", auto: false },
+  { code: "zh-CN", name: "中文（简体）", auto: false },
   { code: "en-orig", name: "English（自动生成）", auto: true },
 ];
 const BILI_TRACKS: Track[] = [{ code: "ai-zh", name: "中文（自动生成）", auto: true }];
+/** 「译文从哪来」：YouTube 那条有中文人工字幕，也能用 YouTube 自动翻译（后端按界面语言挑，演示里固定给中文的） */
+const YT_SECOND: Second[] = [
+  { code: "zh-CN", name: "中文（简体）", kind: "track" },
+  { code: "zh-Hans", name: "zh-Hans", kind: "yt" },
+];
 
 const CUES: [string, string][] = [
   ["0:00", "（风声）"],
@@ -658,7 +685,75 @@ function startDemoTask(ctx: MockCtx) {
 
 /* ---------------- 命令 ---------------- */
 
+/* ---------------- 逐句字幕（第 2 批「搜台词」的演示数据，句子是演示用的） ---------------- */
+
+/** 素材 id → 逐句字幕 [开始秒, 结束秒, 文字] */
+const LINES: Record<number, [number, number, string][]> = {
+  128: [
+    [12, 16, "清晨的草地上，露水还没有干。"],
+    [83, 88, "大兔子从树洞里钻出来，伸了一个很长的懒腰。"],
+    [131, 136, "一只蝴蝶落在他的鼻尖上，他屏住呼吸不敢动。"],
+    [185, 190, "三只捣蛋鬼躲在石头后面，拿松果瞄准了蝴蝶。"],
+    [305, 310, "兔子看着被打落的蝴蝶，终于生气了。"],
+    [402, 407, "他削好一根树枝，做成了一把弓。"],
+    [512, 517, "陷阱一个接一个，捣蛋鬼们被吊在了树上。"],
+    [601, 606, "最后，兔子又躺回草地上，蝴蝶飞了回来。"],
+  ],
+  117: [
+    [8, 12, "一只兔子，三个捣蛋鬼，和一只蝴蝶。"],
+    [24, 28, "这个夏天，兔子决定不再忍了。"],
+  ],
+  124: [
+    [40, 45, "我在找一条龙，小小的，翅膀上有一道伤。"],
+    [212, 217, "她背着刀穿过雪山，一路打听那条龙的下落。"],
+    [488, 493, "老人说，龙往北边的山谷飞去了。"],
+    [760, 766, "洞穴深处传来熟悉的叫声。"],
+  ],
+  122: [
+    [55, 60, "阿姆斯特丹的老教堂，现在是我们的实验室。"],
+    [301, 306, "如果机器人赢了，这座城市就没有明天。"],
+    [655, 660, "我们只有一次机会，把那段记忆找回来。"],
+  ],
+  113: [
+    [95, 101, "开放电影的素材全都公开，谁都可以拿去重新剪。"],
+    [420, 426, "兔子那一部是 Blender 基金会的第二部开放电影。"],
+  ],
+};
+
+/** 搜台词（真后端：library.rs 的 search_cues，FTS5 trigram，少于 3 个字退回 LIKE）：按素材分组，每组按时间排 */
+function searchCues(ctx: MockCtx, q: string, limitPer = 3) {
+  const text = q.trim().toLowerCase();
+  if (!text) return { total: 0, assets: 0, groups: [] };
+  const groups: { asset: Asset; lines: { start: number; end: number; text: string }[]; more: number }[] = [];
+  let total = 0;
+  for (const [id, L] of Object.entries(LINES)) {
+    const a = lib(ctx).get(Number(id));
+    if (!a) continue;
+    const hit = L.filter(([, , x]) => x.toLowerCase().includes(text)).map(([start, end, x]) => ({ start, end, text: x }));
+    if (!hit.length) continue;
+    total += hit.length;
+    groups.push({ asset: copy(a), lines: hit.slice(0, limitPer), more: Math.max(0, hit.length - limitPer) });
+  }
+  groups.sort((x, y) => y.asset.created_at - x.asset.created_at);
+  return { total, assets: groups.length, groups };
+}
+
 export const libraryHandlers: Record<string, MockHandler> = {
+  library_cues_search: ({ q, per }, ctx) => searchCues(ctx, String(q ?? ""), Number(per ?? 3)),
+  library_cues: ({ id }) => ({ lang: "zh", langs: LINES[Number(id)] ? ["zh"] : [], cues: (LINES[Number(id)] ?? []).map(([start, end, text]) => ({ start, end, text })) }),
+  task_cut_lines: async ({ lines }, ctx) => {
+    // 剪出这一句 / 几句拼成一段：演示里只走一遍进度
+    const id = ++taskSeq;
+    const n = (lines as unknown[]).length;
+    const title = n > 1 ? `拼成一段 · ${n} 句` : "剪出这一句";
+    for (const pct of [20, 60, 100]) {
+      const tk = { id, kind: "trim", title, pct, st: pct < 100 ? "run" : "ok" } as const;
+      ctx.state.tasks.set(id, tk as never);
+      ctx.emit({ type: "task", task: tk as never });
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return { id, assetId: 128 };
+  },
   // 取消后台任务（task_cmds.rs task_cancel）：跑着的下一步停下；停住的演示任务（&ltask、&still 时的试运行）直接算取消。已经结束的回 false
   task_cancel: ({ id }, ctx) => {
     if (live.has(id)) {
@@ -683,6 +778,7 @@ export const libraryHandlers: Record<string, MockHandler> = {
     if (q.days) L = L.filter((a) => a.created_at >= Date.now() - Number(q.days) * DAY);
     for (const t of (q.tags ?? []) as string[]) L = L.filter((a) => decorate(copy0(a)).tags.includes(t));
     if (q.cat != null) L = L.filter((a) => catFilter(a.id, Number(q.cat)));
+    if (q.missing) L = L.filter((a) => !a.exists);
     const text = String(q.q ?? "").trim();
     if (text) L = L.filter((a) => matches(decorate(copy0(a)), text));
     L = L.sort((a, b) => b.created_at - a.created_at);
@@ -713,12 +809,51 @@ export const libraryHandlers: Record<string, MockHandler> = {
     gone.add(Number(id));
     ctx.emit({ type: "library" });
   },
+  // 批量清掉失效的（ops/library.rs 的 remove_missing）：文件还在的留着，回 {done, back, failed}
+  library_remove_missing: async ({ ids }, ctx) => {
+    const done: number[] = [];
+    const back: number[] = [];
+    await sleep(ctx.still ? 0 : 200);
+    for (const raw of (ids as number[]) ?? []) {
+      const id = Number(raw);
+      if (lib(ctx).get(id)?.exists) {
+        back.push(id);
+        continue;
+      }
+      if (lib(ctx).delete(id)) gone.add(id);
+      done.push(id);
+    }
+    if (done.length) ctx.emit({ type: "library" });
+    return { done, back, failed: [] };
+  },
   library_trash: async ({ id }, ctx) => {
     need(ctx, id);
     await sleep(ctx.still ? 0 : 200);
     lib(ctx).delete(Number(id));
     gone.add(Number(id));
     ctx.emit({ type: "library" });
+  },
+  // 多选以后一起移到废纸篓（library_cmds.rs 的 library_trash_many）：回 {done, failed}，只发一个 library 事件
+  library_trash_many: async ({ ids }, ctx) => {
+    const done: number[] = [];
+    const failed: { id: number; err: string }[] = [];
+    await sleep(ctx.still ? 0 : 400);
+    for (const raw of (ids as number[]) ?? []) {
+      const id = Number(raw);
+      if (!lib(ctx).has(id)) {
+        done.push(id);
+        continue;
+      }
+      if (TRASH_FAIL && id % 2) {
+        failed.push({ id, err: "没能移到废纸篓：没有权限（演示）" });
+        continue;
+      }
+      lib(ctx).delete(id);
+      gone.add(id);
+      done.push(id);
+    }
+    if (done.length) ctx.emit({ type: "library" });
+    return { done, failed };
   },
   library_share: async ({ id }, ctx) => {
     const a = needFile(ctx, id);
@@ -742,7 +877,8 @@ export const libraryHandlers: Record<string, MockHandler> = {
     const a = need(ctx, id);
     await sleep(ctx.still ? 0 : 650);
     const tracks = a.src === "YouTube" ? YT_TRACKS : a.src === "哔哩哔哩" ? BILI_TRACKS : [];
-    return { tracks, err: null, hasAudio: a.exists && (a.type === "video" || a.type === "audio") && !silent.has(a.id), whisper: WHISPER, canBurn: true };
+    const second = a.src === "YouTube" ? YT_SECOND.slice(qs.has("noytsub") ? 1 : 0) : [];
+    return { tracks, err: null, hasAudio: a.exists && (a.type === "video" || a.type === "audio") && !silent.has(a.id), whisper: WHISPER, canBurn: true, second };
   },
   pick_audio_file: async () => {
     await sleep(300);
@@ -770,17 +906,21 @@ export const libraryHandlers: Record<string, MockHandler> = {
     });
     return { path, assetId: nid };
   },
-  task_subtitle: async ({ id, opts = {}, burn }, ctx) => {
+  task_subtitle: async ({ id, opts = {}, burn, embed }, ctx) => {
     const a = needFile(ctx, id);
     const fmt = String(opts.format ?? "srt").toLowerCase();
     const lang = opts.language || (opts.source === "whisper" ? "zh" : "en");
-    await runTask(ctx, "subtitle", `${a.title} 的字幕`, a.id, burn ? 5200 : opts.source === "whisper" ? 4200 : 1800, "没能下载字幕：HTTP Error 429");
+    // embed：track（字幕轨，很快）/ burn（烧进画面，慢）/ none；老的调用只给 burn
+    const how = embed === "track" || embed === "burn" ? embed : burn ? "burn" : null;
+    await runTask(ctx, "subtitle", `${a.title} 的字幕`, a.id, how === "burn" ? 5200 : how === "track" ? 2400 : opts.source === "whisper" ? 4200 : 1800, "没能下载字幕：HTTP Error 429");
     const path = a.path.replace(/\.[^./]+$/, "") + `.${lang}.${fmt}`;
     const r: Record<string, unknown> = { path, source: opts.source === "whisper" ? "whisper" : "platform", language: lang, cues: 182, preview: CUES };
-    if (burn) {
-      const bpath = a.path.replace(/\.[^./]+$/, "") + " (字幕).mp4";
+    if (how) {
+      const ext = how === "track" ? (a.path.split(".").pop() ?? "mp4").toLowerCase() : "mp4";
+      const bpath = a.path.replace(/\.[^./]+$/, "") + (how === "track" ? " (字幕轨)." : " (字幕).") + ext;
       r.burned = bpath;
-      r.burnedId = addChild(ctx, a, { path: bpath, fmt: "MP4", type: "video" });
+      r.burnedId = addChild(ctx, a, { path: bpath, fmt: ext.toUpperCase(), type: "video" });
+      r.embed = how;
     }
     return r;
   },

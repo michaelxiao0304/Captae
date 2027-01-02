@@ -17,6 +17,24 @@
 .lib-grid {
   outline: none;
 }
+/* 框选的框（library/marquee.ts）：位置、大小由脚本直接写，跟手不过渡。在卡片上面、顶栏下面 */
+.lib-marquee {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+  pointer-events: none;
+}
+.lib-marquee[hidden] {
+  display: none;
+}
+.lib-col[data-marquee] {
+  user-select: none;
+  -webkit-user-select: none;
+}
 .lib-more {
   display: flex;
   align-items: center;
@@ -29,21 +47,40 @@
   color: var(--ink-3);
 }
 
-/* 顶栏：标题、数量、分段控件不缩；右边一组可以缩，先缩搜索框（最窄 110px） */
-.cp-lib .cp-topbar h1,
-.cp-lib .cp-topbar .sub,
-.cp-lib .cp-topbar .mid {
-  flex: none;
-  white-space: nowrap;
-}
-.cp-lib .cp-topbar .end {
-  flex: 1 1 auto;
+/* 顶栏放不下时谁让位（2026-12-05，别的语言里分段控件、标题都比中文宽，原来右边一组会压到分段控件上、「筛选」的字被挤没）：
+   通用的做法在 theme.css 的 .cp-topbar[data-fit]（数量整句放得下才显示，还放不下右边一组换到第二行）。
+   素材库自己的：搜索框先从 250px 缩到最窄 110px，再轮到数量；换成两行以后搜索框铺满第二行。 */
+/* 放大后的预览顶上那一条（.cp-topbar.ws-top，player.css）也在 .cp-lib 里、不走 data-fit：原来这里给素材库顶栏写的几条它也吃到，照原样留给它
+   （窄的时候藏起站点和格式那一句；侧栏收起时顶栏左边还要给红绿灯让出 116px，所以早一点藏） */
+.cp-lib .cp-topbar.ws-top .end {
   min-width: 0;
   justify-content: flex-end;
 }
-.lib-search {
-  flex: 0 1 250px;
-  min-width: 110px;
+@container libcol (max-width: 780px) {
+  .cp-window[data-side="off"] .cp-lib .cp-topbar.ws-top .sub {
+    display: none;
+  }
+}
+@container libcol (max-width: 660px) {
+  .cp-lib .cp-topbar.ws-top .sub {
+    display: none;
+  }
+}
+/* 搜索框：最窄 110px，有空长到 250px。宽度写成定值再让它长（不是 250px 往回缩）：
+   这样上面算「右边一组最窄多少」时它按 110px 算，不是按输入框自己的默认宽度 */
+.cp-lib .cp-topbar .end > .lib-search {
+  flex: 1 0 auto;
+  width: 110px;
+  max-width: 250px;
+}
+.cp-lib .cp-topbar[data-rows="2"] .end > .lib-search {
+  max-width: none;
+}
+/* 搜索框被挤到最窄时让输入框自己缩：组件给带图标的输入框留了至少 6em，110px 的框里放不下它再加清除键，
+   清除键会被挤到框外、压在「筛选」上（2026-12-03 在 1180 宽、右栏开着的真窗口里看到的） */
+.cp-lib .lib-search .ui-tf__box .ui-tf__input {
+  flex: 1 1 0;
+  min-width: 0;
 }
 .lib-filter {
   flex: none;
@@ -65,26 +102,14 @@
 }
 .lib-multi[aria-pressed="true"] {
   background: var(--ink);
-  color: #fff;
+  color: var(--on-ink);
 }
 @media (hover: hover) and (pointer: fine) {
   .lib-multi[aria-pressed="true"]:hover {
-    background: #2c2c2e;
-    color: #fff;
+    background: var(--ink-hover);
+    color: var(--on-ink);
   }
 }
-/* 再窄：藏起数量（侧栏收起时顶栏左边还要给红绿灯让出 116px，所以早一点藏） */
-@container libcol (max-width: 780px) {
-  .cp-window[data-side="off"] .cp-lib .cp-topbar .sub {
-    display: none;
-  }
-}
-@container libcol (max-width: 660px) {
-  .cp-lib .cp-topbar .sub {
-    display: none;
-  }
-}
-
 /* ---------------- 卡片 ---------------- */
 .lib-tile {
   user-select: none;
@@ -195,7 +220,7 @@
   }
 }
 .lib-tile[data-picked] {
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.16), 0 8px 24px -12px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 0 0 1px rgba(var(--k), 0.16), 0 8px 24px -12px rgba(0, 0, 0, 0.18);
 }
 /* 键盘选上的（空格、⌘A、Shift+方向键）：勾和底色直接到位，不做动画（配方 1.10：键盘触发的动作不动画） */
 .lib-grid[data-kbd] .lib-pick[data-on],
@@ -271,7 +296,7 @@
   --ui-skl-delay: 300ms;
 }
 .lib-skel .ui-skl {
-  --ui-skl-fill: #ececec;
+  --ui-skl-fill: var(--skel);
   --ui-skl-ease: linear;
   --ui-skl-speed: 1.8s;
 }
@@ -324,7 +349,7 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .lib-play:hover {
-    background: rgba(255, 255, 255, 0.9);
+    background: rgba(var(--g), 0.9);
   }
 }
 .lib-play:focus-visible {
@@ -375,6 +400,10 @@
 .lib-missing .grow small {
   font-weight: 400;
   overflow-wrap: anywhere;
+}
+.lib-missing .cp-link {
+  margin-top: 4px;
+  text-align: left;
 }
 
 /* ---------------- 详情：信息 ---------------- */
@@ -463,7 +492,7 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .lib-tag .x:hover {
-    background: rgba(0, 0, 0, 0.08);
+    background: rgba(var(--k), 0.08);
     color: var(--ink);
   }
 }
@@ -521,8 +550,13 @@
 }
 .lib-run .note {
   margin-right: auto;
+  /* 说明长了自己折行，不去挤右边的按钮（别的语言里按钮被挤成「書…」） */
+  min-width: 0;
   font-size: 12px;
   color: var(--ink-3);
+}
+.lib-run > .ui-button {
+  flex: none;
 }
 .lib-err {
   color: var(--err);
@@ -550,7 +584,7 @@
   width: 44px;
   height: 3px;
   border-radius: 99px;
-  background: rgba(0, 0, 0, 0.1);
+  background: rgba(var(--k), 0.1);
   overflow: hidden;
   opacity: 0;
 }
@@ -640,6 +674,17 @@
   gap: 12px;
   padding: 2px 0;
 }
+/* 「翻译成中文」还不能开：开关和名字照常变淡，下面说缺什么、「去设置」那一句不淡（原来一起淡到一半，看不清） */
+.lib-needai.ui-sw[data-disabled] .ui-sw__row {
+  opacity: 1;
+}
+.lib-needai .ui-sw__control,
+.lib-needai .ui-sw__label {
+  opacity: 0.5;
+}
+.lib-needai .cp-link {
+  cursor: pointer;
+}
 .lib-steps {
   padding: 2px 2px 0;
 }
@@ -666,6 +711,10 @@
 /* 字幕的前几句：和下载记录同一个样式 */
 .lib-srt {
   max-height: 180px;
+}
+/* 双语字幕的预览：一句两行（译文、原文）照原样换行 */
+.lib-srt span {
+  white-space: pre-line;
 }
 .lib-srt .more {
   margin: 6px 0 0;
@@ -892,11 +941,23 @@
   position: relative;
   display: inline-flex;
 }
-@container libcol (max-width: 600px) {
-  .lib-batch .ui-button__icon,
-  .lib-batch .n {
-    display: none;
-  }
+/* 放不下时谁让位（docs/design/README.md 第 7 节「放不下时谁让位」，按内容量，见 Batch.tsx 的 fit）：
+ * 按钮上的字不截，所以每一样都不缩；先去掉按钮上的小图标（data-noicon），还放不下就折成两行、居中（data-wrap），
+ * 折行时分隔线不要（它可能落在行首行尾）。原来是一律在网格那一栏窄到 600px 时藏图标和「已选几项」：
+ * 中文刚好放得下，德文、法文在 1280 宽的窗口里就已经截成「In M…」「Zu…」 */
+.lib-batch > * {
+  flex-shrink: 0;
+}
+.lib-batch[data-noicon] .ui-button__icon {
+  display: none;
+}
+.lib-batch[data-wrap] {
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 2px;
+}
+.lib-batch[data-wrap] .sep {
+  display: none;
 }
 
 /* 给几项加标签的小弹层 */
@@ -919,7 +980,7 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .lib-chip:hover {
-    background: #e9e9e9;
+    background: var(--chip-hover);
     color: var(--ink);
   }
 }
@@ -929,7 +990,7 @@
 @media (prefers-reduced-motion: reduce) {
   .lib-chip:active {
     transform: none;
-    background: #e4e4e4;
+    background: var(--chip-press);
   }
 }
 .lib-chip:focus-visible {
@@ -956,7 +1017,7 @@
   padding: 4px 4px 4px 8px;
   border-radius: 8px;
   background: var(--card);
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 0 0 0.5px rgba(var(--k), 0.06);
   font-size: 13px;
 }
 .lib-cat .k {
@@ -968,7 +1029,7 @@
   height: 27px;
   border-radius: 4px;
   overflow: hidden;
-  background: #e6e6e6;
+  background: var(--fill);
 }
 .lib-cat .th img {
   width: 100%;
@@ -996,4 +1057,192 @@
   font: 12px/1.5 var(--mono);
   color: var(--ink-3);
   overflow-wrap: anywhere;
+}
+
+/* ---------------- 搜索时「字幕里说到的」（CueHits.tsx，第 2 批） ----------------
+ * 网格上面一组一组的白卡（和网格卡片同一层：不透明、--sh-card），每组左边封面、右边标题和最多 3 句。
+ * 搜到的字只加粗、不另上颜色（只有一个强调色）。行的悬停即时（列表行）；勾选框、剪刀悬停、键盘聚焦、勾上时才出现（120ms ease） */
+.lib-cues {
+  margin: 2px 0 18px;
+}
+.lib-cues-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  margin: 0 2px 8px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.lib-cues-head b {
+  margin-left: 6px;
+  font-weight: 560;
+  color: var(--ink-2);
+}
+.lib-cues-head .end {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+.lib-cue-group {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 14px;
+  padding: 10px 10px 8px;
+  margin-bottom: 8px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--sh-card);
+}
+.lib-cue-thumb {
+  position: relative;
+  align-self: start;
+  width: 128px;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--well);
+}
+.lib-cue-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lib-cue-thumb .lib-wave {
+  height: 100%;
+}
+.lib-cue-body {
+  min-width: 0;
+}
+.lib-cue-body ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.lib-cue-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.lib-cue-title b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 560;
+  color: var(--ink);
+}
+.lib-cue-title span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.lib-cue-line {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  margin: 0 -4px;
+  padding: 0 4px;
+  border-radius: 8px;
+}
+.lib-cue-line[data-on] {
+  background: var(--hover);
+}
+@media (hover: hover) and (pointer: fine) {
+  .lib-cue-line:hover {
+    background: var(--hover);
+  }
+}
+.lib-cue-line .go {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: default;
+}
+.lib-cue-line .at {
+  flex: none;
+  width: 40px;
+  font-size: 12px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  align-self: center;
+}
+.lib-cue-line .tx {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--ink-2);
+  align-self: center;
+}
+.lib-cue-line mark {
+  background: none;
+  color: var(--ink);
+  font-weight: 600;
+}
+/* 勾选框一直在（设计稿 b2-1，看得出能勾）；剪刀平时不占眼睛：有鼠标时悬停、键盘聚焦才出现（课 Practical Animation Tips：悬停效果只给有鼠标的设备），
+ * 触屏上没有悬停，一直显示 */
+.lib-cue-line > :last-child {
+  opacity: 0;
+  transition: opacity var(--t-hover) ease;
+}
+.lib-cue-line:focus-within > :last-child {
+  opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .lib-cue-line:hover > :last-child {
+    opacity: 1;
+  }
+}
+@media (hover: none) {
+  .lib-cue-line > :last-child {
+    opacity: 1;
+  }
+}
+.lib-cue-more {
+  margin: 2px 0 0 26px;
+  font-size: 12px;
+}
+.lib-cue-all {
+  margin: 0 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lib-cue-line > :last-child {
+    transition: none;
+  }
+}
+
+/* 字幕面板：跟着开关出现的选项（字幕里写、译文从哪来、怎么放、样子）：标题在左、控件占满右边。
+   控件按自己的内容宽度排，并排放不下（德文、法文的字长）就整个换到标题下面一行、占满宽（docs/design/README.md「放不下时谁让位」：两样并排放不下就上下排） */
+.lib-subopt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: -2px 0 2px;
+  padding-left: 2px;
+}
+.lib-subopt .lib-flabel {
+  flex: none;
+  margin: 0;
+}
+.lib-subopt > :last-child {
+  flex: 1 1 max-content;
+  min-width: 0;
 }

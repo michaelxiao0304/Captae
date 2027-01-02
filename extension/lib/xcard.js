@@ -1,46 +1,137 @@
-/* X 帖子做成图片：
- * - 数据：X 给网页嵌入帖子用的公开接口（cdn.syndication.twimg.com/tweet-result，不用登录），后台去取（background.js 的 x-post），
- *   这里的 normalize 把它理成卡片要的样子。X 网页本身 2026 年改版后没有稳定的标记可抓，所以不从网页上读。
+/* 帖子做成图片（X；Threads、Instagram 的数据由站点模块的 card 读，画法一样）：
+ * - 数据：从用户正在看的网页上那条帖子的 DOM 读（readCard），新版、旧版（data-testid）两套标记都认。原来取的是 X 给网页嵌入帖子用的公开接口
+ *   （cdn.syndication.twimg.com/tweet-result），2026-12 起没带签名的请求一律回 403，不用了。
  * - 出图：卡片是一段带内联样式的 HTML，放进 SVG 的 <foreignObject> 当图片画到 canvas 上，按 3 倍画（600 宽的卡片出 1800 宽的 PNG）。
  *   图片（头像、配图）先由后台取成 data URL 塞进去：SVG 当图片用时不会去网上取东西，canvas 也就不会被「污染」、能导出。
  *   字体用系统字体（苹方、SF、系统 emoji），系统字体在 SVG 图片里能用，不用打包。
  * - 译文：X 网页上 Grok 翻译的正文（content.js 从网页上读），卡片里可以只写原文、只写译文或者两个都写（opts.text）。
  * 图标来自 Hugeicons Free（MIT），路径数据原样。 */
 
-/** 接口要的 token（和 X 自己的嵌入脚本算法一样） */
-export const synToken = id => ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
+import { ARTICLE_BODY, note, quoteOf, sized } from './sites/x.js';
+import { EMOJI, looksCut, moreButton, own, plainText, postText, quotedPost, readArticle, snowflake } from './article.js';
 
-const unesc = s => String(s || '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+/* ---------------- 从网页上读 ---------------- */
 
-/** 正文 → 片段：普通文字和蓝色的（@某人、#话题、链接）。t.co 短链换成显示用的地址，配图的链接去掉。
- *  X 给的位置按 Unicode 码点算（emoji 算一个），所以先拆成码点数组再切 */
-function segments(j) {
-  const cps = Array.from(j.text || '');
-  const [from, to] = j.display_text_range || [0, cps.length];
-  const e = j.entities || {};
-  const marks = [
-    ...(e.urls || []).map(u => ({ i: u.indices, s: u.display_url || u.expanded_url || u.url, link: true })),
-    ...(e.user_mentions || []).map(u => ({ i: u.indices, link: true })),
-    ...(e.hashtags || []).map(u => ({ i: u.indices, link: true })),
-    ...(e.symbols || []).map(u => ({ i: u.indices, link: true })),
-    ...(e.media || []).map(u => ({ i: u.indices, s: '' })),
-  ].filter(m => Array.isArray(m.i)).sort((a, b) => a.i[0] - b.i[0]);
+/** 正文元素 → 片段：普通文字和蓝色的（@某人、#话题、链接），链接用网页上显示的字。quoted：引用的帖子 */
+function segments(el, quoted) {
   const out = [];
-  const push = (s, link) => { if (!s) return; const last = out[out.length - 1]; if (last && !!last.link === !!link) last.s += s; else out.push({ s, link: !!link }); };
-  let at = from;
-  for (const m of marks) {
-    const [a, b] = m.i;
-    // 和前一个重叠的、在显示范围以外的（结尾的配图链接）跳过
-    if (a < at || a >= to) continue;
-    push(unesc(cps.slice(at, a).join('')));
-    push(m.s !== undefined ? m.s : unesc(cps.slice(a, b).join('')), m.link);
-    at = Math.min(b, to);
-  }
-  push(unesc(cps.slice(at, to).join('')));
-  // 结尾的空白（去掉配图链接以后留下的）
-  const last = out[out.length - 1];
-  if (last) last.s = last.s.replace(/\s+$/, '');
+  const push = (s, link) => { if (!s) return; const last = out[out.length - 1]; if (last && last.link === link) last.s += s; else out.push({ s, link }); };
+  // 旧版网页的链接里藏着不显示的「https://」（字号 0）
+  const hidden = e => { try { return parseFloat(getComputedStyle(e).fontSize) === 0; } catch { return false; } };
+  // 新版网页引用框里的 @某人、#话题、链接不是 <a>，是多套了一层的 <span>
+  const entity = e => quoted && e.tagName === 'SPAN' && e.parentElement?.tagName === 'SPAN' && !e.children.length && /^([@#$]\S+|\S+\.\S+)$/.test(e.textContent);
+  const walk = (n, link) => {
+    for (const c of n.childNodes) {
+      if (c.nodeType === 3) push(c.nodeValue, link);
+      else if (c.nodeType !== 1 || c.tagName === 'BUTTON') continue;
+      else if (c.tagName === 'IMG') push(EMOJI.test(c.getAttribute('src') || '') ? c.getAttribute('alt') || '' : '', link);
+      else if (c.tagName === 'BR') push('\n', link);
+      else if (!hidden(c)) walk(c, link || c.tagName === 'A' || entity(c));
+    }
+  };
+  walk(el, false);
+  if (out.length) { out[0].s = out[0].s.replace(/^\s+/, ''); out[out.length - 1].s = out[out.length - 1].s.replace(/\s+$/, ''); }
   return out.filter(x => x.s);
+}
+
+/** 作者那一行：{name, handle, verified}。新版：@用户名是 [dir=ltr]，往上到包着名字（[dir=auto]）的那一层；旧版是 data-testid="User-Name"（第一块名字，第二块 @用户名 和时间） */
+function author(a, user) {
+  const old = own(a, '[data-testid="User-Name"]')[0];
+  let box = old, name = old && old.children[0], handle = user;
+  if (old) handle = (plainText(old.children[1] || old).match(/@(\w{1,15})/) || [])[1] || user;
+  else {
+    const at = own(a, '[dir="ltr"]').find(e => { const s = e.textContent.trim(); return user ? s.toLowerCase() === '@' + user.toLowerCase() : /^@\w{1,15}$/.test(s); });
+    if (at) handle = at.textContent.trim().slice(1);
+    for (box = at; box && box !== a; box = box.parentElement) if ((name = box.querySelector('[dir="auto"]'))) break;
+  }
+  const use = box && box.querySelector('use[href*="icon-verified"]'), svg = box && box.querySelector('[data-testid="icon-verified"]');
+  const kind = use ? use.getAttribute('href') : '';
+  // 旧版的标记没有名字：金色的是渐变，灰色的写着颜色
+  const gold = /business/.test(kind) || !!svg?.querySelector('linearGradient'), gray = /government/.test(kind) || /#829aab/i.test(svg?.innerHTML || '');
+  return { name: (name && plainText(name).trim()) || handle, handle, verified: gold ? 'gold' : gray ? 'gray' : use || svg ? 'blue' : '' };
+}
+
+const num = (a, act, ids) => {
+  const b = own(a, `[data-engagement-action="${act}"] button, ${ids}`)[0];
+  // 按钮上显示的是「1.9万」，完整的数字在 aria-label 里（「19741 次点赞。点赞」）；没有数字、只有缩写（读不准）时是 0
+  const m = (b?.getAttribute('aria-label') || '').match(/(?<![\d.,])(?:\d{1,3}(?:[.,\u00a0\u202f\u2019]\d{3})+|\d+)(?![.,]?\d|[KMB万萬亿億천만억])/i);
+  return m ? +m[0].replace(/\D/g, '') : 0;
+};
+
+/** 这条帖子自己的图和视频，按网页上的顺序；skip 里面的（长文卡片的封面）不算 */
+function mediaOf(a, skip) {
+  const got = new Map();
+  const px = (e, k) => { const n = +e.getAttribute(k); return n > 0 ? n : 0; };
+  for (const e of own(a, 'img, video')) {
+    if (skip?.contains(e) || e.closest('[data-testid="card.wrapper"]')) continue;
+    const video = e.tagName === 'VIDEO', src = (video ? e.getAttribute('poster') : e.getAttribute('src')) || '';
+    const m = src.match(/pbs\.twimg\.com\/(media|\w*video_thumb)\/([\w-]+)/);
+    if (!m) continue;
+    // 有的视频封面也是 /media/ 的图，播放器里另有一张同样的 <img>：算一个，按视频画
+    const had = got.get(m[2]), kind = video || m[1] !== 'media' ? 'video' : 'photo';
+    if (had) { if (kind === 'video') had.kind = kind; continue; }
+    got.set(m[2], { kind, url: src, w: px(e, 'width'), h: px(e, 'height') });
+  }
+  const list = [...got.values()].slice(0, 20);
+  // 超过 4 张时格子小，取 medium（最长边 1200）就够画
+  for (const x of list) if (/\/media\//.test(x.url)) x.url = sized(x.url, list.length > 4 ? 'medium' : 'large');
+  return list;
+}
+
+/** 链接卡片：正文外面、里面是整块（<div>）的 t.co 链接。大图卡片里只有标题，网站写在下面另一个同样的链接里（「自 vercel.com」）；小图卡片里依次是网站、标题、简介 */
+function linkCardOf(a) {
+  const t = postText(a);
+  const links = own(a, 'a[href*="//t.co/"]').filter(l => !t?.contains(l));
+  const lines = l => [...l.querySelectorAll('div')].filter(d => !d.querySelector('div')).map(d => plainText(d).trim()).filter(Boolean);
+  const box = links.find(l => lines(l).length);
+  if (!box) return null;
+  const s = lines(box), rest = links.filter(l => l !== box && l.getAttribute('href') === box.getAttribute('href')).map(l => l.textContent).join(' ');
+  const [domain, title, desc = ''] = s.length > 1 ? s : [(rest.match(/[\w-]+(?:\.[\w-]+)+/) || [])[0] || '', s[0]];
+  const img = (box.closest('[data-testid="card.wrapper"]') || box).querySelector('img[src*="pbs.twimg.com/"]');
+  return { title, desc, domain, img: img ? img.getAttribute('src') : '' };
+}
+
+function read(a, p, quoted, loc) {
+  // 打开了的 X 长文嵌在帖子里：和信息流里一样只画封面和标题，长文的正文、配图不算这条帖子的
+  const long = !quoted && a.querySelector(ARTICLE_BODY) ? readArticle(document, loc) : null;
+  const text = postText(a), el = text?.closest(ARTICLE_BODY) ? null : text;
+  const who = author(a, p?.user || '');
+  if (!who.handle) return null;
+  // X 长文的卡片（信息流里）：封面和标题画成链接卡片。引用的长文不画链接卡片：标题当正文，封面当配图
+  const at = own(a, '[dir="auto"].font-article')[0], cover = quoted ? null : at?.closest('a');
+  const media = long ? [] : mediaOf(a, cover);
+  const segs = el ? segments(el, quoted) : quoted && at ? [{ s: plainText(at).trim(), link: false }] : [];
+  const pic = own(a, 'img[src*="profile_images/"]')[0];
+  const shape = pic?.closest('.x-avatar');
+  // 编号是雪花编号，高位是时间；2010 年 11 月以前的编号不是，旧版网页上有 <time>
+  const ms = snowflake(p?.id), time = own(a, 'time[datetime]')[0];
+  const cut = quoted && !!el && looksCut(el);
+  if (cut) segs.push({ s: '…', link: false });
+  const q = quoted ? null : quoteOf(a);
+  const post = {
+    id: p?.id || '',
+    url: p ? `https://x.com/${p.user}/status/${p.id}` : '',
+    ...who,
+    avatar: pic ? pic.getAttribute('src').replace(/_(?:normal|mini|bigger|x96|200x200)(\.\w+)$/, '_400x400$1') : '',
+    // 企业、政府账号的头像是方的（新版 .x-avatar 上是 rounded-[10%]，圆的是 rounded-full；旧版用 shape-square 裁）
+    square: shape ? /(^|\s)rounded-\[/.test(shape.getAttribute('class') || '') : !!pic?.closest('[style*="shape-square"]'),
+    created: ms ? new Date(ms).toISOString() : time ? time.getAttribute('datetime') : '',
+    segs,
+    // 还折叠着的长帖（content.js 先展开再读）；引用框里 X 只放长帖的前一段，没有记号，按长度估
+    truncated: cut || !!moreButton(a),
+    media,
+    linkCard: long ? { title: long.title, desc: '', domain: '', img: long.cover } : media.length ? null : cover ? { title: plainText(at).trim(), desc: '', domain: '', img: sized(cover.querySelector('img[src*="/media/"]')?.getAttribute('src') || '', 'large') } : linkCardOf(a),
+    quote: q ? read(q, quotedPost(a), true, loc) : null,
+    likes: num(a, 'like', '[data-testid="like"], [data-testid="unlike"]'),
+    replies: num(a, 'reply', '[data-testid="reply"]'),
+  };
+  return segs.length || media.length || post.linkCard || post.quote ? post : null;
+}
+
+/** 网页上的一条帖子（<article>）→ 卡片要的样子；读不出时 null */
+export function readCard(a, loc = location) {
+  const p = note(a, loc);
+  return p && read(a, { user: p.user, id: p.key }, false, loc);
 }
 
 /** 网页上读到的纯文字（译文）→ 片段：原文里蓝色的那些（@某人、#话题、链接）译文里原样出现时，照样标蓝。长的先认 */
@@ -62,47 +153,11 @@ export function textSegs(text, like = []) {
   return out;
 }
 
-/** 接口原样的数据 → 卡片要的样子。不是帖子（删了、私密、被限制）时返回 null */
-export function normalize(j) {
-  if (!j || j.__typename === 'TweetTombstone' || !j.user) return null;
-  const u = j.user;
-  const media = (j.mediaDetails || []).map(m => ({
-    kind: m.type === 'photo' ? 'photo' : 'video',
-    url: m.media_url_https,
-    w: m.original_info?.width || 0,
-    h: m.original_info?.height || 0,
-  })).filter(m => m.url);
-  const bv = j.card?.binding_values || {};
-  const sv = k => bv[k]?.string_value || '';
-  const iv = k => bv[k]?.image_value?.url || '';
-  const cardImg = iv('summary_photo_image_large') || iv('thumbnail_image_large') || iv('photo_image_full_size_large') || iv('thumbnail_image');
-  return {
-    id: j.id_str,
-    url: `https://x.com/${u.screen_name}/status/${j.id_str}`,
-    name: u.name || u.screen_name,
-    handle: u.screen_name,
-    avatar: (u.profile_image_url_https || '').replace(/_normal(\.\w+)$/, '_400x400$1'),
-    square: u.profile_image_shape === 'Square',
-    verified: u.verified_type === 'Business' ? 'gold' : u.verified_type === 'Government' ? 'gray' : u.is_blue_verified || u.verified ? 'blue' : '',
-    created: j.created_at,
-    segs: segments(j),
-    // 超过 280 字的长帖接口只给前一段（带 note_tweet）：网页部件会试着从网页上补全
-    truncated: !!j.note_tweet,
-    media,
-    linkCard: !media.length && sv('title') ? { title: sv('title'), desc: sv('description'), domain: sv('vanity_url') || sv('domain'), img: cardImg } : null,
-    quote: j.quoted_tweet ? normalize(j.quoted_tweet) : null,
-    likes: j.favorite_count || 0,
-    replies: j.conversation_count || 0,
-  };
-}
-
-/** 卡片里所有要换成 data URL 的图片地址（后台按这个去取） */
+/** 卡片里所有要换成 data URL 的图片地址（交给后台去取） */
 export function imageUrls(p) {
   if (!p) return [];
   return [p.avatar, ...p.media.map(m => m.url), p.linkCard?.img, ...imageUrls(p.quote)].filter(Boolean);
 }
-/** 配图取大一点的尺寸（2048 宽），够 3 倍画 */
-export const bigUrl = u => /pbs\.twimg\.com\/media\//.test(u) ? u.replace(/\?.*$/, '') + '?name=large' : u;
 
 /* ---------------- 卡片 ---------------- */
 
@@ -132,36 +187,81 @@ export const CARD_W = 600;
 function textHTML(segs) {
   return segs.map(x => x.link ? `<span class="lk">${esc(x.s)}</span>` : esc(x.s)).join('');
 }
-function mediaHTML(media, imgs) {
+const MAX_MEDIA = 20;
+
+function gridRows(items) {
+  const n = items.length;
+  // 5..20 张：前 0/1/2 行用 2 列，其余全 3 列，最多 3 列且每行填满不留缺角
+  const twoRows = n % 3 === 2 ? 1 : n % 3 === 1 ? 2 : 0;
+  const rows = [];
+  let i = 0;
+  for (let k = 0; k < twoRows && i + 2 <= n; k++, i += 2) rows.push(items.slice(i, i + 2));
+  for (; i < n; i += 3) rows.push(items.slice(i, i + 3));
+  return rows;
+}
+
+function origRowsHTML(rows, one, W) {
+  const gap = 3;
+  const ratioOf = m => (m.w && m.h ? m.w / m.h : 1);
+  return `<div class="md ng orig">${rows.map(row => {
+    const avail = W - gap * (row.length - 1);
+    const ratios = row.map(ratioOf);
+    const sum = ratios.reduce((a, b) => a + b, 0);
+    const rawH = avail / sum;
+    const minCell = Math.min(...ratios) * rawH;
+    // 比例差异不大时按比例分列宽，行高严格匹配原图比例（不裁切也不留黑边）；
+    // 若混入极端细长图导致单格过窄（< 68px），退回等宽列 + object-fit: contain 保底完整显示
+    if (minCell >= 68) {
+      const hh = Math.max(48, Math.round(rawH));
+      const cols = ratios.map(r => `${r.toFixed(4)}fr`).join(' ');
+      return `<div class="mr" style="grid-template-columns:${cols}">${row.map(m => one(m, hh)).join('')}</div>`;
+    }
+    const hh = Math.min(360, Math.max(100, Math.round(Math.max(...ratios.map(r => (avail / row.length) / r)))));
+    return `<div class="mr" style="grid-template-columns:repeat(${row.length},1fr)">${row.map(m => one(m, hh)).join('')}</div>`;
+  }).join('')}</div>`;
+}
+
+function mediaHTML(media, imgs, orig = false, W = CARD_W - 56) {
   if (!media.length) return '';
+  const items = media.slice(0, MAX_MEDIA);
   const src = m => esc(imgs[m.url] || '');
-  const one = (m, hh, cls = '') => `<div class="mi ${cls}" style="height:${hh}px"><img src="${src(m)}" alt=""/>${m.kind === 'video' ? `<span class="pl">${svg(PLAY, 26)}</span>` : ''}</div>`;
-  const W = CARD_W - 56;
-  const n = Math.min(media.length, 4);
+  const one = (m, hh, cls = '') => `<div class="mi ${cls}"${hh > 0 ? ` style="height:${hh}px"` : ''}><img src="${src(m)}" alt=""/>${m.kind === 'video' ? `<span class="pl">${svg(PLAY, 26)}</span>` : ''}</div>`;
+  const n = items.length;
+  if (orig) {
+    if (n === 1) return `<div class="md n1 orig">${one(items[0], 0)}</div>`;
+    const rows = n <= 3 ? [items] : n === 4 ? [items.slice(0, 2), items.slice(2, 4)] : gridRows(items);
+    return origRowsHTML(rows, one, W);
+  }
   if (n === 1) {
-    const m = media[0];
+    const m = items[0];
     const ratio = m.w && m.h ? m.h / m.w : 0.5625;
     return `<div class="md n1">${one(m, Math.round(W * Math.min(Math.max(ratio, 0.4), 1.25)))}</div>`;
   }
-  if (n === 2) return `<div class="md n2">${media.slice(0, 2).map(m => one(m, 300)).join('')}</div>`;
-  if (n === 3) return `<div class="md n3">${one(media[0], 320, 'tall')}<div class="col">${one(media[1], 158)}${one(media[2], 158)}</div></div>`;
-  return `<div class="md n4">${media.slice(0, 4).map(m => one(m, 170)).join('')}</div>`;
+  if (n === 2) return `<div class="md n2">${items.map(m => one(m, 300)).join('')}</div>`;
+  if (n === 3) return `<div class="md n3">${one(items[0], 320, 'tall')}<div class="col">${one(items[1], 158)}${one(items[2], 158)}</div></div>`;
+  if (n === 4) return `<div class="md n4">${items.map(m => one(m, 170)).join('')}</div>`;
+  const h2 = Math.round(W * 0.31), h3 = Math.round(W * 0.28);
+  return `<div class="md ng">${gridRows(items).map(row => `<div class="mr" style="grid-template-columns:repeat(${row.length},1fr)">${row.map(m => one(m, row.length === 2 ? h2 : h3)).join('')}</div>`).join('')}</div>`;
 }
 function headHTML(p, imgs, small) {
   const av = `<img class="av${p.square ? ' sq' : ''}" src="${esc(imgs[p.avatar] || '')}" alt=""/>`;
+  // 只有用户名时（Threads 的网页上、没填名字的 Instagram 帐号）：名字下面不再写一遍，写是哪个网站（引用的小头里不写）
+  const under = p.from && p.name === p.handle ? (small ? '' : p.from) : '@' + p.handle;
   const badge = p.verified ? `<span class="bd" style="color:${BADGE_COLOR[p.verified]}">${svg(BADGE, small ? 15 : 19)}</span>` : '';
-  return `<div class="hd${small ? ' sm' : ''}">${av}<div class="who"><div class="nm"><b>${esc(p.name)}</b>${badge}</div><div class="hn">@${esc(p.handle)}</div></div></div>`;
+  return `<div class="hd${small ? ' sm' : ''}">${av}<div class="who"><div class="nm"><b>${esc(p.name)}</b>${badge}</div>${under ? `<div class="hn">${esc(under)}</div>` : ''}</div></div>`;
 }
 
 /** 样式都挂在 .xc-root 下面：卡片先放进网页部件的 Shadow DOM 里排版、量尺寸，不加前缀会套到部件自己的 .nm、.st 上 */
 const scope = css => css.replace(/(^|})\s*([^{}]+)\{/g, (m, b, sel) => b + '\n' + sel.split(',').map(x => x.trim()).map(x => x.startsWith('.xc-root') ? x : '.xc-root ' + x).join(',') + '{');
 
-/** 卡片的 HTML（外层是背景，里面是卡片）。opts: {theme: 'light'|'dark', bg: true|false, stats: true|false, lang, text}
+/** 卡片的 HTML（外层是背景，里面是卡片）。opts: {theme: 'light'|'dark', bg: true|false, stats: true|false, lang, text, orig}
  *  text：'orig' 只写原文（默认），'trans' 只写译文，'both' 原文在上、译文在下。译文在 p.trans（{segs, label}，label 是 X 网页上的「翻译自 英语」），
- *  没有 p.trans 时都只写原文。译文上面一行小字写 label，和 X 网页上一样 */
+ *  没有 p.trans 时都只写原文。译文上面一行小字写 label，和 X 网页上一样
+ *  orig：true 按原始比例完整显示（不裁切），false 默认填满宫格 */
 export function cardHTML(p, imgs, opts = {}) {
   const th = THEMES[opts.theme] || THEMES.light;
   const lang = opts.lang || 'en';
+  const orig = !!opts.orig;
   const d = p.created ? new Date(p.created) : null;
   let when = '';
   if (d && !isNaN(d)) {
@@ -171,10 +271,11 @@ export function cardHTML(p, imgs, opts = {}) {
   }
   let nf;
   try { nf = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 1 }); } catch { nf = new Intl.NumberFormat('en', { notation: 'compact' }); }
-  const stat = (ico, n) => n ? `<span class="st">${svg(ico, 18)}${esc(nf.format(n))}</span>` : '';
+  // Threads 上只有「10.6K」这种缩写：照网页上写的
+  const stat = (ico, n) => n ? `<span class="st">${svg(ico, 18)}${esc(typeof n === 'number' ? nf.format(n) : n)}</span>` : '';
   const stats = opts.stats !== false ? stat(HEART, p.likes) + stat(BUBBLE, p.replies) : '';
   const q = p.quote;
-  const quote = q ? `<div class="qt">${headHTML(q, imgs, true)}${q.segs.length ? `<div class="tx sm">${textHTML(q.segs)}</div>` : ''}${q.media.length ? mediaHTML(q.media.slice(0, 1), imgs).replace('class="md', 'class="md qm') : ''}</div>` : '';
+  const quote = q ? `<div class="qt">${headHTML(q, imgs, true)}${q.segs.length ? `<div class="tx sm">${textHTML(q.segs)}</div>` : ''}${q.media.length ? mediaHTML(q.media.slice(0, 1), imgs, orig, CARD_W - 90).replace('class="md', 'class="md qm') : ''}</div>` : '';
   const tr = p.trans && p.trans.segs.length ? p.trans : null;
   const mode = tr ? opts.text || 'orig' : 'orig';
   const tlabel = tr && tr.label ? `<div class="tl">${svg(TRANSLATE, 15)}<span>${esc(tr.label)}</span></div>` : '';
@@ -214,9 +315,13 @@ export function cardHTML(p, imgs, opts = {}) {
 .md{margin-top:16px;display:grid;gap:3px;border-radius:18px;overflow:hidden;border:1px solid ${th.line}}
 .md.n2,.md.n4{grid-template-columns:1fr 1fr}
 .md.n3{grid-template-columns:1fr 1fr}
+.md.ng{display:flex;flex-direction:column;gap:3px}
+.md .mr{display:grid;gap:3px}
 .md .col{display:grid;gap:3px}
 .mi{position:relative;overflow:hidden;background:${th.well}}
 .mi img{display:block;width:100%;height:100%;object-fit:cover}
+.md.orig .mi img{object-fit:contain}
+.md.n1.orig .mi img{height:auto}
 .pl{position:absolute;left:50%;top:50%;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;background:rgba(15,20,25,.62);display:flex;align-items:center;justify-content:center;padding-left:3px}
 .qt{margin-top:16px;padding:14px 16px;border:1px solid ${th.line};border-radius:18px}
 .qt .md{margin-top:10px;border-radius:12px}
@@ -228,20 +333,22 @@ export function cardHTML(p, imgs, opts = {}) {
 .ft{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px;padding-top:14px;border-top:1px solid ${th.line};font-size:14.5px;color:${th.ink2};white-space:nowrap}
 .sts{display:flex;gap:18px}
 .st{display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}`;
-  return `<div class="xc-root"><style>${scope(css)}</style><div class="xc-card">${headHTML(p, imgs)}${body}${mediaHTML(p.media, imgs)}${link}${quote}<div class="ft"><span>${esc(when)}</span><span class="sts">${stats}</span></div></div></div>`;
+  return `<div class="xc-root"><style>${scope(css)}</style><div class="xc-card">${headHTML(p, imgs)}${body}${mediaHTML(p.media, imgs, orig)}${link}${quote}<div class="ft"><span>${esc(when)}</span><span class="sts">${stats}</span></div></div></div>`;
 }
 
 /** 量好尺寸的卡片元素（已经在页面里、排好版）→ PNG。scale 3：600 宽的卡片出 1800 宽 */
 export async function rasterize(el, scale = 3) {
   const w = Math.ceil(el.offsetWidth), hh = Math.ceil(el.offsetHeight);
+  const s = hh * scale > 16000 ? Math.max(1, 16000 / hh) : scale;
+  const cw = Math.round(w * s), ch = Math.round(hh * s);
   const xhtml = new XMLSerializer().serializeToString(el);
-  const src = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * scale}" height="${hh * scale}" viewBox="0 0 ${w} ${hh}"><foreignObject x="0" y="0" width="${w}" height="${hh}">${xhtml}</foreignObject></svg>`;
+  const src = `<svg xmlns="http://www.w3.org/2000/svg" width="${cw}" height="${ch}" viewBox="0 0 ${w} ${hh}"><foreignObject x="0" y="0" width="${w}" height="${hh}">${xhtml}</foreignObject></svg>`;
   const img = new Image();
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src);
   await img.decode();
   const c = document.createElement('canvas');
-  c.width = w * scale;
-  c.height = hh * scale;
+  c.width = cw;
+  c.height = ch;
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   const blob = await new Promise(r => c.toBlob(r, 'image/png'));
   if (!blob) throw new Error('canvas');

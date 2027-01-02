@@ -10,6 +10,7 @@
 //! 每次调用都记进素材库的 agent_calls 表，界面上「AI 最近做了什么」读的就是它。
 
 use crate::ffmpeg::TrimOpts;
+use crate::library::CallKind;
 use crate::model::{AddRequest, Event, JobState};
 use crate::queue::Core;
 use crate::subtitle::{Source, SubOpts};
@@ -30,6 +31,8 @@ pub struct CallRecord {
     pub st: String,
     pub res: Option<Value>,
     pub ms: Option<i64>,
+    /// 会改东西的那一类（不是只读的，也不是没让做的）：界面上的列表满了先丢别的
+    pub wrote: bool,
 }
 
 pub struct ToolDef {
@@ -122,7 +125,7 @@ pub const TOOLS: &[ToolDef] = &[
                     "resolution": {"type": "string", "description": "Maximum resolution, such as 1080p or 720p. Leave it out for the best available"},
                     "format": {"type": "string", "description": "MP4 / WebM / MKV; for audio only, MP3 / AAC / FLAC", "default": "MP4"},
                     "audio_only": {"type": "boolean", "default": false},
-                    "output_dir": {"type": "string", "description": "Folder to save to. Leave it out to save by type to Movies / Music / Pictures › Captae"},
+                    "output_dir": {"type": "string", "description": "Folder to save to. Leave it out to save by type to Movies / Music / Pictures › Captae; several items from one playlist then go into a subfolder named after the playlist"},
                     "preset": {"type": "string", "description": "Process the file with one of the user's presets (see preset_list)"},
                     "wait": {"type": "boolean", "default": true, "description": "Wait for the download to finish before returning. With false, the job id is returned right away"},
                     "items": {"type": "array", "items": {"type": "string"}, "description": "Entries to download from a playlist or a post with several videos: the entries[].id or the number n returned earlier, or [\"all\"] for all of them. If left out and the link is a list, the call first returns status=choose with entries, so you (or the user) can choose"},
@@ -130,6 +133,7 @@ pub const TOOLS: &[ToolDef] = &[
                     "start": {"type": ["number", "string"], "description": "Download only part of the video, starting here: seconds (90) or a time (\"1:30\", \"1:02:03\"). Web pages download just that part; direct links and m3u8 are downloaded whole and then cut, keeping only the part. Leave out start and end for the whole video"},
                     "end": {"type": ["number", "string"], "description": "Download only part of the video, ending here (same formats as start). Leave it out to go to the end"},
                     "precise": {"type": "boolean", "default": false, "description": "With start/end: cut at the exact frame (re-encodes, slower). By default it cuts at keyframes, so the part may start a little early"},
+                    "skip_sponsors": {"type": "boolean", "description": "YouTube only: cut out sponsor segments after downloading, using the segments viewers marked on SponsorBlock (which kinds are cut is set in Captae's settings). Cuts at keyframes without re-encoding, so a few seconds of a segment may remain. The result then has sponsor_removed. Videos nobody marked are kept whole. Not applied with start/end. Leave it out to follow the user's setting"},
                     "max_minutes": {"type": "number", "exclusiveMinimum": 0, "maximum": 180, "default": 10, "description": "Maximum length in minutes when recording a live stream (record_live: true). Decimals are allowed. Defaults to 10 minutes, at most 180; more than 180 fails with BAD_ARGS"},
                     "ytdlp_args": {"type": "array", "items": {"type": "string"}, "description": "[Advanced mode] Extra yt-dlp arguments"},
                     "aria2_args": {"type": "array", "items": {"type": "string"}, "description": "[Advanced mode] Extra aria2c arguments"},
@@ -162,7 +166,11 @@ pub const TOOLS: &[ToolDef] = &[
                 "language": {"type": "string", "description": "Language code, such as zh or en. Leave it out to detect it automatically"},
                 "format": {"type": "string", "enum": ["srt", "vtt", "txt"], "default": "srt"},
                 "translate_to": {"type": "string", "description": "Language to translate into. Requires the user to set up a translation service in Captae's settings"},
-                "burn": {"type": "boolean", "default": false, "description": "Also make a copy of the video with the subtitles burned in"}
+                "bilingual": {"type": "boolean", "default": false, "description": "With translate_to: keep the original under each translated line (two lines per subtitle; when burned in, the original is smaller)"},
+                "translation_track": {"type": "string", "description": "With translate_to: take the translation from this subtitle track of the site instead of the AI model, aligned to the original by time. Use a track code in the target language, such as zh-Hans (on YouTube this can be YouTube's own auto-translation)"},
+                "burn": {"type": "boolean", "default": false, "description": "Also make a copy of the video with the subtitles burned in (same as embed=burn)"},
+                "embed": {"type": "string", "enum": ["track", "burn"], "description": "Also make a copy of the video with the subtitles in it: track adds them as subtitle tracks that players can turn on and off (no re-encoding, takes seconds); burn draws them into the picture (re-encodes)"},
+                "burn_style": {"type": "string", "enum": ["plate", "glow"], "default": "plate", "description": "Look of burned-in subtitles (and of the tracks in an MKV): plate is a translucent dark box, glow is a soft dark glow without a box"}
             })), output_props("subtitle file"))})
         },
     },
@@ -212,6 +220,45 @@ pub const TOOLS: &[ToolDef] = &[
                 "category": {"type": "string", "description": "Only items in this category (the name from library_categories)"},
                 "limit": {"type": "integer", "default": 20, "maximum": 200}
             }})
+        },
+    },
+    ToolDef {
+        name: "search_cues",
+        label: crate::tr_key!("搜字幕里说的话"),
+        description: "Search what is said in the subtitles of the user's library. Returns the items that say it, newest first, and for each one up to `per` matching lines with start and end times in seconds. Only items that already have subtitles in Captae are searched (generate them with the subtitle tool). Use get_cues for all lines of one item, and trim to cut a clip around a line.",
+        read_only: true,
+        schema: || {
+            json!({"type": "object", "properties": {
+                "q": {"type": "string", "description": "Words to look for in the subtitles"},
+                "per": {"type": "integer", "default": 3, "maximum": 20, "description": "Matching lines to return per item"},
+                "limit": {"type": "integer", "default": 10, "maximum": 50, "description": "Items to return"}
+            }, "required": ["q"]})
+        },
+    },
+    ToolDef {
+        name: "search_frames",
+        label: crate::tr_key!("按画面内容找镜头"),
+        description: "Search what is SHOWN in the user's library: describe a picture in a few words (English or Chinese, e.g. \"a cat on a sofa\", \"白板上写字\") and get the video frames and images that look like it. Returns items, best match first, and for each one up to `per` frames with the time in seconds (`at`), a similarity `score` and a still image file (`image`). It runs on a local model on the user's computer, so it is approximate: English queries are usually right, Chinese ones are right about half the time, and something that isn't in the library can still return a few look-alikes. Check the stills, or say the results are similar-looking frames, before presenting them as exact. Only items Captae has already looked at are searched; `note` says when the model isn't downloaded yet (the user does that in Captae's Settings › Search) or when the library is still being indexed. For spoken words use search_cues instead.",
+        read_only: true,
+        schema: || {
+            json!({"type": "object", "properties": {
+                "q": {"type": "string", "description": "What the picture shows, in a few words"},
+                "type": {"type": "string", "enum": ["video", "image"], "description": "Only videos, or only images"},
+                "per": {"type": "integer", "default": 3, "maximum": 12, "description": "Frames to return per item"},
+                "limit": {"type": "integer", "default": 10, "maximum": 50, "description": "Items to return"}
+            }, "required": ["q"]})
+        },
+    },
+    ToolDef {
+        name: "get_cues",
+        label: crate::tr_key!("读一条素材的逐句字幕"),
+        description: "Get the timed subtitles of one library item: one entry per line with start and end in seconds. Without `lang`, returns the original language (not a translation). `langs` lists the languages Captae has for it. Empty when the item has no subtitles yet (generate them with the subtitle tool).",
+        read_only: true,
+        schema: || {
+            json!({"type": "object", "properties": {
+                "asset_id": {"type": "integer"},
+                "lang": {"type": "string", "description": "Language code, such as en or zh"}
+            }, "required": ["asset_id"]})
         },
     },
     ToolDef {
@@ -341,22 +388,32 @@ pub async fn call(core: &Core, client: &str, name: &str, args: Value) -> Result<
     let st = core.settings();
     let def = tool(name).ok_or_else(|| anyhow!(tr!("没有这个工具：{name}", name = name)))?;
     let disp = display_name(def.name);
-    let rid = core.lib.call_start(client, &disp, &args)?;
+    let adv_keys = ["ffmpeg_args", "ytdlp_args", "aria2_args", "aria2_threads"];
+    // 没让做的先看出来，再记：记录按类删旧的，没让做的挤不掉做过的（library.rs 的 call_start）。
+    // 大写的错误代码不翻（AI 和界面按它判断，split_error 拆得开）；冒号后面给人看的一句话跟着界面语言
+    let refused = if !st.mcp_on {
+        Some(anyhow!("ACCESS_OFF: {}", tr!("用户在 Captae 里关闭了 AI 助手访问")))
+    } else if tool_off(&st, def.name) {
+        Some(anyhow!("TOOL_OFF: {}", tr!("用户关闭了「{tool}」这个功能", tool = crate::i18n::dynamic(def.label))))
+    } else if !st.adv && (adv_keys.iter().any(|k| args.get(*k).is_some()) || flag(&args, "overwrite")) {
+        Some(anyhow!("ADVANCED_MODE_OFF: {}", tr!("这些参数需要用户在 Captae 的「AI 助手」页里打开「高级模式」")))
+    } else {
+        None
+    };
+    let kind = match (&refused, def.read_only) {
+        (Some(_), _) => CallKind::Refused,
+        (None, true) => CallKind::Read,
+        (None, false) => CallKind::Write,
+    };
+    let rid = core.lib.call_start(client, &disp, &args, kind)?;
     let started = std::time::Instant::now();
     let emit_rec = |st: &str, res: Option<Value>, ms: Option<i64>| {
-        core.emit(Event::AgentCall { call: CallRecord { id: rid, at: crate::util::now_ms(), who: client.to_string(), tool: disp.clone(), args: args.clone(), st: st.into(), res, ms } });
+        core.emit(Event::AgentCall { call: CallRecord { id: rid, at: crate::util::now_ms(), who: client.to_string(), tool: disp.clone(), args: args.clone(), st: st.into(), res, ms, wrote: kind == CallKind::Write } });
     };
     emit_rec("run", None, None);
-    let adv_keys = ["ffmpeg_args", "ytdlp_args", "aria2_args", "aria2_threads"];
-    // 大写的错误代码不翻（AI 和界面按它判断，split_error 拆得开）；冒号后面给人看的一句话跟着界面语言
-    let r = if !st.mcp_on {
-        Err(anyhow!("ACCESS_OFF: {}", tr!("用户在 Captae 里关闭了 AI 助手访问")))
-    } else if tool_off(&st, def.name) {
-        Err(anyhow!("TOOL_OFF: {}", tr!("用户关闭了「{tool}」这个功能", tool = crate::i18n::dynamic(def.label))))
-    } else if !st.adv && (adv_keys.iter().any(|k| args.get(*k).is_some()) || flag(&args, "overwrite")) {
-        Err(anyhow!("ADVANCED_MODE_OFF: {}", tr!("这些参数需要用户在 Captae 的「AI 助手」页里打开「高级模式」")))
-    } else {
-        dispatch(core, client, def.name, &args, st.adv).await
+    let r = match refused {
+        Some(e) => Err(e),
+        None => dispatch(core, client, def.name, &args, st.adv).await,
     };
     let ms = started.elapsed().as_millis() as i64;
     match &r {
@@ -399,9 +456,18 @@ pub(crate) fn job_result(core: &Core, j: &crate::model::Job) -> Value {
         "duration": asset.as_ref().and_then(|x| x.duration), "resolution": asset.as_ref().map(|x| x.res.clone()),
         "size": asset.as_ref().map(|x| x.size.clone())
     });
+    // 图集：path 是文件夹、asset_id 是第一张；一共几张、几张实况、几张没下成、每张的素材编号另给
+    if let Some(g) = &j.gallery {
+        let ids: Vec<i64> = j.path.as_ref().map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().filter_map(|e| core.lib.by_path(&e.path()).ok().flatten()).filter(|a| a.parent_id.is_none()).map(|a| a.id).collect()).unwrap_or_default();
+        v["gallery"] = json!({"images": g.n, "downloaded": g.done, "live_photos": g.live, "failed": g.failed, "asset_ids": ids});
+    }
     // 只下了一段：哪一段（秒）
     if let Some(sec) = &j.section {
         v["section"] = json!({"start": sec.start, "end": sec.end, "precise": sec.precise});
+    }
+    // 去掉了赞助片段：几处、一共多少秒
+    if let Some(c) = &j.sponsor {
+        v["sponsor_removed"] = json!({"segments": c.n, "seconds": (c.secs * 10.0).round() / 10.0});
     }
     // 录直播：录了多久、为什么停的
     if let Some(r) = &j.rec {
@@ -552,7 +618,7 @@ where
     Fut: std::future::Future<Output = Result<PathBuf>>,
 {
     let parent = dst.parent().ok_or_else(|| anyhow!("BAD_OUTPUT: {}", tr!("output 路径不对")))?;
-    let tmp = parent.join(format!(".captae-{}-{}", std::process::id(), crate::util::now_ms()));
+    let tmp = parent.join(format!(".captae-{}-{}", std::process::id(), crate::util::stamp()));
     if std::fs::create_dir_all(&tmp).is_err() {
         bail!("OUTPUT_NOT_WRITABLE: {}", tr!("要保存到的位置「{path}」不能写入，可能是移动硬盘没有连接", path = parent.display()));
     }
@@ -584,6 +650,7 @@ async fn dispatch(core: &Core, client: &str, name: &str, a: &Value, adv: bool) -
                 raw_args,
                 threads: a.get("aria2_threads").and_then(Value::as_u64).map(|x| x as u32),
                 section: section_arg(a)?,
+                skip_sponsors: a.get("skip_sponsors").and_then(Value::as_bool),
                 ..Default::default()
             };
             let items = item_list(a);
@@ -666,6 +733,8 @@ async fn dispatch(core: &Core, client: &str, name: &str, a: &Value, adv: bool) -
                 format: s(a, "format").unwrap_or_else(|| "srt".into()),
                 translate_to: s(a, "translate_to"),
                 model: None,
+                bilingual: flag(a, "bilingual"),
+                translate_track: s(a, "translation_track"),
             };
             let dst = match s(a, "output") {
                 Some(out) => Some(resolve_output(&p, &out, crate::subtitle::render(&[], &o.format)?.1, adv, flag(a, "overwrite"))?),
@@ -673,13 +742,19 @@ async fn dispatch(core: &Core, client: &str, name: &str, a: &Value, adv: bool) -
             };
             let replace = flag(a, "overwrite") && adv;
             let burn = a.get("burn").and_then(Value::as_bool).unwrap_or(false);
+            let embed = crate::subtitle::Embed::from_args(burn, s(a, "embed").as_deref());
+            let style = crate::subtitle::SubStyle::parse(s(a, "burn_style").as_deref());
             let c2 = core.clone();
             let p2 = p.clone();
             // 任务标题先算好：带参数的 tr! 有个临时参数表（&dyn Display，不是 Send），不能跨过下面的 .await
             let title = tr!("{title} 的字幕", title = asset.title);
             let r = core
                 .run_task("subtitle", title, Some(id), |rep| async move {
-                    let k = if burn { 0.6 } else { 1.0 };
+                    let k = match embed {
+                        Some(crate::subtitle::Embed::Burn) => 0.6,
+                        Some(crate::subtitle::Embed::Track) => 0.9,
+                        None => 1.0,
+                    };
                     let mut r = crate::subtitle::run(&c2, id, &url, &p2, &o, |x| rep.pct(x * k)).await?;
                     if let Some(dst) = dst {
                         if let Err(e) = place(&r.path, &dst, replace).await {
@@ -689,9 +764,13 @@ async fn dispatch(core: &Core, client: &str, name: &str, a: &Value, adv: bool) -
                         r.path = dst;
                     }
                     let mut v = serde_json::to_value(&r)?;
-                    // 嵌进画面用字幕内容本身（导出成 TXT 也能烧录）
-                    if burn {
-                        let burned = crate::subtitle::burn(&c2, &p2, &r.list, |x| rep.pct(0.6 + x * 0.4)).await?;
+                    // 放进视频用字幕内容本身（导出成 TXT 也能放）
+                    if let Some(how) = embed {
+                        let on = |x: f64| rep.pct(k + x * (1.0 - k));
+                        let burned = match how {
+                            crate::subtitle::Embed::Track => crate::subtitle::embed_tracks(&c2, &p2, &r, style, on).await?,
+                            crate::subtitle::Embed::Burn => crate::subtitle::burn_result(&c2, &p2, &r, style, on).await?,
+                        };
                         let bid = c2.import_file(&burned, Some(id), None).await?;
                         v["burned_path"] = json!(burned);
                         v["burned_asset_id"] = json!(bid);
@@ -781,6 +860,62 @@ async fn dispatch(core: &Core, client: &str, name: &str, a: &Value, adv: bool) -
             let (cats, _) = core.lib.categories()?;
             Ok(json!({"count": total, "items": items.iter().map(|x| asset_json(x, &cats)).collect::<Vec<_>>()}))
         }
+        "search_cues" => {
+            let q = s(a, "q").filter(|q| !q.trim().is_empty()).ok_or_else(|| anyhow!("BAD_ARGS: {}", tr!("需要 {name}", name = "q")))?;
+            let per = a.get("per").and_then(Value::as_u64).unwrap_or(3).clamp(1, 20) as usize;
+            let limit = a.get("limit").and_then(Value::as_u64).unwrap_or(10).clamp(1, 50) as usize;
+            let r = core.lib.search_cues(&q, per, limit)?;
+            let (cats, _) = core.lib.categories()?;
+            Ok(json!({
+                "lines": r.total,
+                "items": r.assets,
+                "results": r.groups.iter().map(|g| json!({"item": asset_json(&g.asset, &cats), "lines": g.lines, "more_lines": g.more})).collect::<Vec<_>>()
+            }))
+        }
+        "search_frames" => {
+            let q = s(a, "q").filter(|q| !q.trim().is_empty()).ok_or_else(|| anyhow!("BAD_ARGS: {}", tr!("需要 {name}", name = "q")))?;
+            let per = a.get("per").and_then(Value::as_u64).unwrap_or(3).clamp(1, 12) as usize;
+            let limit = a.get("limit").and_then(Value::as_u64).unwrap_or(10).clamp(1, 50) as usize;
+            let r = crate::ops::vision::frames_search(core, &q, s(a, "type"), Some(per)).await?;
+            let (cats, _) = core.lib.categories()?;
+            let st = &r.status;
+            // 模型没下、开关关着、还没看完：不报错，用一句话说清楚（给 AI 看的，英文）
+            let note = if !st.available {
+                Some("Frame search isn't available in this build of Captae.".to_string())
+            } else if !st.enabled {
+                Some("Frame search is turned off. The user can turn it on in Captae: Settings › Search.".to_string())
+            } else if !st.model.have {
+                Some(format!("Frame search needs a model that isn't downloaded yet (about {} MB). The user can download it in Captae: Settings › Search. Titles and subtitles can still be searched with library_query and search_cues.", st.model.bytes / 1_000_000))
+            } else if st.model.unusable.is_some() {
+                Some("Frame search can't be used on this computer: the downloaded model fails Captae's self-check here (its results come out wrong on this machine). Titles and subtitles can still be searched with library_query and search_cues.".to_string())
+            } else if st.indexed < st.total {
+                Some(format!("Captae has looked at {} of {} items so far{}; only those are searched.", st.indexed, st.total, if st.paused { " (paused by the user)" } else { "" }))
+            } else {
+                None
+            };
+            let mut out = json!({
+                "frames": r.total,
+                "items": r.groups.len(),
+                "results": r.groups.iter().take(limit).map(|g| json!({
+                    "item": asset_json(&g.asset, &cats),
+                    "frames": g.hits.iter().map(|h| if g.asset.kind == "image" { json!({"score": h.score, "image": h.thumb}) } else { json!({"at": h.at, "score": h.score, "image": h.thumb}) }).collect::<Vec<_>>(),
+                    "more_frames": g.more
+                })).collect::<Vec<_>>()
+            });
+            if let Some(n) = note {
+                out["note"] = json!(n);
+            }
+            Ok(out)
+        }
+        "get_cues" => {
+            let id = a.get("asset_id").and_then(Value::as_i64).ok_or_else(|| anyhow!("BAD_ARGS: {}", tr!("需要 {name}", name = "asset_id")))?;
+            if core.lib.get(id)?.is_none() {
+                bail!(tr!("素材库里没有 id 为 {id} 的素材", id = id));
+            }
+            let (lang, cues) = core.lib.cues(id, s(a, "lang").as_deref())?;
+            let langs: Vec<String> = core.lib.cue_langs(id)?.into_iter().map(|x| x.0).collect();
+            Ok(json!({"asset_id": id, "lang": lang, "langs": langs, "cues": cues}))
+        }
         "library_categories" => {
             let (cats, none) = core.lib.categories()?;
             let v: Vec<Value> = cats.iter().map(|c| json!({"name": c.name, "description": c.desc, "count": c.count})).collect();
@@ -808,10 +943,8 @@ async fn dispatch(core: &Core, client: &str, name: &str, a: &Value, adv: bool) -
         }
         "preset_run" => {
             let n = s(a, "name").ok_or_else(|| anyhow!(tr!("需要 {name}", name = "name")))?;
-            let p = core.preset(&n).ok_or_else(|| anyhow!("PRESET_NOT_FOUND: {}", tr!("没有叫「{name}」的预设", name = n)))?;
-            if !p.agent {
-                bail!("PRESET_NOT_ALLOWED: {}", tr!("用户没有允许 AI 使用预设「{name}」", name = n));
-            }
+            // 不存在的和用户没许 AI 用的回同一句话（试不出有哪些预设）；带 url 时 Core::add 里还会再查一次
+            let p = core.preset(&n).filter(|p| p.agent).ok_or_else(|| anyhow!("PRESET_NOT_FOUND: {}", tr!("没有叫「{name}」的预设，或者用户没有允许 AI 使用它", name = n)))?;
             if let Some(url) = s(a, "url") {
                 let job = core.add(AddRequest { url, preset: Some(n), origin: Some(format!("agent:{client}")), ..Default::default() })?;
                 let j = core.wait(job.id).await?;

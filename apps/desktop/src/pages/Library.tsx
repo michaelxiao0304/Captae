@@ -4,7 +4,8 @@
 // 功能和旧界面（ui/js/page-library.js、app-library.html）逐条对齐：分页读取、筛选和搜索、空库和没有匹配的说明、
 // 文件不在了、详情（播放、胶片条、波形、信息、标签、在访达中显示、打开、复制来源链接、发给 AI、移除、移到废纸篓）、
 // 转换 / 字幕 / 剪辑、多选后批量转换 / 拼接 / 加标签、后台任务的进度、#/library?asset= 和 ?search 跳转。
-// 键盘：方向键换素材（不动画）、空格选上 / 取消（多选）、⌘A 全选、⌘⌫ 移到废纸篓、⌘F 搜索、Esc 退出多选或收起详情、Shift F10 右键菜单。
+// 多选：点选、Shift 连选、按住拖动框选（library/marquee.ts）、全选（没读到的几页也算）；「只看文件不在了的」可以一次从素材库里清掉。
+// 键盘：方向键换素材（不动画）、空格选上 / 取消（多选）、⌘A 全选、⌘⌫ 移到废纸篓（多选时选中的一起，issue #21）、⌘F 搜索、Esc 退出多选或收起详情、Shift F10 右键菜单。
 import { Album02Icon, ArrowDown01Icon, CheckmarkSquare02Icon, Search01Icon, Cancel01Icon, Download04Icon, SparklesIcon, FolderLibraryIcon, Tag01Icon, Settings02Icon, GitMergeIcon } from "@hugeicons/core-free-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
@@ -18,6 +19,7 @@ import { ShimmerText } from "@/components/ui/shimmer-loader";
 import { TextField } from "@/components/ui/text-field";
 import { Tooltip } from "@/components/ui/tooltip";
 import { t, tAny } from "@/i18n";
+import { errText } from "@/lib/bridge";
 import { home } from "@/lib/format";
 import { useDelayed, useWideEnough } from "@/lib/hooks";
 import { notify } from "@/lib/notify";
@@ -27,19 +29,35 @@ import { clearParams, go, useRoute } from "@/lib/route";
 import { onEvent, setState, useApp } from "@/lib/store";
 import { Icon, SiteIcon, TipIcon } from "@/parts";
 import { Topbar } from "@/shell/Topbar";
-import { moveToTrash, openFile, removeFromLibrary, TRASH, trash, useOps } from "./library/act";
+import { moveToTrash, openFile, removeFromLibrary, removeMissing, TRASH, trash, trashMany, useOps } from "./library/act";
+// D2 网页版：删除前的确认换一句说法
+import { WEB } from "@/web/env";
+import { serverPath } from "@/web/MainParts";
 import { BatchBar } from "./library/Batch";
-import { fetchAsset, knownAsset, useHidden, useLibrary } from "./library/data";
+import { allMatching, fetchAsset, knownAsset, useHidden, useLibrary } from "./library/data";
+import { CueHits } from "./library/CueHits";
+import { FrameHits } from "./library/FrameHits";
+import { useMarquee } from "./library/marquee";
+import type { SideTab } from "./library/player/Side";
+import { Workspace, type BigMode } from "./library/player/Workspace";
 import { Detail } from "./library/Detail";
 import { GridSkeleton, Tile } from "./library/Grid";
 import { assetMenu, type Tool } from "./library/menu";
 import { clearAiTags, fileRest } from "./library/categories";
 import { OrganizeDialog, type OrganizeMode } from "./library/Organize";
+// 加入 Apple Music 的弹窗（只在 Mac 版桌面端有入口，work/apple-music/PLAN.md 1.1）
+import { MusicDialog } from "./library/MusicDialog";
+import { canMusic, openMusic } from "./library/music";
 import { openSettingsAt } from "@/shell/actions";
 import { anyFilter, DAYS, emptyText, extraFilters, filterLabel, gridColumns, isMedia, NO_FILTERS, siteKeyOf, type Asset, type Filters, type KindFilter } from "./library/model";
 import "./library/library.css";
+import "./library/search.css";
 
 const EASE = [0.23, 1, 0.32, 1] as const;
+
+/** 移到废纸篓的键：macOS ⌘⌫；Windows、Linux 照文件管理器的习惯，单按 Delete 也是（Ctrl+Delete、Ctrl+Backspace 也认） */
+const isTrashKey = (e: { key: string; ctrlKey: boolean; altKey: boolean; metaKey: boolean; shiftKey: boolean }) =>
+  ((e.key === "Backspace" || e.key === "Delete") && modKey(e)) || (!isMac && e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey);
 
 /** 回到素材库时还是上次的筛选和搜索（只在这次打开 Captae 期间记住） */
 let lastFilters: Filters = NO_FILTERS;
@@ -61,6 +79,22 @@ export function Library() {
   /** 这次换选中是键盘触发的：详情直接换，不淡入淡出（配方 e2） */
   const [instant, setInstant] = useState(false);
   const [sheet, setSheet] = useState(false);
+  // 搜台词时点了一句：详情里的播放器从那一秒开始播
+  const [seek, setSeek] = useState<{ id: number; at: number; n: number } | null>(null);
+  // 字幕里搜到了几句：网格是空的、字幕里搜到了时不说「没有找到」
+  const [cueN, setCueN] = useState(0);
+  // 画面相近的搜到了几张；busy = 那一组的位置上有一行状态（模型没下、正在下、还在一条条看）
+  const [frameN, setFrameN] = useState(0);
+  const [frameBusy, setFrameBusy] = useState(false);
+  const onFrames = useCallback((n: number, busy: boolean) => {
+    setFrameN(n);
+    setFrameBusy(busy);
+  }, []);
+  /** 搜索时标题和标签那一组先只列两行，点「显示全部」才全列出来 */
+  const [allTitles, setAllTitles] = useState(false);
+  const [cols, setCols] = useState(3);
+  /** 放大后的预览（1.0）：哪一条、预览还是剪辑、右边看片段还是逐句、从第几秒开始。layer = 另一种版式（主区里盖一层，对照用） */
+  const [big, setBig] = useState<{ id: number; mode: BigMode; tab: SideTab; at?: number; layer?: boolean } | null>(null);
   const [tool, setToolState] = useState<Tool>(() => getPref<Tool>("libTool", "convert"));
   /** 从菜单里点了某个处理：详情里「处理」那一节收着也要打开 */
   const [toolBump, setToolBump] = useState(0);
@@ -69,6 +103,16 @@ export function Library() {
   const [kbdPick, setKbdPick] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [trashing, setTrashing] = useState<Asset | null>(null);
+  /** 多选以后一起移到废纸篓：确认弹窗里的这一批（issue #21） */
+  const [trashingMany, setTrashingMany] = useState<Asset[] | null>(null);
+  /** 打开多选「移到废纸篓」的确认。文件可能在 Captae 外面被删了、网格里那份还没刷新：先按编号重读一遍（本机调用，几百条也很快），
+   *  确认框里「其中 N 项的文件已经不在了」才算得对（2026-12-18 Devin macOS 实测：终端里删掉的那条，这一句没出来）。重读不到的照原来的。
+   *  全选能一下选上几千条：多了就整库一页一页地读，不一条一条问 */
+  const askTrashMany = useCallback((L: Asset[]) => {
+    if (!L.length) return;
+    const fresh = L.length > 300 ? allMatching(NO_FILTERS).then((all) => new Map(all.map((a) => [a.id, a]))).then((m) => L.map((a) => m.get(a.id) ?? a)) : Promise.all(L.map((a) => fetchAsset(a.id).then((x) => x ?? a)));
+    void fresh.catch(() => L).then(setTrashingMany);
+  }, []);
   /** 「用 AI 整理」/「管理分类」弹窗 */
   const [org, setOrg] = useState<OrganizeMode | null>(null);
   const lastOrg = useRef<OrganizeMode>("organize");
@@ -81,6 +125,8 @@ export function Library() {
   const colRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  /** 框选的那个框 */
+  const boxRef = useRef<HTMLDivElement>(null);
   /** Shift 点选的起点 */
   const anchor = useRef<number | null>(null);
   /** 选中以后要滚到它（跳转过来的）；scrollTick 让同一页里再跳一次时也会滚 */
@@ -123,14 +169,23 @@ export function Library() {
     inList ?? (extra && extra.id === selId && !hidden.has(extra.id) ? extra : null) ?? (fetching != null && fetching === selId ? prevSel.current : lib.loaded ? (items[0] ?? null) : null);
   prevSel.current = selected;
   const selecting = selectMode || picked.length > 0;
-  const pickedAssets = useMemo(() => picked.map((id) => items.find((a) => a.id === id) ?? knownAsset(id)).filter(Boolean) as Asset[], [picked, items]);
+  const pickedAssets = useMemo(() => {
+    const m = new Map(items.map((a) => [a.id, a]));
+    return picked.map((id) => m.get(id) ?? knownAsset(id)).filter(Boolean) as Asset[];
+  }, [picked, items]);
+  /** 素材 → 多选的第几个（1 开始） */
+  const pickNo = useMemo(() => new Map(picked.map((id, i) => [id, i + 1])), [picked]);
+  /** 「全选」已经把没读到的几页也选上了，是按这份筛选条件选的 */
+  const [allOf, setAllOf] = useState<Filters | null>(null);
+  /** 符合筛选条件的全都选上了。还有没读到的页时光看张数不行：换过筛选的话，选中的里有不符合现在条件的 */
+  const allPicked = lib.loaded && !lib.resetting && items.length > 0 && items.every((a) => pickNo.has(a.id)) && (lib.done || (allOf === filters && picked.length >= total));
 
   // 主区 900px 以上才把详情放在右边一列（和下载页同一个分界）；窄了改成点开才出来的浮卡
   const wide = useWideEnough(mainRef, 900, [], () => innerWidth - 16 - (innerWidth <= 760 || getPref("sideOff", false) ? 0 : 244) >= 900);
 
   // 回调里要拿到最新的列表和状态，又不想每次都换函数（卡片是 memo 的）
-  const live = useRef({ items, selected, selecting, picked, wide });
-  live.current = { items, selected, selecting, picked, wide };
+  const live = useRef({ items, selected, selecting, picked, pickedAssets, wide, filters, done: lib.done, resetting: lib.resetting });
+  live.current = { items, selected, selecting, picked, pickedAssets, wide, filters, done: lib.done, resetting: lib.resetting };
 
   /* ---------------- 选中 ---------------- */
 
@@ -201,6 +256,21 @@ export function Library() {
     if (p.has("asset") && id) {
       used = true;
       selectById(id);
+      // ?tool=subtitle|convert|trim：顺便打开详情里「处理」的那一页（下载页完成那一行的「生成字幕」）
+      const tl = p.get("tool");
+      if (tl === "subtitle" || tl === "convert" || tl === "trim") {
+        setTool(tl);
+        setToolBump((n) => n + 1);
+      }
+      // ?then=music：选中以后打开「加入 Apple Music」（浏览器插件的「在 Captae 里重试」，PLAN 2.9）
+      if (p.get("then") === "music") {
+        const a = knownAsset(id);
+        if (a && canMusic(a)) openMusic(a);
+        else fetchAsset(id).then((x) => x && canMusic(x) && openMusic(x));
+      }
+      // ?view=big：直接放大（&mode=edit 进剪辑，&tab=lines 逐句，&at=40 从第 40 秒，&as=layer 另一种版式）
+      if (p.get("view") === "big") setBig({ id, mode: p.get("mode") === "edit" ? "edit" : "view", tab: p.get("tab") === "lines" ? "lines" : "segs", at: p.has("at") ? Number(p.get("at")) : undefined, layer: p.get("as") === "layer" });
+      else setBig(null);
     }
     // ?org=manage（侧栏「分类」旁边的「管理」）/ organize
     if (p.has("org")) {
@@ -221,6 +291,7 @@ export function Library() {
       });
     }
     if (used) clearParams();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- setTool 是稳定的回调，写在后面
   }, [route, selectById]);
 
   /* ---------------- 翻页：滚到底附近要下一页；一页不够一屏时接着要 ---------------- */
@@ -231,7 +302,8 @@ export function Library() {
   }, [lib.loadMore]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (lib.loaded && !lib.done) requestAnimationFrame(fill);
-  }, [lib.loaded, lib.done, items.length, fill]);
+    // 看 lib.items：全选以后一起移走，读到的几页可能全藏着，网格里的张数不变，也要接着往后读
+  }, [lib.loaded, lib.done, items.length, lib.items.length, fill]);
 
   // 换了筛选条件：回到顶上
   const fkey = JSON.stringify(filters);
@@ -240,6 +312,7 @@ export function Library() {
     if (fkey === firstKey.current) return;
     firstKey.current = fkey;
     colRef.current?.scrollTo({ top: 0 });
+    setAllTitles(false);
     // 单独问来的那一条（跳转过来的）不再留着：选中的不在新结果里就换成第一条
     setExtra(null);
   }, [fkey]);
@@ -254,6 +327,35 @@ export function Library() {
     setPicked([]);
     setSelectMode(false);
   }, []);
+
+  const onPick = useCallback((a: Asset) => togglePick(a.id), [togglePick]);
+  /** 全选：符合筛选条件的全部，不只是已经读到的几页。读到的马上选上，后面几页读回来再加（这期间又点过别的、换了筛选就不加了）。
+   *  刚换了筛选、新的还没回来时，网格里还是上一次的，不拿来选，等新的回来一起选 */
+  const pickAll = useCallback((kbd = false) => {
+    const L = live.current;
+    const first = L.resetting ? L.picked : L.items.map((a) => a.id);
+    setKbdPick(kbd);
+    setPicked(first);
+    setAllOf(null);
+    if (L.done && !L.resetting) return;
+    allMatching(L.filters).then(
+      (all) => {
+        // 这期间改了选中的、换了筛选：不加了
+        if (live.current.picked !== first || live.current.filters !== L.filters) return;
+        setPicked(all.map((a) => a.id));
+        setAllOf(L.filters);
+      },
+      (e) => notify(t("素材库没有读出来"), errText(e)),
+    );
+  }, []);
+  const onMarquee = useMarquee(colRef, gridRef, boxRef, {
+    selecting: () => live.current.selecting,
+    picked: () => live.current.picked,
+    setPicked: (ids) => {
+      setKbdPick(false);
+      setPicked(ids);
+    },
+  });
 
   const onPress = useCallback(
     (a: Asset, e: MouseEvent) => {
@@ -314,10 +416,12 @@ export function Library() {
         e.preventDefault();
         if (L.selecting) togglePick(a.id, true);
         else select(a.id, "key");
-      } else if (((e.key === "Backspace" || e.key === "Delete") && modKey(e)) || (!isMac && e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey)) {
+      } else if (isTrashKey(e)) {
         // macOS ⌘⌫；Windows、Linux 照文件管理器的习惯，单按 Delete 也是移到回收站（都先弹确认）
         e.preventDefault();
-        if (a.exists) setTrashing(a);
+        // 多选着、选了东西：选中的一起（不只是焦点所在的这一张；访达也是这样）
+        if (L.selecting && L.pickedAssets.length) askTrashMany(L.pickedAssets);
+        else if (a.exists) setTrashing(a);
         else askRemove(a);
       }
     },
@@ -336,8 +440,11 @@ export function Library() {
         searchRef.current?.select();
       } else if (modKey(e) && e.key.toLowerCase() === "a" && !typing && !inLayer) {
         e.preventDefault();
-        setKbdPick(true);
-        setPicked(live.current.items.map((a) => a.id));
+        pickAll(true);
+      } else if (isTrashKey(e) && !typing && !inLayer && !e.defaultPrevented && live.current.pickedAssets.length) {
+        // 多选时焦点不在网格里（刚点了工具条上的按钮、点了空白处）：选中的一起移到废纸篓。网格里按的在 onTileKey 里已经处理过（defaultPrevented）
+        e.preventDefault();
+        askTrashMany(live.current.pickedAssets);
       } else if (e.key === "Escape" && !typing && !inLayer && !e.defaultPrevented) {
         if (live.current.picked.length || selectMode) clearPicks();
         else if (!live.current.wide) setSheet(false);
@@ -345,7 +452,7 @@ export function Library() {
     };
     addEventListener("keydown", f);
     return () => removeEventListener("keydown", f);
-  }, [selectMode, clearPicks]);
+  }, [selectMode, clearPicks, pickAll]);
 
   /* ---------------- 移除、移到废纸篓 ---------------- */
 
@@ -373,6 +480,35 @@ export function Library() {
   const lastTrash = useRef<Asset | null>(null);
   if (trashing) lastTrash.current = trashing;
   const tj = lastTrash.current;
+  // 弹窗关掉时内容还要留到退场画完
+  const lastTrashMany = useRef<Asset[]>([]);
+  if (trashingMany) lastTrashMany.current = trashingMany;
+  const tm = lastTrashMany.current;
+  const tmGone = tm.filter((a) => !a.exists).length;
+  /** 这一批的文件全都不在了：只是从素材库里去掉记录，确认框不提废纸篓 */
+  const tmAllGone = tm.length > 0 && tmGone === tm.length;
+  /** 多选的一批确认了：退出多选；选中的（详情里那一条）也在这一批里时，换到这一批以外最近的一条。撤销时选中的原样选回来 */
+  const confirmTrashMany = useCallback(() => {
+    const L = lastTrashMany.current;
+    if (!L.length) return;
+    const ids = new Set(L.map((a) => a.id));
+    const all = live.current.items;
+    const sel = live.current.selected;
+    if (sel && ids.has(sel.id)) {
+      const k = all.findIndex((x) => x.id === sel.id);
+      const next = all.slice(k + 1).find((x) => !ids.has(x.id)) ?? all.slice(0, Math.max(0, k)).reverse().find((x) => !ids.has(x.id));
+      if (next) select(next.id, "nav");
+      else setSheet(false);
+    }
+    // 没在多选（点的是「全部从素材库移除」）时撤销只是放回来，不进多选
+    const back = live.current.picked;
+    clearPicks();
+    // 和确认框里说的是同一件事：说了「不会删文件」的，走只去记录的那条命令
+    (L.every((a) => !a.exists) ? removeMissing : trashMany)(L, () => {
+      setKbdPick(false);
+      setPicked(back);
+    });
+  }, [select, clearPicks]);
 
   /* ---------------- 处理：右键菜单里点「转换…」之类 ---------------- */
 
@@ -412,6 +548,18 @@ export function Library() {
     // 正在看某个分类时，「清除筛选和搜索」不把分类也清掉（分类是侧栏选的，回到「素材库」才是全部）
     setFilters((f) => ({ ...NO_FILTERS, cat: f.cat }));
   };
+  /** 只看文件已经不在了的（详情里那句说明旁边的入口）：别的筛选都放开，看到的是全部 */
+  const showGone = useCallback(() => {
+    setQText("");
+    setFilters({ ...NO_FILTERS, gone: true });
+  }, []);
+  /** 一次清掉现在筛出来的全部失效素材：先确认 */
+  const clearGone = () => {
+    allMatching(filters).then(
+      (L) => L.length && live.current.filters === filters && setTrashingMany(L),
+      (e) => notify(t("素材库没有读出来"), errText(e)),
+    );
+  };
   const sub = !lib.loaded ? "" : anyFilter(filters) ? t("{total} / {n}项", { total, n: all }) : t("{n}项", { n: all });
 
   // 站点名是存下来的中文原文（「哔哩哔哩」「本地」），显示时 tAny；筛选条件里照旧存原文
@@ -428,6 +576,7 @@ export function Library() {
     const L: DropdownMenuItem[] = [{ label: t("全部来源"), checked: !filters.site, onSelect: () => setF({ site: "" }) }, ...top.map(siteItem)];
     if (rest.length) L.push({ label: t("更多来源"), description: rest.some(([s]) => s === filters.site) ? tAny(filters.site) : undefined, submenu: rest.map(siteItem) });
     DAYS.forEach((d, i) => L.push({ label: t(d.label), divider: i === 0, checked: filters.days === d.v, onSelect: () => setF({ days: d.v }) }));
+    L.push({ label: t("只看文件不在了的"), divider: true, checked: filters.gone, onSelect: () => setF({ gone: !filters.gone }) });
     if (lib.tags.length)
       L.push({
         label: t("标签"),
@@ -449,7 +598,7 @@ export function Library() {
           { label: t("未分类"), description: t("{n}项", { n: uncategorized }), divider: true, checked: filters.cat === "none", onSelect: () => setF({ cat: "none" }) },
         ],
       });
-    if (extraFilters(filters)) L.push({ label: t("清除筛选"), icon: Cancel01Icon, divider: true, onSelect: () => setF({ site: "", days: 0, tag: "" }) });
+    if (extraFilters(filters)) L.push({ label: t("清除筛选"), icon: Cancel01Icon, divider: true, onSelect: () => setF({ site: "", days: 0, tag: "", gone: false }) });
     return L;
   }, [lib.sites, lib.tags, filters, cats, uncategorized, catTitle]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -466,6 +615,8 @@ export function Library() {
     <Topbar
       title={catTitle || t("素材库")}
       sub={sub}
+      fit
+      fitKey={`${filterLabel(filters)}|${cats.length ? 1 : 0}`}
       mid={
         <SegmentedControl
           aria-label={t("素材类型")}
@@ -533,7 +684,7 @@ export function Library() {
               </button>
             </Tooltip>
           )}
-          <Tooltip content={selecting ? t("退出多选") : t("多选：批量转换、拼接、加标签")}>
+          <Tooltip content={selecting ? t("退出多选") : t("多选：批量转换、拼接、加标签、删除")}>
             <button
               className="cp-round lib-multi"
               aria-label={selecting ? t("退出多选") : t("多选")}
@@ -551,6 +702,15 @@ export function Library() {
   /* ---------------- 网格 ---------------- */
 
   const numbered = picked.length > 1;
+  // 搜索时：标题和标签搜到的这一组排最前（最确定的），先只列两行；后面是字幕里说到的、画面相近的
+  const searching = !!filters.q.trim();
+  useEffect(() => {
+    if (searching) setCols(gridColumns(gridRef.current) || 3);
+  }, [searching, items.length, wide]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 字幕、画面也搜到了：标题这一组只列一行，三组在一屏里都露头；只有标题搜到时照常全列
+  const others = cueN > 0 || frameN > 0 || frameBusy;
+  const capped = searching && others && !allTitles && items.length > cols;
+  const shown = capped ? items.slice(0, cols) : items;
   const focusId = selected && items.some((a) => a.id === selected.id) ? selected.id : (items[0]?.id ?? null);
   const empty = emptyText(lib.all, filters);
 
@@ -572,31 +732,31 @@ export function Library() {
       }}
     >
       <div ref={gridRef} className="cp-grid lib-grid" role="listbox" aria-label={t("素材")} aria-multiselectable={selecting} data-selecting={selecting || undefined} data-kbd={kbdPick || undefined}>
-        {items.map((a) => (
+        {shown.map((a) => (
           <Tile
             key={a.id}
             a={a}
-            selected={selecting ? picked.includes(a.id) : selected?.id === a.id}
-            pick={picked.indexOf(a.id) + 1}
+            selected={selecting ? pickNo.has(a.id) : selected?.id === a.id}
+            pick={pickNo.get(a.id) ?? 0}
             numbered={numbered}
             progress={progressOf.get(a.id) ?? null}
             focusable={a.id === focusId}
             onPress={onPress}
-            onPick={(x) => togglePick(x.id)}
+            onPick={onPick}
             onOpen={onOpen}
             onKey={onTileKey}
           />
         ))}
       </div>
     </ContextMenu>
-  ) : (
+  ) : filters.q && (cueN > 0 || frameN > 0 || frameBusy) ? null : (
     <div className="cp-listempty">
       <EmptyState
         bare
         tall
         icon={lib.all || anyFilter(filters) ? Search01Icon : Album02Icon}
         title={empty.title}
-        text={empty.text}
+        text={searching && !extraFilters(filters) && !filters.kind ? t("标题、标签、字幕里都没有这个词，画面里也没找到相近的。换个词试试") : empty.text}
         action={
           empty.clear ? (
             <Button variant="secondary" size="sm" className="cp-pill" onClick={clearFilters}>
@@ -622,17 +782,67 @@ export function Library() {
         onAskTrash={askTrash}
         onAskRemove={askRemove}
         onOpenAsset={selectById}
+        onShowGone={filters.gone ? undefined : showGone}
         openTools={toolBump}
         onClose={onClose}
+        seek={seek}
+        onSeeked={() => setSeek(null)}
+        onBig={(a, at, mode) => setBig({ id: a.id, mode: mode ?? "view", tab: "segs", at })}
       />
+    );
+
+  /** 点了搜索结果里的一句台词、一张小图：选中那条素材，右栏的小预览从那一秒播 */
+  const playAt = useCallback(
+    (a: Asset, at: number) => {
+      selectById(a.id);
+      setSheet(true);
+      setSeek({ id: a.id, at, n: Date.now() });
+    },
+    [selectById],
+  );
+
+  const bigAsset = big && selected?.id === big.id ? selected : null;
+  // 进放大后的预览时侧栏自动收起，出来时放回去（Window.tsx 读 bigView）；另一种对照用的版式（盖一层）不收
+  const bigOn = !!(big && bigAsset && !big.layer);
+  useEffect(() => {
+    setState({ bigView: bigOn }, true);
+  }, [bigOn]);
+  useEffect(() => () => setState({ bigView: false }, true), []);
+  const workspace = (w: boolean) =>
+    big &&
+    bigAsset && (
+      <Workspace
+        key={bigAsset.id}
+        a={bigAsset}
+        mode={big.mode}
+        onMode={(mode) => setBig((b) => b && { ...b, mode })}
+        tab={big.tab}
+        onTab={(tab) => setBig((b) => b && { ...b, tab })}
+        at={big.at}
+        wide={w}
+        onClose={() => setBig(null)}
+      />
+    );
+  // 放大后的预览：主区换成这一页（素材库的筛选、搜索、滚到哪都留着，回来还在）
+  if (big && bigAsset && !big.layer)
+    return (
+      <main ref={mainRef} className={`cp-main cp-lib ws-main${wide ? "" : " solo"}`}>
+        {workspace(wide)}
+      </main>
     );
 
   return (
     <main ref={mainRef} className={`cp-main cp-lib${wide && selected ? "" : " solo"}`}>
+      {big && bigAsset && big.layer && (
+        <div className="ws-layer">
+          <div className={`ws-layer-card${wide ? "" : " solo"}`}>{workspace(wide)}</div>
+        </div>
+      )}
       <div className="cp-listwrap">
-        <div className="cp-col lib-col" ref={colRef} onScroll={fill} data-batch={selecting || undefined}>
+        <div className="cp-col lib-col" ref={colRef} onScroll={fill} onPointerDown={onMarquee} data-batch={selecting || undefined}>
           {topbar}
-          {lib.loaded && !cats.length && !hintOff && lib.all >= 8 && !filters.cat && (
+          <div ref={boxRef} className="lib-marquee" hidden aria-hidden />
+          {lib.loaded && !cats.length && !hintOff && lib.all >= 8 && !filters.cat && !filters.gone && !searching && (
             <div className="cp-note lib-orghint">
               <Icon icon={SparklesIcon} size={16} />
               <div className="grow">
@@ -654,7 +864,56 @@ export function Library() {
               />
             </div>
           )}
+          {filters.gone && lib.loaded && items.length > 0 && (
+            <div className="cp-note lib-orghint">
+              <div className="grow">
+                {t("这{n}项的文件已经不在原来的地方了", { n: total })}
+                <small>{t("可能被移走、改名或删掉了。文件在外置硬盘或网络盘上的，先把盘接上再看")}</small>
+              </div>
+              <Button variant="secondary" size="sm" className="cp-pill" onClick={clearGone}>
+                {t("全部从素材库移除")}
+              </Button>
+            </div>
+          )}
+          {searching && lib.loaded && items.length > 0 && (
+            <div className="lib-cues-head lib-sec-head">
+              <span>
+                {t("标题和标签里有「{q}」的", { q: filters.q.trim() })}
+                <b>{t("{n}项", { n: total })}</b>
+              </span>
+            </div>
+          )}
           {grid}
+          {capped && (
+            <button className="cp-link lib-cue-all lib-sec-all" onClick={() => setAllTitles(true)}>
+              {t("显示全部{n}项", { n: total })}
+            </button>
+          )}
+          {filters.q && (
+            <CueHits
+              q={filters.q}
+              kind={filters.kind}
+              onCount={setCueN}
+              onOpen={(a) => {
+                selectById(a.id);
+                setSheet(true);
+              }}
+              // 点一句：在右栏的小预览里从那一秒播（和 0.5.0 一样，方便连着看几条结果）；要放大再点预览上的「放大」
+              onPlay={playAt}
+            />
+          )}
+          {filters.q && (
+            <FrameHits
+              q={filters.q}
+              kind={filters.kind}
+              onCount={onFrames}
+              onOpen={(a) => {
+                selectById(a.id);
+                setSheet(true);
+              }}
+              onPlay={playAt}
+            />
+          )}
           {hasMore && (
             <div className="lib-more" aria-live="polite">
               {moreSlow && <ShimmerText className="cp-wait">{t("正在读取更多")}</ShimmerText>}
@@ -662,7 +921,7 @@ export function Library() {
           )}
         </div>
         <div className="lib-batch-wrap">
-          <AnimatePresence>{selecting && <BatchBar key="batch" picked={pickedAssets} tags={lib.tags} onClear={clearPicks} onDone={clearPicks} />}</AnimatePresence>
+          <AnimatePresence>{selecting && <BatchBar key="batch" picked={pickedAssets} tags={lib.tags} allPicked={allPicked} onAll={() => (allPicked ? (setSelectMode(true), setPicked([])) : pickAll())} onClear={clearPicks} onDone={clearPicks} onTrash={() => askTrashMany(pickedAssets)} />}</AnimatePresence>
         </div>
       </div>
 
@@ -692,12 +951,13 @@ export function Library() {
       )}
 
       <OrganizeDialog open={!!org} mode={org ?? lastOrg.current} onClose={() => setOrg(null)} onMode={setOrg} />
+      <MusicDialog />
 
       <AlertDialog
         className="cp"
         open={!!trashing}
         onOpenChange={(o) => !o && setTrashing(null)}
-        title={t("把这个文件移到{trash}？", { trash: t(TRASH) })}
+        title={WEB ? t("删除这个文件？") : t("把这个文件移到{trash}？", { trash: t(TRASH) })}
         description={tj?.title}
         confirmLabel={moveToTrash()}
         cancelLabel={t("先不删")}
@@ -710,8 +970,32 @@ export function Library() {
         }}
       >
         <p className="cp-dlg-p">
-          {t("文件会移到{trash}，素材库里也不再显示。几秒内可以撤销，之后想找回的话，可以去{trash}里拿。", { trash: t(TRASH) })}
-          {tj && <span className="lib-dlg-path">{home(tj.path)}</span>}
+          {WEB
+            ? t("文件会从服务器上删掉，素材库里也不再显示。几秒内可以撤销；服务器上没有废纸篓，之后就找不回来了。")
+            : t("文件会移到{trash}，素材库里也不再显示。几秒内可以撤销，之后想找回的话，可以去{trash}里拿。", { trash: t(TRASH) })}
+          {tj && <span className="lib-dlg-path">{WEB ? serverPath(tj.path) : home(tj.path)}</span>}
+        </p>
+      </AlertDialog>
+
+      {/* 多选以后一起移到废纸篓（issue #21）：确认一次，写清几项；文件已经不在了的只从素材库里去掉 */}
+      <AlertDialog
+        className="cp"
+        open={!!trashingMany}
+        onOpenChange={(o) => !o && setTrashingMany(null)}
+        title={tmAllGone ? t("从素材库里移除这{n}项？", { n: tm.length }) : WEB ? t("删除选中的{n}项？", { n: tm.length }) : t("把选中的{n}项移到{trash}？", { n: tm.length, trash: t(TRASH) })}
+        confirmLabel={tmAllGone ? t("从素材库移除") : moveToTrash()}
+        cancelLabel={tmAllGone ? t("取消") : t("先不删")}
+        danger
+        onConfirm={confirmTrashMany}
+      >
+        <p className="cp-dlg-p">
+          {tmAllGone
+            ? t("它们的文件已经不在原来的地方了，这里只去掉素材库里的记录，不会删任何文件。几秒内可以撤销。文件在外置硬盘或网络盘上的，先不要移除，把盘接上就又能用了。")
+            : WEB
+            ? t("这些文件会从服务器上删掉，素材库里也不再显示。几秒内可以撤销；服务器上没有废纸篓，之后就找不回来了。")
+            : t("这些文件会移到{trash}，素材库里也不再显示。几秒内可以撤销，之后想找回的话，可以去{trash}里拿。", { trash: t(TRASH) })}
+          {/* 独立的一句，前面空一格和上一句隔开 */}
+          {tmGone > 0 && !tmAllGone && " " + t("其中{n}项的文件已经不在了，只从素材库里去掉。", { n: tmGone })}
         </p>
       </AlertDialog>
     </main>

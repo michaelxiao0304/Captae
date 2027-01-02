@@ -37,12 +37,22 @@ const PLAT: &[(&str, &str, Option<&str>)] = &[
     ("x.com", "X", Some("x")),
     ("twitter.com", "X", Some("x")),
     ("instagram.com", "Instagram", Some("instagram")),
+    ("threads.com", "Threads", Some("threads")),
+    ("threads.net", "Threads", Some("threads")),
     ("vimeo.com", "Vimeo", None),
 ];
 
-const VIDEO: &[&str] = &["mp4", "mov", "webm", "mkv", "m4v", "flv", "ts", "ogv"];
-const AUDIO: &[&str] = &["mp3", "m4a", "flac", "wav", "aac", "ogg", "opus", "oga"];
-const IMAGE: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "gif"];
+// 后面几个是本机常见、网上少见的（拖进窗口的文件，2026-11-30）：老格式、摄像机的 MTS、iPhone 的 HEIC、扫描的 TIFF
+const VIDEO: &[&str] = &["mp4", "mov", "webm", "mkv", "m4v", "flv", "ts", "ogv", "avi", "wmv", "mpg", "mpeg", "3gp", "mts", "m2ts"];
+const AUDIO: &[&str] = &["mp3", "m4a", "flac", "wav", "aac", "ogg", "opus", "oga", "aif", "aiff", "wma"];
+const IMAGE: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "gif", "heic", "heif", "tif", "tiff", "bmp"];
+
+// 确实是视频、声音，只是少见的扩展名：只用来认「这个文件是什么」（[`media_kind_of_ext`]），不用来判断一条链接是不是直链
+// （上面三张表管那个；这些扩展名的链接照旧交给下载引擎去读）。
+// 直链的文件名是服务器说的，扩展名不认得的会被换成 .bin（engine/aria2.rs 的 media_ext，防的是 .hta 这类）；
+// 这些是媒体，换掉以后素材库里放不了、也不让交给系统打开，所以认下来
+const VIDEO_RARE: &[&str] = &["f4v", "rmvb", "rm", "vob", "asf", "m2v", "mxf", "divx"];
+const AUDIO_RARE: &[&str] = &["m4b", "mka", "amr", "ac3", "eac3", "dts", "ape", "wv", "caf", "mp2"];
 
 // ------------------------------------------------------------------ 交给下载引擎之前把链接理顺
 
@@ -53,15 +63,15 @@ const IMAGE: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "gif"];
 /// - B 站带语言前缀的地址：`bilibili.com/zh-Hans/video/BV…` → `bilibili.com/video/BV…`（海外打开会跳到这种，yt-dlp 不认，
 ///   读取只拿到标题、没有清晰度）。规则和插件 `extension/lib/sniff.js` 的 `canonicalPage` 一样
 /// - Dropbox 文件分享页：`?dl=0` → `?dl=1`（官方的直接下载参数），不然下到的是网页
+/// - X 的图片 `pbs.twimg.com/media/<编号>?format=jpg&name=small` → `name=orig`（原图，见 `x_original`）
 /// - Wikimedia Commons 文件页 `wiki/File:x.webm` → `wiki/Special:FilePath/x.webm`（直接给文件），不然下到的是网页
 pub fn canonical(input: &str) -> String {
     let mut cur = input.trim().to_string();
-    // 包装里还可能再套一层
-    for _ in 0..3 {
-        match unwrap_once(&cur) {
-            Some(n) if n != cur => cur = n,
-            _ => break,
-        }
+    // 包装里还可能再套一层：拆到拆不动为止。原来只拆 3 层，套 4 层时每过一遍这个函数得到的不一样，
+    // 查内网用的是前一遍的、交给下载引擎的是后一遍的（2026-12-08 安全扫描 F1）。
+    // 拆出来的总是外面那层的一截，层数有限，一定停得下来
+    while let Some(n) = unwrap_once(&cur).filter(|n| *n != cur) {
+        cur = n;
     }
     let Ok(mut u) = Url::parse(&cur) else { return cur };
     let host = u.host_str().unwrap_or("").to_ascii_lowercase();
@@ -98,6 +108,10 @@ pub fn canonical(input: &str) -> String {
         if u.set_host(Some("www.xiaohongshu.com")).is_ok() {
             return u.to_string();
         }
+    } else if host == "pbs.twimg.com" {
+        if let Some(t) = x_original(&u) {
+            return t;
+        }
     } else if host == "commons.wikimedia.org" || host == "commons.m.wikimedia.org" {
         if let Some(name) = u.path().strip_prefix("/wiki/File:") {
             let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
@@ -107,6 +121,39 @@ pub fn canonical(input: &str) -> String {
         }
     }
     cur
+}
+
+/// X 帖子里的图片（`pbs.twimg.com/media/…`）是哪种格式，不是这种地址时 None。
+/// 网页上的地址是 `/media/<编号>?format=jpg&name=small`，格式写在参数里；老写法是 `/media/<编号>.jpg`（后面可能带 `:large`）。
+fn x_image_ext(u: &Url) -> Option<String> {
+    if u.host_str() != Some("pbs.twimg.com") {
+        return None;
+    }
+    let id = u.path().strip_prefix("/media/").filter(|p| !p.is_empty() && !p.contains('/'))?;
+    let file = id.split_once(':').map_or(id, |(f, _)| f);
+    let ext = match file.rsplit_once('.') {
+        Some((stem, e)) if !stem.is_empty() => e.to_string(),
+        Some(_) => return None,
+        None => u.query_pairs().find(|(k, _)| k == "format").map(|(_, v)| v.to_string())?,
+    };
+    Some(ext.to_ascii_lowercase()).filter(|e| IMAGE.contains(&e.as_str()))
+}
+
+/// X 的图片换成原图（`name=orig`），不用换时 None。
+/// 原图只有上传时的那种格式（jpg、png）：X 转出来的 webp 要不到 `name=orig`（404，2026-12-28 实测），照旧下网页上的那一档。
+fn x_original(u: &Url) -> Option<String> {
+    let ext = x_image_ext(u).filter(|e| matches!(e.as_str(), "jpg" | "png"))?;
+    let path = u.path().split_once(':').map_or(u.path(), |(p, _)| p).to_string();
+    let mut out = u.clone();
+    out.set_path(&path);
+    let mut q = out.query_pairs_mut();
+    q.clear();
+    if !path.contains('.') {
+        q.append_pair("format", &ext);
+    }
+    q.append_pair("name", "orig");
+    drop(q);
+    Some(out.to_string())
 }
 
 /// 拆一层跳转包装，拆不出来时 None。
@@ -210,9 +257,9 @@ pub async fn unwrap_remote(http: &reqwest::Client, url: &str) -> Option<String> 
 
 pub fn media_kind_of_ext(ext: &str) -> &'static str {
     let e = ext.to_ascii_lowercase();
-    if VIDEO.contains(&e.as_str()) {
+    if VIDEO.contains(&e.as_str()) || VIDEO_RARE.contains(&e.as_str()) {
         "video"
-    } else if AUDIO.contains(&e.as_str()) {
+    } else if AUDIO.contains(&e.as_str()) || AUDIO_RARE.contains(&e.as_str()) {
         "audio"
     } else if IMAGE.contains(&e.as_str()) {
         "image"
@@ -231,6 +278,54 @@ pub fn known_site(input: &str) -> Option<&'static str> {
     PLAT.iter().find(|(k, _, _)| host == *k || host.ends_with(&format!(".{k}"))).map(|(_, name, _)| *name)
 }
 
+/// 一段文字里的链接（抖音、小红书、B 站、快手、微博这些 App「分享」复制出来的是
+/// 「3.85 复制打开抖音，看看【某某的作品】… https://v.douyin.com/abc/ …」）。规则和界面 `lib/detect.ts` 的 `extractLinks` 一样：
+/// 只认 http(s)://，链接到第一个空白或全角字符（不是这些 ASCII 字符的）为止，去掉结尾的英文标点（括号配对时还回去），重复的只留一个。
+/// 一个 http 链接都没有时返回空（不带 https:// 的整段地址由调用方自己看，`canonical` 会补）
+pub fn extract_links(text: &str) -> Vec<String> {
+    const OK: &str = "-._~:/?#[]@!$&'()*+,;=%";
+    let mut out: Vec<String> = Vec::new();
+    let lower = text.to_ascii_lowercase();
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &lower[i..];
+        let at = match (rest.find("http://"), rest.find("https://")) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => break,
+        };
+        let start = i + at;
+        let end = text[start..].char_indices().find(|&(_, c)| !(c.is_ascii_alphanumeric() || OK.contains(c))).map(|(k, _)| start + k).unwrap_or(text.len());
+        let raw = &text[start..end];
+        let mut u = raw.trim_end_matches(|c: char| ".,;:!?'\")]".contains(c)).to_string();
+        // 括号是配对的（维基百科的 …_(film)）时把右括号还回去
+        if u.matches('(').count() > u.matches(')').count() && raw[u.len()..].starts_with(')') {
+            u.push(')');
+        }
+        if Url::parse(&u).ok().and_then(|x| x.host_str().map(|h| h.contains('.'))).unwrap_or(false) && !out.contains(&u) {
+            out.push(u);
+        }
+        i = end.max(start + 1);
+    }
+    out
+}
+
+/// 全角标点、中文标点（「，」「。」「【」……）：分享文字里常紧跟在链接后面，链接里不会有
+fn is_cjk_punct(c: char) -> bool {
+    matches!(c as u32, 0x3000..=0x303F | 0xFF00..=0xFF65 | 0x2018..=0x201F | 0x2026)
+}
+
+/// 用户给的一段文字里要下载的链接：一整段就是一条干净的链接（没有空白、http(s):// 开头、没有中文标点）时原样就是它
+/// （路径里本来有中文的链接不截断）；否则从里面取（`extract_links`）。界面 `lib/detect.ts` 的 `pickLinks`、插件 `sniff.js` 同一个规则
+pub fn pick_links(text: &str) -> Vec<String> {
+    let t = text.trim();
+    let lower = t.to_ascii_lowercase();
+    if !t.is_empty() && !t.contains(char::is_whitespace) && (lower.starts_with("http://") || lower.starts_with("https://")) && !t.chars().any(is_cjk_punct) {
+        return vec![t.to_string()];
+    }
+    extract_links(t)
+}
+
 pub fn detect(input: &str) -> Option<Detected> {
     let url = Url::parse(input.trim()).ok()?;
     if !matches!(url.scheme(), "http" | "https" | "ftp") {
@@ -244,7 +339,8 @@ pub fn detect(input: &str) -> Option<Detected> {
     if path.ends_with(".m3u8") {
         return Some(Detected { label: "在线视频".into(), plat: None, eng: Engine::Hls, host, kind: Kind::Hls, ext: Some("m3u8".into()) });
     }
-    let ext = path.rsplit_once('.').map(|(_, e)| e.to_string()).filter(|e| !e.contains('/'));
+    // X 的图片地址里格式写在参数上、路径没有扩展名：原来当成网页交给 yt-dlp，图片被装进只有一帧的 .mp4（2026-12-28 实测）
+    let ext = x_image_ext(&url).or_else(|| path.rsplit_once('.').map(|(_, e)| e.to_string()).filter(|e| !e.contains('/')));
     if let Some(e) = ext.as_deref() {
         if VIDEO.contains(&e) || AUDIO.contains(&e) || IMAGE.contains(&e) {
             return Some(Detected { label: format!("{} 文件", e.to_uppercase()), plat: None, eng: Engine::Aria2, host, kind: Kind::File, ext: Some(e.to_string()) });
@@ -285,6 +381,42 @@ pub fn short_src(u: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn links_in_shared_text() {
+        // 抖音：链接前后都是文字和空格
+        assert_eq!(extract_links("3.85 复制打开抖音，看看【某某的作品】大兔子 # 开放电影 https://v.douyin.com/iRNBho6u/ 07/18 a@B.gO kcN:/ "), vec!["https://v.douyin.com/iRNBho6u/"]);
+        // 小红书：链接后面直接跟全角逗号
+        assert_eq!(extract_links("40 某某发布了一篇小红书笔记，快来看吧！ 😆 Abc123 😆 http://xhslink.com/a/AbCdEf，复制本条信息，打开【小红书】App查看精彩内容！"), vec!["http://xhslink.com/a/AbCdEf"]);
+        // B 站：标题在前
+        assert_eq!(extract_links("【开放电影幕后-哔哩哔哩】 https://b23.tv/AbC12xy"), vec!["https://b23.tv/AbC12xy"]);
+        // 快手
+        assert_eq!(extract_links("https://v.kuaishou.com/AbcDe 某某的作品 复制此消息，打开【快手】直接观看！"), vec!["https://v.kuaishou.com/AbcDe"]);
+        // 英文句子：结尾的句号、括号去掉，配对的括号留着
+        assert_eq!(extract_links("Watch this: https://www.youtube.com/watch?v=aqz-KE-bpKQ."), vec!["https://www.youtube.com/watch?v=aqz-KE-bpKQ"]);
+        assert_eq!(extract_links("(see https://en.wikipedia.org/wiki/Sintel_(film))"), vec!["https://en.wikipedia.org/wiki/Sintel_(film)"]);
+        // 几条，重复的只留一个；换行隔开
+        assert_eq!(
+            extract_links("https://youtu.be/a\nhttps://www.bilibili.com/video/BV1GJ411x7h7\nhttps://youtu.be/a"),
+            vec!["https://youtu.be/a", "https://www.bilibili.com/video/BV1GJ411x7h7"]
+        );
+        // 没有 http 链接、不像链接的
+        assert!(extract_links("复制打开抖音，看看").is_empty());
+        assert!(extract_links("https://localhost 不算").is_empty());
+        // 大写的协议也认
+        assert_eq!(extract_links("HTTPS://X.COM/a/status/1 看看"), vec!["HTTPS://X.COM/a/status/1"]);
+    }
+
+    #[test]
+    fn pick_links_rules() {
+        // 一整段干净的链接：原样（路径里有中文也不截断）
+        assert_eq!(pick_links(" https://zh.wikipedia.org/wiki/兔子 "), vec!["https://zh.wikipedia.org/wiki/兔子"]);
+        // 前面贴着中文、后面紧跟全角逗号：取出链接
+        assert_eq!(pick_links("看这个https://youtu.be/abc"), vec!["https://youtu.be/abc"]);
+        assert_eq!(pick_links("https://youtu.be/abc，好看"), vec!["https://youtu.be/abc"]);
+        // 不带 https:// 的整段地址：这里不管（canonical 补）
+        assert!(pick_links("youtube.com/watch?v=1").is_empty());
+    }
+
     use super::*;
     #[test]
     fn known_sites() {
@@ -310,6 +442,15 @@ mod tests {
     #[test]
     fn canonical_links() {
         // youtube-89ba86：YouTube 简介里的外链
+        // 套多少层都一次拆到底，再过一遍不会变（2026-12-08 安全扫描 F1）
+        let mut deep = "http://127.0.0.1:8080/x".to_string();
+        for _ in 0..9 {
+            deep = format!("https://www.google.com/url?q={}", url::form_urlencoded::byte_serialize(deep.as_bytes()).collect::<String>());
+        }
+        assert_eq!(canonical(&deep), "http://127.0.0.1:8080/x");
+        // 拆出来的比外面那层还长（中文、空格要转义）也照样拆
+        let han = canonical("https://www.google.com/url?q=https://example.com/很长很长的中文地址 很长很长的中文地址");
+        assert!(han.starts_with("https://example.com/%E5"), "{han}");
         assert_eq!(canonical("https://www.youtube.com/redirect?q=https%3A%2F%2Fwww.bilibili.com%2Fvideo%2FBV1jT421a72z"), "https://www.bilibili.com/video/BV1jT421a72z");
         assert_eq!(canonical("https://www.youtube.com/redirect?event=video_description&redir_token=x&q=https%3A%2F%2Fexample.com%2Fv.mp4&v=abc"), "https://example.com/v.mp4");
         assert_eq!(canonical("https://www.google.com/url?sa=t&url=https%3A%2F%2Fyoutu.be%2FmC73amqYFpQ&ved=1"), "https://youtu.be/mC73amqYFpQ");
@@ -349,6 +490,27 @@ mod tests {
         assert_eq!(canonical("https://rednote.com/discovery/item/6b0336bd000000001b01ff7f"), "https://www.xiaohongshu.com/discovery/item/6b0336bd000000001b01ff7f");
         // 登录页、首页不动
         assert_eq!(canonical("https://www.rednote.com/login?redirectPath=%2Fexplore"), "https://www.rednote.com/login?redirectPath=%2Fexplore");
+    }
+
+    /// X 的图片（右键「用 Captae 下载」给的就是 <img> 的地址）：换成原图、按文件下，不当成网页（2026-12-28）
+    #[test]
+    fn x_images() {
+        let small = canonical("https://pbs.twimg.com/media/HaVOSdDXsAAExYs?format=jpg&name=small");
+        assert_eq!(small, "https://pbs.twimg.com/media/HaVOSdDXsAAExYs?format=jpg&name=orig");
+        let d = detect(&small).unwrap();
+        assert_eq!((d.eng, d.kind, d.ext.as_deref()), (Engine::Aria2, Kind::File, Some("jpg")));
+        assert_eq!(canonical(&small), small, "再过一遍不变");
+        assert_eq!(canonical("https://pbs.twimg.com/media/AbC-_1?format=png&name=900x900"), "https://pbs.twimg.com/media/AbC-_1?format=png&name=orig");
+        assert_eq!(canonical("https://pbs.twimg.com/media/AbC-_1.jpg:large"), "https://pbs.twimg.com/media/AbC-_1.jpg?name=orig");
+        assert_eq!(canonical("https://pbs.twimg.com/media/AbC-_1.png"), "https://pbs.twimg.com/media/AbC-_1.png?name=orig");
+        // webp 没有原图：地址不动，照样按文件下
+        let webp = "https://pbs.twimg.com/media/AbC-_1?format=webp&name=large";
+        assert_eq!(canonical(webp), webp);
+        assert_eq!(detect(webp).unwrap().eng, Engine::Aria2);
+        // 头像、视频封面不是 /media/，别的网站的 format 参数不管
+        assert_eq!(canonical("https://pbs.twimg.com/profile_images/1/a_normal.jpg"), "https://pbs.twimg.com/profile_images/1/a_normal.jpg");
+        assert_eq!(detect("https://pbs.twimg.com/media/AbC").unwrap().eng, Engine::YtDlp);
+        assert_eq!(detect("https://example.com/media/AbC?format=jpg").unwrap().eng, Engine::YtDlp);
     }
 
     /// xhslink 短链跳到的地址（2026-11-26 实测）→ yt-dlp 认的 xiaohongshu.com 笔记链接

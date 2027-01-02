@@ -1,11 +1,12 @@
 // 下载页的纯逻辑：任务现在显示成哪种样子、步骤时间线、剩余时间、失败时给什么说明和按钮、保存格式选项。
 // 界面组件（JobRow、Detail、Composer）只管画，判断都在这里，方便和旧界面（ui/js/page-downloads.js）逐条对照。
 import { decimal, lang, N_, t, tAny } from "@/i18n";
-import { siteLabel } from "@/lib/detect";
-import { clock, dur, home, mb } from "@/lib/format";
+import { isRoom, siteLabel } from "@/lib/detect";
+import { clock, dur, home, host, mb } from "@/lib/format";
 import { MOVIES_CAPTAE } from "@/lib/os";
 import type { Job, Section, Settings } from "@/lib/types";
 import type { Step } from "@/parts";
+import { WEB } from "@/web/env";
 
 export type Tab = "run" | "done" | "fail";
 
@@ -27,6 +28,7 @@ export type View =
   | "queue"
   | "pause"
   | "choose" // 播放列表、多视频帖子：选要下的条目
+  | "askdir" // 还没选存到哪
   | "login" // 要登录
   | "verify" // 要人机验证
   | "wait_login" // 登录窗口开着，等用户
@@ -43,7 +45,7 @@ export function viewOf(j: Job, waitingLogin: boolean): View {
       return a === "login" ? "login" : a === "verify" ? "verify" : "fail";
     }
     case "pause":
-      return j.choose ? "choose" : "pause";
+      return j.askDir ? "askdir" : j.choose ? "choose" : "pause";
     case "queue":
       return j.boost ? "starting" : "queue";
     default:
@@ -77,7 +79,8 @@ export const untitled = (j: Job) => !!j.untitled || !j.title || j.title === j.sr
 
 export const isHls = (j: Job) => j.eng === "M3U8";
 
-export const progress = (j: Job) => (j.size > 0 ? Math.min(1, j.got / j.size) : 0);
+/** 下载进度 0–1。图集按张算（每张多大事先不知道） */
+export const progress = (j: Job) => (j.gallery ? (j.gallery.n ? Math.min(1, j.gallery.done / j.gallery.n) : 0) : j.size > 0 ? Math.min(1, j.got / j.size) : 0);
 
 /** 剩余时间：26 秒 / 3 分 12 秒；速度为 0 时不显示 */
 export function etaOf(j: Job): string {
@@ -113,8 +116,13 @@ export const variantName = (j: Job) => (j.vars?.[j.vIdx] ?? j.vars?.[0])?.p ?? "
 
 /** 保存到哪：已经有文件就用文件所在的文件夹，否则用设置里的，再否则按类型（系统文件夹的叫法，docs/I18N.md 8.3；Windows、Linux 是「视频」） */
 export function saveDirOf(j: Job, s: Settings | null): string {
+  // 图集的 path 就是放图的那个文件夹（「图片 › Captae › 帖子标题」），不截掉一层
+  if (j.path && j.gallery) return home(j.path);
   if (j.path) return home(j.path.replace(/[/\\][^/\\]*$/, ""));
+  if (j.askDir) return t("还没选保存位置");
+  if (j.outDir) return home(j.outDir);
   if (s?.saveDir) return home(s.saveDir);
+  if (j.gallery) return t("图片 › Captae");
   return j.audio ? t("音乐 › Captae") : t(MOVIES_CAPTAE);
 }
 
@@ -144,6 +152,13 @@ function flowOf(j: Job, s: Settings | null): Flow {
     return {
       names: [t("读取直播信息"), t("录制§步骤名"), t("整理成能播放的文件"), t("放进素材库")],
       subs: [isHls(j) ? j.src.split("/")[0] : site, undefined, undefined, dir],
+      at: { probe: 0, pick: 0, dl: 1, merge: 2, post: 2 },
+    };
+  // 图集：读帖子、一张一张下原图、放进素材库（每张一条，同一个来源）
+  if (j.gallery)
+    return {
+      names: [t("读取帖子"), t("下载原图"), t("放进素材库")],
+      subs: [site, j.gallery.live ? t("{n}张，其中{live}张实况", { n: j.gallery.n, live: j.gallery.live }) : t("{n}张", { n: j.gallery.n }), dir],
       at: { probe: 0, pick: 0, dl: 1, merge: 2, post: 2 },
     };
   if (isHls(j))
@@ -179,7 +194,8 @@ export function stepsOf(j: Job, s: Settings | null, fresh: [number, number] | nu
         st = "err";
         sub = j.fail?.message || j.err || t("没有成功");
       } else if (j.state === "queue") sub = j.boost ? t("正在开始…") : t("排队中 · 最多同时下载{n}个", { n: s?.concurrency ?? 3 });
-      else if (j.state === "pause") sub = j.choose ? t("选好要下载的视频后继续") : t("已暂停 · 已下载的{size}会保留", { size: mb(j.got) });
+      // 重新打开 Captae 后恢复出来的暂停任务不记已下载多少（core queue.rs restore_queue），got 是 0：不写「已下载的 0 MB」，点继续照样接着下
+      else if (j.state === "pause") sub = j.askDir ? t("选好保存位置后开始") : j.choose ? t("选好要下载的视频后继续") : j.got > 0 ? t("已暂停 · 已下载的{size}会保留", { size: mb(j.got) }) : t("已暂停 · 已下载的部分会保留");
       else if (j.phase === "probe") sub = t("正在打开网页");
       else if (j.phase === "pick") sub = t("选一个清晰度，倒计时结束自动用{quality}", { quality: variantName(j) });
       else if (j.live && (j.phase === "merge" || j.phase === "post")) sub = j.rec?.interrupted ? t("上次退出时还在录，正在整理录到的部分") : t("正在保存录到的部分");
@@ -193,7 +209,7 @@ export function stepsOf(j: Job, s: Settings | null, fresh: [number, number] | nu
 
 /* ---------------- 失败：说明和按钮 ---------------- */
 
-export type FailAction = "login" | "verify" | "retry" | "open_page" | "record_live" | "change_dir" | "settings" | null;
+export type FailAction = "login" | "verify" | "retry" | "open_page" | "record_live" | "watch_live" | "change_dir" | "settings" | null;
 
 /** 后端 errors.rs 给的 action → 界面上的主按钮；第二行小字补充后端那句话没说到的 */
 export function failInfo(j: Job): { title: string; hint?: string; action: FailAction; label?: string } {
@@ -203,6 +219,22 @@ export function failInfo(j: Job): { title: string; hint?: string; action: FailAc
   // site 是存下来的原文（判断是不是 YouTube 用它），按钮上显示翻译过的 name
   const site = siteLabel(j.plat, j.url, f?.site);
   const name = tAny(site);
+  // D 块 · 网页版：服务器上没有登录窗口，登录状态要从用户的浏览器交上来（设置 › 已登录的网站：上传 cookies.txt 或用插件交）。
+  // 按钮还是 login / verify 这两个动作（行上的图标、等登录的状态都认它），点了以后去哪在 act.ts 的 runFail 里分
+  if (WEB && (f?.action === "login" || f?.action === "verify"))
+    return {
+      title,
+      hint:
+        f.action === "login"
+          ? t("服务器上没有登录窗口。到「设置 › 已登录的网站」把{site}的登录状态交上来，再重试", { site: name })
+          : t("服务器上过不了这个验证。到「设置 › 已登录的网站」把{site}的登录状态交上来，或者在「网络」里换一个代理，再重试", { site: name }),
+      action: f.action,
+      label: t("去交登录状态"),
+    };
+  // socks 代理下要靠 ffmpeg 读网络的几步（只下一段、录部分直播）不支持：错误码是 unsupported，但不是「换成用插件下」，是换代理（net.rs）
+  if (f?.reason === "socks_proxy") return { title, hint: t("把代理换成 http 的再试；只下一段的话，也可以整个下完再剪"), action: "settings", label: t("打开设置") };
+  // 内网地址被拦下（服务器上默认拦，插件交来的一律拦）：重试也是一样的结果，不给按钮
+  if (f?.reason === "internal_address") return { title, action: null };
   switch (f?.action) {
     case "login":
       return {
@@ -227,6 +259,8 @@ export function failInfo(j: Job): { title: string; hint?: string; action: FailAc
         label: t("在浏览器里打开"),
       };
     case "wait_live":
+      // 抖音、哔哩哔哩的直播间：订阅它，开播了自己录
+      if (!f.startsAt && isRoom(j.url)) return { title, action: "watch_live", label: t("开播了自动录") };
       return {
         title,
         hint: f.startsAt ? t("直播在{time}开始，开始以后再下载", { time: startsAt(f.startsAt) }) : t("直播开始以后再下载"),
@@ -247,6 +281,8 @@ export function failInfo(j: Job): { title: string; hint?: string; action: FailAc
       return { title, hint: min ? t("约{n}分钟后自动再试，也可以现在重试", { n: min }) : t("过几分钟会自动再试，也可以现在重试"), action: "retry", label: t("重试") };
     }
     case "change_dir":
+      // 网页版：保存位置固定在服务器的数据卷里，换不了。去「设置 › 保存位置」看还剩多少，删掉一些素材再重试
+      if (WEB) return { title, hint: t("服务器上的空间不够了。到「设置 › 保存位置」看看还剩多少，删掉一些素材再重试"), action: "change_dir", label: t("看保存位置") };
       return { title, hint: t("换一个保存位置，或者清出一些空间"), action: "change_dir", label: t("换保存位置") };
     case "repair":
       return { title, hint: t("下载组件出了问题，到设置里检查一下"), action: "settings", label: t("打开设置") };
@@ -286,7 +322,9 @@ export const FMT: Record<FmtChoice, { label: string; req: FmtReq }> = {
   flac: { label: N_("只要声音 · FLAC"), req: { quality: null, format: "FLAC", audio_only: true } },
 };
 /** 保存格式的名字（按当前语言）；「MP4 · 1080p」这种没有要翻的，原样 */
-export const fmtLabel = (k: FmtChoice) => tAny(FMT[k].label);
+/** 加任务时带上「去掉赞助片段」：只有 YouTube 的链接带，没在「+」菜单里点过的（null）照设置里的 */
+export const skipReq = (site: string | null | undefined, on: boolean | null) => (on != null && site === "youtube" ? { skip_sponsors: on } : {});
+export const fmtLabel = (k: FmtChoice) => tAny(FMT[k]?.label ?? k);
 export const MAIN_FMTS: FmtChoice[] = ["best", "1080p", "720p", "mp3"];
 export const MORE_FMTS: FmtChoice[] = ["webm", "mkv", "keep", "aac", "flac"];
 
@@ -323,4 +361,20 @@ export function timeText(s: number): string {
 export function sectionLabel(sec: Section): string {
   const tt = (x: number) => (x < 0.5 ? "0:00" : clock(x));
   return sec.end != null ? `${tt(sec.start)}–${tt(sec.end)}` : t("{start}–结尾", { start: tt(sec.start) });
+}
+
+/* ---------------- 视频旁边的那一串 ---------------- */
+
+/** job.playlist 是什么：parts B 站分 P；set 合集（B 站合集和番剧、抖音合集）；list 播放列表（YouTube 的合辑也算） */
+export function groupOf(url: string): "parts" | "set" | "list" {
+  const h = host(url);
+  if (/(^|\.)bilibili\.com$/.test(h)) return /\/video\//.test(url) ? "parts" : "set";
+  return /(^|\.)douyin\.com$/.test(h) ? "set" : "list";
+}
+
+/** 「整个都下」那个入口的名字 */
+export function groupLabel(p: NonNullable<Job["playlist"]>): string {
+  const kind = groupOf(p.url);
+  if (kind === "parts") return p.count ? t("选别的分 P") : t("下载全部分 P");
+  return kind === "set" ? t("下载整个合集") : t("下载整个列表");
 }
